@@ -310,21 +310,55 @@ public:
   ///
   int domeComputeLight(const Ray &ray, Collision &collide) const;
 
+  ///
+  /// \brief createSphere
+  /// \return
+  ///
   SphereHandle createSphere();
+  ///
+  /// \brief buildSpheres
+  ///
   void buildSpheres();
 
+  ///
+  /// \brief accelName
+  /// \return
   /// Name of the acceleration structure backend in use.
   const char *accelName() const { return m_accel->name(); }
+  ///
+  /// \brief accel
+  /// \return
   /// The acceleration structure in use.
   const AccelStructure &accel() const { return *m_accel; }
+  ///
+  /// \brief switchAccel
+  /// \param name
+  /// \return
   /// Replaces the acceleration structure with another backend that gets the
   /// same visibles (used by tests that compare backends on one built scene).
   /// Returns false, and changes nothing, when the name is not registered.
   bool switchAccel(const std::string &name);
 
-  // renderable interface
+  ///
+  /// \brief throwRay
+  /// \param ray
+  /// \return
+  /// True when the ray hits a visible or a plane.
   bool throwRay(const Ray &ray) const;
+  ///
+  /// \brief throwRay
+  /// \param ray
+  /// \param collide
+  /// \return
+  /// Closest hit among the acceleration structure and the planes. Planes are
+  /// tested first so their distance bounds the search. On a tie the earlier
+  /// candidate wins. Returns 1 on a hit.
   int throwRay(const Ray &ray, Collision &collide) const;
+  ///
+  /// \brief hasCollision
+  /// \param ray
+  /// \return
+  /// True when the acceleration structure or a plane is in the ray's way.
   bool hasCollision(const Ray &ray) const;
 };
 
