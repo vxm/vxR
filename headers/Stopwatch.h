@@ -7,6 +7,10 @@
 
 namespace vxCore
 {
+///
+/// Wall-clock timer. elapsedTime() is seconds since construction or the
+/// last reset. addMem() stores that reading and starts again.
+///
 class Stopwatch
 {
 	using timePoint = std::chrono::time_point<std::chrono::system_clock>;

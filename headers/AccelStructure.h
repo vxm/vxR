@@ -25,15 +25,34 @@ class AccelStructure
 public:
 	virtual ~AccelStructure() = default;
 
+	///
+	/// \brief name
+	/// \return
 	/// Name it is registered with.
 	virtual const char *name() const = 0;
-	/// Adds a visible, it must not be added twice.
+	///
+	/// \brief addVisible
+	/// \param vis
+	/// Adds a visible. It must not be added twice.
 	virtual void addVisible(VisibleHandle vis) = 0;
+	///
+	/// \brief updateCache
 	/// Called once after every visible has been added.
 	virtual void updateCache() = 0;
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \param collide
+	/// \return
 	/// Closest hit among the visibles. Planes and the dome are handled
 	/// by Scene. Returns 1 when collide is valid.
 	virtual int throwRay(const Ray &ray, Collision &collide) const = 0;
+	///
+	/// \brief throwRayBounded
+	/// \param ray
+	/// \param collide
+	/// \param maxDist
+	/// \return
 	/// Same as throwRay, but the caller already has a hit (a plane) at
 	/// distance maxDist and only cares about a visible that is at that distance
 	/// or closer. A backend may use it to skip work and then return 0, or may
@@ -45,14 +64,31 @@ public:
 		(void)maxDist;
 		return throwRay(ray, collide);
 	}
+	///
+	/// \brief hasCollision
+	/// \param ray
+	/// \return
+	///
 	virtual bool hasCollision(const Ray &ray) const = 0;
 
 	/// Every visible that was added, in insertion order.
 	virtual const std::vector<VisibleHandle> &visibles() const = 0;
 
-	/// Returns nullptr when the name is not registered.
+	///
+	/// \brief create
+	/// \param name
+	/// \return
+	/// A backend registered under name, or nullptr when the name is unknown.
 	static std::unique_ptr<AccelStructure> create(const std::string &name);
+	///
+	/// \brief names
+	/// \return
+	/// Every registered backend, default first.
 	static std::vector<std::string> names();
+	///
+	/// \brief defaultName
+	/// \return
+	/// "broadphase".
 	static const char *defaultName();
 };
 

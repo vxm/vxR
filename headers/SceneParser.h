@@ -42,6 +42,11 @@ namespace vxCore
 using Attribute = std::pair<std::string, Value>;
 using VS = Status::code;
 
+///
+/// Reads an ASCII .vx file into named nodes. Inactive nodes are dropped.
+/// FileUtils::path is the directory of the file, and later relative paths
+/// are resolved against it.
+///
 class SceneParser
 {
 	std::string m_fileName;
@@ -52,16 +57,40 @@ public:
 
 	decltype(auto) getLine(std::ifstream &f, std::string &line) const;
 
+	///
+	/// \brief parseAttribute
+	/// \param txt
+	/// \return
+	/// One "name = value" line. The value may be a string, number, vector, or matrix.
 	std::pair<std::string, Value> parseAttribute(const std::string &txt);
 
+	///
+	/// \brief parseNodeBody
+	/// \param inFile
+	/// \param node
+	/// \return
+	/// Reads attributes until the closing brace and stores them on node.
 	Status parseNodeBody(std::ifstream &inFile, const vxNodeHandle &node);
 
+	///
+	/// \brief procesScene
+	/// \return
+	/// Parses the whole file. The scene header must be "#vxR scene" and
+	/// "#format ascii 1.0".
 	VS procesScene();
 
 	void printDatabaseInfo();
 
+	///
+	/// \brief clear
+	/// Drops every parsed node.
 	void clear();
 
+	///
+	/// \brief getNodesByType
+	/// \param type
+	/// \return
+	/// Active nodes whose type matches, in file order.
 	std::vector<vxNodeHandle> getNodesByType(const std::string &type);
 	///
 	/// \brief getNodeByName

@@ -6,6 +6,9 @@
 //TODO: should I use another namespace?
 namespace vxCore {
 
+///
+/// Base for the unit-test runners. verbose() controls how much they print.
+///
 class UnitTest
 {
 	bool m_verbose{false};

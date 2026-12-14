@@ -5,6 +5,11 @@
 
 namespace vxCore {
 
+///
+/// Finite cylinder along Y, centered on the transform origin.
+/// The body hit is clipped to the height, so every hit lies inside the box
+/// and the scene BVH can keep the cylinder in the tree.
+///
 class Cylinder final : public ConvexGeometry
 {
 	scalar m_radius = 0.50;
@@ -12,21 +17,53 @@ class Cylinder final : public ConvexGeometry
 	
 public:
 	Cylinder() = default;
-	
-	scalar radius() const;
-	void setRadius(const scalar &radius);
-	
-	scalar height() const;
-	void setHeight(const scalar &height);
-	
-	// Geometry interface
-	virtual void updateBoundingBox() override;
-	
-	virtual bool throwRay(const Ray &ray) const override;
-	virtual int throwRay(const Ray &ray, Collision &collide) const override;
-	virtual bool hasCollision(const Ray &ray) const override;
 
-	// The body hit is clipped to the finite height, so the box contains it.
+	///
+	/// \brief radius
+	/// \return
+	///
+	scalar radius() const;
+	///
+	/// \brief setRadius
+	/// \param radius
+	///
+	void setRadius(const scalar &radius);
+
+	///
+	/// \brief height
+	/// \return
+	/// Extent along Y.
+	scalar height() const;
+	///
+	/// \brief setHeight
+	/// \param height
+	///
+	void setHeight(const scalar &height);
+
+	///
+	/// \brief updateBoundingBox
+	/// Box of radius and height/2 around the transform origin.
+	virtual void updateBoundingBox() override;
+
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \return
+	///
+	virtual bool throwRay(const Ray &ray) const override;
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \param collide
+	/// \return
+	/// Side hit, rejected when it falls outside the finite height.
+	virtual int throwRay(const Ray &ray, Collision &collide) const override;
+	///
+	/// \brief hasCollision
+	/// \param ray
+	/// \return
+	///
+	virtual bool hasCollision(const Ray &ray) const override;
 };
 
 using CylinderHandle = std::shared_ptr<Cylinder>;

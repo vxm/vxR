@@ -135,7 +135,15 @@ public:
 		return os << v.m_position << ", " << v.m_normal << ", " << v.m_color << ", "
 				  << v.m_uv;
 	}
+	///
+	/// \brief maxDistance
+	/// \return
+	/// Upper bound carried with the hit. Callers use it to reject farther hits.
 	scalar maxDistance() const;
+	///
+	/// \brief setMaxDistance
+	/// \param maxDistance
+	///
 	void setMaxDistance(const scalar &maxDistance);
 };
 

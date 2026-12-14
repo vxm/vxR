@@ -124,6 +124,10 @@ public:
 	static void setQuiet(bool on) { s_quiet = on; }
 	static bool quiet() { return s_quiet; }
 
+	///
+	/// \brief compiledIn
+	/// \return
+	/// False when the binary was built with VXR_NO_PERF_STATS.
 	static bool compiledIn();
 
 	/// This thread's counters.
@@ -144,12 +148,41 @@ public:
 	/// Clears everything.
 	static void reset();
 
+	///
+	/// \brief totals
+	/// \return
+	/// Counters merged from every flushed thread.
 	static const StatArray &totals();
+	///
+	/// \brief total
+	/// \param s
+	/// \return
+	///
 	static std::uint64_t total(Stat s);
+	///
+	/// \brief name
+	/// \param s
+	/// \return
+	/// Stable counter name used in the text report and the JSON.
 	static const char *name(Stat s);
 
+	///
+	/// \brief setPhase
+	/// \param p
+	/// \param seconds
+	/// Records one phase. A later call replaces the previous time.
 	static void setPhase(Phase p, double seconds);
+	///
+	/// \brief phase
+	/// \param p
+	/// \return
+	///
 	static double phase(Phase p);
+	///
+	/// \brief name
+	/// \param p
+	/// \return
+	///
 	static const char *name(Phase p);
 
 	/// Consistency checks, empty when everything adds up.
@@ -159,6 +192,10 @@ public:
 	/// Hand written JSON, one object. Returns false when it cannot write.
 	static bool writeJson(const std::string &path, const PerfRunInfo &info);
 
+	///
+	/// \brief fnv1a64
+	/// \return
+	/// FNV-1a of the bytes. Used for image hashes and the mesh-cache file name.
 	static std::uint64_t fnv1a64(const void *data, std::size_t size);
 	static std::uint64_t fnv1aFile(const std::string &path,
 								   std::uint64_t *bytes = nullptr);

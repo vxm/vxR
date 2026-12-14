@@ -49,15 +49,49 @@ public:
 		scalar transform[16]{};
 	};
 
+	///
+	/// \brief build
+	/// \param tris
+	/// Builds a closest-hit tree over the triangle boxes. The triangles stay
+	/// owned by the caller; the tree stores indices into that vector.
 	void build(const std::vector<TriRef> &tris);
+	///
+	/// \brief readCache
+	/// \param path
+	/// \param triangleCount
+	/// \param stamp
+	/// \return
 	/// Read a tree written by writeCache. False leaves this object empty.
 	bool readCache(const std::string &path, std::size_t triangleCount,
 				   const CacheStamp &stamp);
+	///
+	/// \brief writeCache
+	/// \param path
+	/// \param stamp
+	/// \return
+	/// Writes path + ".tmp" and renames it into place. Refuses an empty tree.
 	bool writeCache(const std::string &path, const CacheStamp &stamp) const;
+	///
+	/// \brief throwRay
+	/// \param tris
+	/// \param ray
+	/// \param col
+	/// \return
+	/// Closest triangle hit. tris must be the vector this tree was built on.
 	int throwRay(const std::vector<TriRef> &tris, const Ray &ray,
 				 Collision &col) const;
+	///
+	/// \brief hasCollision
+	/// \param tris
+	/// \param ray
+	/// \return
+	///
 	bool hasCollision(const std::vector<TriRef> &tris, const Ray &ray) const;
 
+	///
+	/// \brief empty
+	/// \return
+	/// True when no tree has been built or loaded.
 	bool empty() const { return m_nodes.empty(); }
 	const BuildInfo &buildInfo() const { return m_info; }
 

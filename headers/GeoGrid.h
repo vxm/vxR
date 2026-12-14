@@ -26,10 +26,11 @@ struct SearchResult
 	TriangleIdsRef listRef;
 };
 
-/// Per-mesh accelerator. VXR_MESH=ref keeps the original unique_ptr
-/// store and plane-offset walk (including the single-cell index=0 bug).
-/// Unset / csr is the CSR store + Amanatides–Woo marcher.
-/// VXR_MESH=bvh is a per-mesh triangle BVH (closest-hit) on TriangleMesh.
+///
+/// Per-mesh accelerator selected by VXR_MESH.
+/// ref keeps the original store and plane-offset walk.
+/// csr (the default) is the compact cell list plus a DDA marcher.
+/// bvh is the closest-hit triangle tree owned by TriangleMesh.
 enum class MeshBackend
 {
 	kRef,
