@@ -3,3 +3,19 @@ CMakeCache.txt
 CMakeFiles/
 cmake_install.cmake
 CMakeUserPresets.json
+# Build and Cache Files
+*.mbvh
+*.log
+*.tmp
+*.tmp
+.DS_Store
+
+# Geometry and Test Data
+# Keep source PLYs but ignore auxiliary files
+geometry/*.mbvh
+
+# Output images
+image.*.jpg
+*.jpg
+*.png
+*.bmp
