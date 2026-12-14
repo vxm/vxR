@@ -377,6 +377,14 @@ void Scene::buildPlanes()
 		plane->setX(node->getScalar("x"));
 		plane->setY(node->getScalar("y"));
 		plane->setZ(node->getScalar("z"));
+
+		auto &&shaderNodeName = node->getString("shader");
+		auto shaderNode = m_nodeDB->getNodeByName(shaderNodeName);
+		if (shaderNode)
+		{
+			plane->setShader(std::static_pointer_cast<Shader>(shaderNode->node()));
+		}
+
 		node->bind(plane);
 	}
 }
