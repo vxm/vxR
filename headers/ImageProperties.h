@@ -7,6 +7,9 @@
 namespace vxCore {
 
 
+///
+/// Resolution, channel layout, and bit depth of the image being rendered.
+///
 class ImageProperties
 {
 public: // special case for public at start of a class.

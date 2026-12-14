@@ -1,18 +1,20 @@
 # vxR
 
-vxR is an offline CPU ray tracer written in C++17. Geometry is traversed through a uniform voxel grid, and the same grid can hold solid voxels or meshes voxelized from PLY files. A scene is a text file of nodes: camera, lights, shaders, primitives, and render settings. The renderer shades each pixel with multiple samples and writes a JPEG.
+vxR is an offline CPU ray tracer written in C++17. A scene is a text file of nodes: camera, lights, shaders, primitives, and render settings. The renderer shades each pixel with multiple samples and writes a JPEG.
+
+Two accelerators sit on top of each other. The scene accelerator visits whole objects: `broadphase` (the default, a flat list) or `bvh` (a bounding-volume hierarchy). Each triangle mesh then has its own accelerator, chosen with `VXR_MESH`: `csr` (the default cell grid), `ref` (the older grid walk), or `bvh` (a closest-hit triangle tree). A uniform voxel grid is also a geometry of its own, and a mesh can be voxelized into one.
 
 An example render with depth of field: [sample image](https://drive.google.com/file/d/1jfJt2YT7y5JY8lYSBpWuf-h_S-4QZdX-/view?usp=sharing).
 
 ## What it renders
 
-- **Voxel grid.** A uniform grid of active voxels is the main acceleration structure and a geometry type of its own. Resolution and size come from the scene.
-- **Primitives.** Spheres, cylinders, and planes.
+- **Voxel grid.** A uniform grid of active voxels. Resolution and size come from the scene. Without a `fill` attribute the grid builds a ground and a random sprinkle below `y = -0.57`. `fill = "sphere"` builds a ball of voxels around the grid center instead.
+- **Primitives.** Spheres, finite cylinders, and planes.
 - **Environment dome.** An image mapped on a sphere. `imageNode` is the visible background. `lightImageNode` is what missed rays and global-illumination samples read. `intensity` scales that light image only. `lightClamp` caps the brightest channel of one light sample so an HDR sun disk does not burn a few random hits; `0` leaves the sample unclamped.
-- **Meshes.** ASCII PLY files, either as triangle meshes or voxelized into a grid (`vxGridGeometry`).
+- **Meshes.** ASCII PLY files, either as triangle meshes or voxelized into a grid (`vxGridGeometry`). With `VXR_MESH=bvh` the triangle tree is written beside the PLY as `<file>.<16 hex>.mbvh`. The hex is a hash of the transform. The cache is reused when the file size, modification time, transform, and builder version still match.
 - **Camera.** A perspective camera with focal length, film apertures, focus distance, and lens size for thin-lens depth of field.
 - **Lights.** Area, point, sphere, sun, directional, ambient, and image-based lights, with shadow rays. A dome can light the scene on its own.
-- **Shading.** Diffuse response, glossy reflection, and cosine-weighted hemisphere global illumination. Ray depth and samples per pixel are set in the scene. Shading is evaluated across a thread per column stride.
+- **Shading.** Diffuse response, glossy reflection, refraction (index 1.5), a one-hit subsurface scatter, and cosine-weighted hemisphere global illumination. Each lobe is a probability: a sample takes that ray when a random draw falls under the coefficient. Ray depth and samples per pixel are set in the scene. Shading is evaluated across a thread per column stride.
 - **Output.** 8-bit JPEG (`image.0000001.jpg` in the working directory).
 
 ## Build
@@ -35,8 +37,19 @@ Release builds compile with `-O3`, `-ffast-math`, and `-march=native`. On x86_64
 | Argument | Effect |
 | --- | --- |
 | `-r -scene <file.vx>` | Render the scene. `-r` must come first. |
-| `-at`, `-allTests` | Run the grid and math unit tests. |
+| `--accel <name>` | Scene accelerator: `broadphase` (default) or `bvh`. |
+| `--seed <n>` | Same image for any thread count. Each pixel is seeded from `n` and its index. |
+| `--threads <n>` | Render threads. The default is `min(cores, 6)`. |
+| `--res <W>x<H>` | Override the scene resolution. |
+| `--samples <n>` | Override `pixelSamples`. |
+| `--out <file.jpg>` | Output path. The default is `image.NNNNNNN.jpg`. |
+| `--stats` | Print ray counts, timings, and sanity checks. |
+| `--stats-out <file>` | Write those counters as JSON. Implies `--stats`. |
+| `--quiet` | Skip the per-ray debug print. |
+| `-at`, `-allTests` | Run the accelerator, grid, and math unit tests. |
 | `-help`, `--help` | Print the short help text. |
+
+`VXR_MESH` selects the per-mesh accelerator: `csr` (default), `ref`, or `bvh`. `VXR_AT_SKIP_SCENES=1` skips scene renders inside `-at`. `VXR_AT_RAYS=N` caps the rays those tests cast.
 
 `scenes/demo.vx` is the fuller example. `scenes/single.vx` is a smaller one. `scenes/juan_kloofendal.vx` lights a mesh from an OpenEXR sky, with `intensity` and `lightClamp` on the dome. `scenes/bg_kloofendal.vx`, `scenes/bg_dof.vx`, `scenes/bg_panther.vx`, and `scenes/bg_statue.vx` are smaller setups of the same kind. The Kloofendal scenes point at a local `.exr` outside this repository; change `imagePath` before rendering them. Other paths inside a scene, including PLY and image files, are resolved relative to the scene file.
 
@@ -51,8 +64,8 @@ Common types:
 | `vxClock` | Frame range (`start`, `end`, `step`). |
 | `vxRenderSettings` | Resolution, `pixelSamples`, `rayDepth`, `giMultiplier`. |
 | `vxCamera` | Transform, focus, lens, and apertures. |
-| `vxShader` | Diffuse, reflection, and GI coefficients. |
-| `vxGrid` | Voxel resolution, size, and shader. |
+| `vxShader` | Diffuse, reflection, refraction, subsurface, and GI coefficients. A coefficient of `0` never fires that lobe. |
+| `vxGrid` | Voxel resolution, size, and shader. Optional `fill = "sphere"`. |
 | `vxGridGeometry` | PLY file voxelized into the grid. |
 | `vxGeometry` | PLY triangle mesh. |
 | `vxSphere`, `vxCylinder`, `vxPlane` | Analytic primitives. |
@@ -62,4 +75,4 @@ Common types:
 
 ## Background
 
-vxR started in 2002 as a personal renderer, after an attempt to implement subsurface scattering inside a shader network that did not expose enough render data. It has stayed a study project for C++ and rendering math, built around the voxel grid rather than as a production path tracer.
+vxR started in 2002 as a personal renderer, after an attempt to implement subsurface scattering inside a shader network that did not expose enough render data. It has stayed a study project for C++ and rendering math. The scatter it ships now is one stored hit inside the surface, not a full random walk.

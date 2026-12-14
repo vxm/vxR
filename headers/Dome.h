@@ -96,9 +96,22 @@ public:
 	///
 	int computeLight(const Ray &ray, Collision &collide) const;
 
-	//renderable interface
+	///
+	/// \brief throwRay
+	/// \return
+	/// Always true. The dome is a background, not a surface the ray can miss.
 	bool throwRay(const Ray &) const;
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \param collide
+	/// \return
+	/// Writes the visible environment color. The sample is not clamped.
 	int throwRay(const Ray &ray, Collision &collide) const;
+	///
+	/// \brief hasCollision
+	/// \return
+	/// Always true. This does not test scene geometry.
 	bool hasCollision(const Ray &) const;
 };
 

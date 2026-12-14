@@ -7,6 +7,11 @@
 
 namespace vxCore {
 
+///
+/// Infinite plane. kX, kY, and kZ are axis-aligned; kFree uses pointA/B/C.
+/// Planes are tested by Scene before the acceleration structure, and the
+/// closest one bounds that search. They are not visibles.
+///
 class Plane
 {
 	scalar m_x {0.0};
@@ -55,23 +60,54 @@ class Plane
 		
 	}
 	
+	///
+	/// \brief x
+	/// \return
+	/// Constant X for a kX plane.
 	scalar x() const;
 	void setX(scalar x);
 
+	///
+	/// \brief y
+	/// \return
+	/// Constant Y for a kY plane.
 	scalar y() const;
 	void setY(scalar y);
 
+	///
+	/// \brief z
+	/// \return
+	/// Constant Z for a kZ plane.
 	scalar z() const;
 	void setZ(scalar z);
 
 	scalar d() const;
 	void setD(scalar d);
-	
-	//renderable interface
+
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \return
+	///
 	bool throwRay(const Ray &ray) const;
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \param collide
+	/// \return
+	/// Hit on the positive side of the ray. Returns 1 on a hit.
 	int throwRay(const Ray &ray, Collision &collide) const;
+	///
+	/// \brief hasCollision
+	/// \param ray
+	/// \return
+	///
 	bool hasCollision(const Ray &ray) const;
-	
+
+	///
+	/// \brief color
+	/// \return
+	/// Already in 0..1 when the scene loaded it.
 	Color color() const;
 	void setColor(const Color &color);
 	v3s pointA() const;

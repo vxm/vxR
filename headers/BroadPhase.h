@@ -20,6 +20,10 @@ struct bpSearchResult
 	VisibleHandleArrayRef geoRefs;
 };
 
+///
+/// Default scene accelerator (--accel broadphase). Every visible is tested
+/// in insertion order. The result matches Bvh, including ties.
+///
 class BroadPhase : public AccelStructure
 {
 	std::vector<VisibleHandle> m_visibles;
@@ -46,14 +50,34 @@ public:
 		return m_visibles;
 	}
 	
+	///
+	/// \brief closestBox
+	/// \param p
+	/// \return
+	/// Bounding box whose center is nearest to p.
 	BoundingBoxHandle closestBox(const v3s &p) const;
 	
 	
 	Color m_color{Color::white};
 	
-	//renderable interface
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \return
+	///
 	bool throwRay(const Ray &ray) const;
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \param collide
+	/// \return
+	/// Closest visible. The first added wins a distance tie. Returns 1 on a hit.
 	int throwRay(const Ray &ray, Collision &collide) const override;
+	///
+	/// \brief hasCollision
+	/// \param ray
+	/// \return
+	///
 	bool hasCollision(const Ray &ray) const override;
 	
 	
@@ -76,6 +100,9 @@ public:
 
 	std::vector<bpSearchResult> m_members;
 
+	///
+	/// \brief updateCache
+	/// Refreshes each visible's box and the broad-phase bounds.
 	void updateCache() override;
 	unsigned long index(unsigned int a,
 						unsigned int b,

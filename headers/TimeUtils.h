@@ -14,6 +14,9 @@ using timePoint = std::chrono::time_point<std::chrono::system_clock>;
 using timeDuration = std::chrono::duration<double>;
 
 
+///
+/// Turns a start time into a short "elapsed time is ..." string.
+///
 class TimeUtils
 {
 	public:

@@ -18,7 +18,7 @@ namespace vxCore
 ///    visible keeps its own accelerator (voxel Grid, mesh GeoGrid), the tree
 ///    only decides which visibles a ray must be given to;
 ///  - visibles whose box is empty, not finite, or whose hits can fall outside
-///    their box (Cylinder) stay in a short list that every ray goes through;
+///    their box stay in a short list that every ray goes through;
 ///  - emitters (lights that a ray can hit, which is SphereLight only) are in a
 ///    list that is only used for rays that can see lights;
 ///  - lights that can never be hit are not stored at all.
@@ -34,11 +34,36 @@ public:
 	Bvh() = default;
 
 	const char *name() const override { return "bvh"; }
+	///
+	/// \brief addVisible
+	/// \param vis
+	/// Records a visible. The tree is not rebuilt until updateCache.
 	void addVisible(VisibleHandle vis) override;
+	///
+	/// \brief updateCache
+	/// Sorts bounded visibles into the SAH tree and the rest into the side lists.
 	void updateCache() override;
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \param collide
+	/// \return
+	/// Closest hit. Ties keep the visible that was added first. Returns 1 on a hit.
 	int throwRay(const Ray &ray, Collision &collide) const override;
+	///
+	/// \brief throwRayBounded
+	/// \param ray
+	/// \param collide
+	/// \param maxDist
+	/// \return
+	/// Like throwRay, ignoring visibles whose box starts beyond maxDist.
 	int throwRayBounded(const Ray &ray, Collision &collide,
 						scalar maxDist) const override;
+	///
+	/// \brief hasCollision
+	/// \param ray
+	/// \return
+	///
 	bool hasCollision(const Ray &ray) const override;
 	const std::vector<VisibleHandle> &visibles() const override
 	{

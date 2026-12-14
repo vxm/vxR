@@ -184,16 +184,38 @@ public:
 	///
 	void setConstructionPath(const std::string &constructionPath);
 	
-	// vxGeometry interface
-	// Geometry interface
+	///
+	/// \brief updateBoundingBox
+	/// World box of the transformed vertices.
 	virtual void updateBoundingBox() override;
 
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \return
+	/// Dispatches to the active VXR_MESH backend.
 	virtual bool throwRay(const Ray &ray) const override;
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \param collide
+	/// \return
+	/// Closest or first hit, depending on the backend. bvh is closest-hit;
+	/// the grids return the first occupied cell that hits.
 	virtual int throwRay(const Ray &ray, Collision &collide) const override;
+	///
+	/// \brief hasCollision
+	/// \param ray
+	/// \return
+	///
 	virtual bool hasCollision(const Ray &ray) const override;
 
 	/// Reference GeoGrid walk (VXR_MESH=ref). Kept so A/B can match old images.
 	const GeoGrid &grid() const { return m_grid; }
+	///
+	/// \brief meshBvh
+	/// \return
+	/// The triangle tree. Empty unless VXR_MESH=bvh and the mesh was closed.
 	const MeshBvh &meshBvh() const { return m_bvh; }
 
 private:

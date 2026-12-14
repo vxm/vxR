@@ -18,7 +18,10 @@ class MathUtils
 public:
 	MathUtils() = default;
 
-	// floating precission
+	///
+	/// \brief equalWithEpsilon
+	/// \return
+	/// 1 when a and b differ by less than epsilon, otherwise 0.
 	static scalar equalWithEpsilon(const scalar a, const scalar b);
 
 	// Rationals
@@ -40,10 +43,28 @@ public:
 	static v2s normalToCartesian(const v3s &normal);
 	static v3s cartesianToNormal(const v2s &coords);
 
-	// Intersections
+	///
+	/// \brief rectAndPlane
+	/// \return
+	/// Travel along ray to meet plane. The result is a vector, not a point.
 	static v3s rectAndPlane(const v3s &ray, const Plane &plane);
+	///
+	/// \brief rectAndXPlane
+	/// \param x
+	/// \return
+	/// Travel along ray until its X equals x.
 	static v3s rectAndXPlane(const v3s &ray, scalar x);
+	///
+	/// \brief rectAndYPlane
+	/// \param y
+	/// \return
+	/// Travel along ray until its Y equals y.
 	static v3s rectAndYPlane(const v3s &ray, scalar y);
+	///
+	/// \brief rectAndZPlane
+	/// \param z
+	/// \return
+	/// Travel along ray until its Z equals z.
 	static v3s rectAndZPlane(const v3s &ray, scalar z);
 	static scalar x_forRectAndYPlane(const v3s &ray, scalar y);
 	static scalar z_forRectAndYPlane(const v3s &ray, scalar y);
@@ -84,10 +105,30 @@ public:
 	static scalar getRand(const scalar range = 1.0);
 	static v2s getRand2d(const scalar range);
 	static v3s getRand3d(const scalar range);
+	///
+	/// \brief getBoolRand
+	/// \param ratio
+	/// \return
+	/// True with probability ratio. A coefficient of 0 never fires.
 	static bool getBoolRand(const scalar ratio = 1.0);
+	///
+	/// \brief getSolidSphereRand
+	/// \param radius
+	/// \return
+	/// A point inside a sphere. Used to offset the lens.
 	static v3s getSolidSphereRand(scalar radius = 1.0);
 	static v3s getSolidSphereRand2(scalar radius = 1.0);
+	///
+	/// \brief getSolidSphereRand3
+	/// \param radius
+	/// \return
+	/// A small random vector added to a reflected or refracted direction.
 	static v3s getSolidSphereRand3(scalar radius = 1.0);
+	///
+	/// \brief getHollowSphereRand
+	/// \param radius
+	/// \return
+	/// A point on a sphere. Global illumination and subsurface use it as a direction.
 	static v3s getHollowSphereRand(scalar radius = 1.0);
 	static v3s getSphereRand(scalar radius = 1.0);
 	static v3s getHollowHemisphereRand(scalar radius, const v3s &n);

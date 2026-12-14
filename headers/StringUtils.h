@@ -13,6 +13,9 @@ using namespace std::string_literals;
 namespace vxCore
 {
 
+///
+/// Small string helpers used while parsing a scene.
+///
 class StringUtils
 {
 public:

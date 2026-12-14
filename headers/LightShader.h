@@ -17,6 +17,10 @@ namespace vxCore
 class Light;
 class Scene;
 
+///
+/// Shader for a visible light. Reflection is off, so a light does not
+/// bounce another light sample.
+///
 class LightShader : public Shader
 {
 public:

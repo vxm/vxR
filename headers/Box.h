@@ -13,6 +13,9 @@
 
 namespace vxCore{
 
+///
+/// Axis-aligned box used as a ray target. Position is the center.
+///
 class Box
 {
 private:

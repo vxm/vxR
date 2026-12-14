@@ -91,9 +91,24 @@ public:
 	/// Will test the bounding box of this Visible for collision.
 	int testBoundingBox(const Ray &ray, Collision &collide) const;
 
-	// renderable interface
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \return
+	/// True when the ray hits this visible.
 	virtual bool throwRay(const Ray &ray) const = 0;
+	///
+	/// \brief throwRay
+	/// \param ray
+	/// \param collide
+	/// \return
+	/// Writes the closest hit on this visible. Returns 1 when collide is valid.
 	virtual int throwRay(const Ray &ray, Collision &collide) const = 0;
+	///
+	/// \brief hasCollision
+	/// \param ray
+	/// \return
+	/// True when the ray meets this visible. The hit itself is discarded.
 	virtual bool hasCollision(const Ray &ray) const = 0;
 
 	///
@@ -109,13 +124,29 @@ public:
 	/// True when every hit throwRay reports lies inside boundingBox() (up to
 	/// rounding). An acceleration structure may then skip this visible once it
 	/// has a closer hit than the distance at which the ray enters the box.
-	/// Cylinder says no: its body test is an infinite cylinder, it is not
-	/// clipped to its height.
+	/// A visible that can report a hit outside its box must return false, or
+	/// the scene BVH will leave it out of the tree and test it every ray.
 	virtual bool hitsInsideBounds() const { return true; }
 
+	///
+	/// \brief shader
+	/// \return
+	/// Shader used when this visible is shaded. Null falls back to the scene default.
 	std::shared_ptr<Shader> shader() const;
+	///
+	/// \brief setShader
+	/// \param shader
+	///
 	void setShader(const std::shared_ptr<Shader> &shader);
+	///
+	/// \brief type
+	/// \return
+	///
 	VisibleType type() const;
+	///
+	/// \brief setType
+	/// \param type
+	///
 	void setType(const VisibleType &type);
 };
 

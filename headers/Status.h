@@ -14,8 +14,17 @@ class Status
 
 	code m_internalStatus{code::kSuccess};
 	
+	///
+	/// \brief examine
+	/// \param f
+	/// \param msg
+	/// Runs f. On false, prints msg and records kError.
 	void examine(const std::function<bool()> &f, const std::string &msg);
-	
+
+	///
+	/// \brief isSuccess
+	/// \return
+	///
 	bool isSuccess();
 };
 
