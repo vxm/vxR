@@ -106,37 +106,26 @@ Ray Camera::ray(const v2s &coord, Sampler &sampler) const
 {
 	const auto xFactor = coord.x() * scalar(2.0) - 1.0;
 	const auto yFactor = coord.y() * scalar(2.0) - 1.0;
-	// std::cout << "Pixel factor " << xFactor << " " << yFactor << std::endl;
 
 	const auto &&s = sampler.xy(m_pixelRadius);
 
 	const auto compX = m_hApTan * xFactor - s.x() / (scalar(2.0) * m_rx);
 	const auto compY = m_vApTan * yFactor - s.y() / (scalar(2.0) * m_ry);
 
-	auto &&ret = Ray{{0, 0, 0},
-					 {(scalar)compY, (scalar)compX, (scalar)m_focalLength},
-					 VisionType::kAll};
+	// Camera space: film X -> +Y, film Y -> +X, look along +Z. rotateX(pi/4) is
+	// the historical XZ yaw so identity-rotation cameras on the -X/-Z diagonal
+	// still aim at the origin. Thin lens lives here; the 4x4 is camera-to-world.
+	v3s camDir{(scalar)compY, (scalar)compX, (scalar)m_focalLength};
+	camDir.rotateX(scalar(2.0) * (MU::PI / 8.0));
+	camDir.setUnit();
 
-	// TODO: rotate origin and then place the origin of the ray in position
-	// TODO:read from scene.
-	ret.setOrigin(m_transform.origin());
+	const v3s camOrigin{0.0, 0.0, 0.0};
+	const v3s focusPoint = camOrigin + (camDir * m_focusDistance);
+	const v3s lensPoint = camOrigin + MU::getSolidSphereRand(m_lensSize);
 
-	ret.direction().rotateX(scalar(2.0) * (MU::PI / 8.0));
-	// ret.direction() = ret.direction().rotate({0.990, 0.0, -1.1}, 0.510);
-
-	ret.direction().setUnit();
-
-	auto d = ret.direction().unit();
-	auto orig = ret.origin();
-
-	auto np = orig + (d * m_focusDistance);
-	auto no = orig + (MU::getSolidSphereRand(m_lensSize));
-
-	ret.setOrigin(no);
-
-	ret.setDirection(np - no);
-
-	return ret;
+	const v3s worldOrigin = m_transform.transformPoint(lensPoint);
+	const v3s worldFocus = m_transform.transformPoint(focusPoint);
+	return Ray{worldOrigin, worldFocus - worldOrigin, VisionType::kAll};
 }
 
 Ray Camera::glowRay(const Ray &primary) const

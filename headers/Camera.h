@@ -45,6 +45,7 @@ private:
 
 	std::shared_ptr<const ImageProperties> m_properties;
 
+	/// Camera-to-world, Maya row-major, translation in the last row.
 	Matrix44 m_transform;
 
 public:
@@ -155,11 +156,15 @@ public:
 	///
 	/// \brief transform
 	/// \return
+	/// Camera-to-world matrix from the scene node.
 	///
 	Matrix44 transform() const;
 	///
 	/// \brief setTransform
 	/// \param transform
+	/// Camera-to-world. Primary rays are built in camera space (thin lens,
+	/// apertures, the historical +Z look with a 45° XZ yaw) and then this
+	/// matrix maps origin as a point and direction as a vector into world.
 	///
 	void setTransform(const Matrix44 &transform);
 	///

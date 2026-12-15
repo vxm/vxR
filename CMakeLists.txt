@@ -19,6 +19,7 @@ set(VXR_SOURCES
 	source/imageData.cpp
 	source/sseUtils.cpp
 	source/MathUtilsUnitTest.cpp
+	source/TransformUnitTest.cpp
 	source/StringUtils.cpp
 	source/VectorUtils.cpp
 	source/Matrix33.cpp
@@ -140,7 +141,14 @@ target_compile_options(vxR PRIVATE
 
 # The differential tests look for NaN positions and compare hits, which -ffast-math
 # turns into undefined behaviour. The engine code they test is still built with it.
-set_source_files_properties(source/AccelUnitTest.cpp PROPERTIES
+# Camera and matrix math is the precision path; keep it off -ffast-math even
+# in Release so ray directions stay stable at 1e-9.
+set_source_files_properties(
+	source/AccelUnitTest.cpp
+	source/Camera.cpp
+	source/Matrix44.cpp
+	source/TransformUnitTest.cpp
+	PROPERTIES
 	COMPILE_OPTIONS "$<$<CONFIG:Release>:-fno-fast-math>;$<$<CONFIG:RelWithDebInfo>:-fno-fast-math>")
 
 include(CheckIPOSupported)
