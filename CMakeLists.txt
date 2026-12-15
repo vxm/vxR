@@ -34,6 +34,7 @@ set(VXR_SOURCES
 	source/Bvh.cpp
 	source/MeshBvh.cpp
 	source/AccelUnitTest.cpp
+	source/ShaderUnitTest.cpp
 	source/BucketList.cpp
 	source/Camera.cpp
 	source/CirclesMap.cpp
@@ -79,6 +80,7 @@ set(VXR_SOURCES
 	source/Status.cpp
 	source/StandardShader.cpp
 	source/Cylinder.cpp
+	source/Denoise.cpp
 	source/visible.cpp
 	source/LightShader.cpp
 	source/Sphere.cpp
@@ -89,14 +91,24 @@ set(VXR_SOURCES
 
 add_executable(vxR ${VXR_SOURCES})
 
+find_path(OIDN_INCLUDE_DIR OpenImageDenoise/oidn.h
+	HINTS /opt/homebrew/include /usr/local/include)
+find_library(OIDN_LIBRARY OpenImageDenoise
+	HINTS /opt/homebrew/lib /usr/local/lib)
+if(NOT OIDN_INCLUDE_DIR OR NOT OIDN_LIBRARY)
+	message(FATAL_ERROR
+		"Open Image Denoise was not found. Install it with: brew install open-image-denoise")
+endif()
+
 target_include_directories(vxR PRIVATE
 	${CMAKE_SOURCE_DIR}/headers
 	${CMAKE_SOURCE_DIR}/source
 	${CMAKE_SOURCE_DIR}/third_party/stb
 	${CMAKE_SOURCE_DIR}/third_party/tinyexr
+	${OIDN_INCLUDE_DIR}
 )
 
-target_link_libraries(vxR PRIVATE Threads::Threads z)
+target_link_libraries(vxR PRIVATE Threads::Threads z ${OIDN_LIBRARY})
 
 # Counters and phase timers behind --stats. OFF compiles every call site away.
 option(VXR_PERF_STATS "Compile the PerfStats counters" ON)
