@@ -14,6 +14,22 @@ CMakeUserPresets.json
 # Keep source PLYs but ignore auxiliary files
 geometry/*.mbvh
 
+# Restored local statue meshes. They stay on disk for renders and are too large for GitHub.
+geometry/bun_zipper.ply
+geometry/bunny.ply
+geometry/dancing_faun_low.ply
+geometry/dogs.ply
+geometry/lucyTop_2.ply
+geometry/mercury_1.ply
+geometry/naranjoBulnes.ply
+geometry/ninph_2.ply
+geometry/pieta.ply
+geometry/raven_skull.ply
+geometry/statue_and_dog_1.ply
+geometry/tennyson_1.ply
+geometry/tiger_snake.ply
+geometry/vmilo_1.ply
+
 # Output images
 image.*.jpg
 *.jpg
