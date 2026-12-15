@@ -39,6 +39,24 @@ void Camera::setTransform(const Matrix44 &transform)
 	m_transform = transform;
 }
 
+v3s Camera::cameraSpaceLook() const
+{
+	v3s look{0.0, 0.0, 1.0};
+	look.rotateX(scalar(2.0) * (MU::PI / 8.0));
+	look.setUnit();
+	return look;
+}
+
+Ray Camera::lookRay() const
+{
+	const v3s camDir = cameraSpaceLook();
+	const v3s camOrigin{0.0, 0.0, 0.0};
+	const v3s focusPoint = camOrigin + (camDir * m_focusDistance);
+	const v3s worldOrigin = m_transform.transformPoint(camOrigin);
+	const v3s worldFocus = m_transform.transformPoint(focusPoint);
+	return Ray{worldOrigin, worldFocus - worldOrigin, VisionType::kAll};
+}
+
 scalar Camera::pixelRadius() const { return m_pixelRadius; }
 
 void Camera::setPixelRadius(const scalar &pixelRadius)

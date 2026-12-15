@@ -168,6 +168,22 @@ public:
 	///
 	void setTransform(const Matrix44 &transform);
 	///
+	/// \brief cameraSpaceLook
+	/// \return
+	/// Unit look axis in camera space after the historical 45° XZ yaw
+	/// (rotateX(pi/4) on +Z). The center-pixel world direction is this
+	/// vector run through transformVector of the camera-to-world matrix.
+	///
+	v3s cameraSpaceLook() const;
+	///
+	/// \brief lookRay
+	/// \return
+	/// Pinhole ray along cameraSpaceLook, no film jitter and no lens. Same
+	/// transformPoint path as ray() so the world direction is the camera-to-world
+	/// matrix applied to that look axis.
+	///
+	Ray lookRay() const;
+	///
 	/// \brief pixelRadius
 	/// \return
 	///

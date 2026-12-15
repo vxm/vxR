@@ -1,6 +1,7 @@
 #include "TransformUnitTest.h"
 
 #include <cmath>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -44,6 +45,37 @@ Matrix44 mayaYaw90(const v3s &translation = v3s::zero)
 					translation.z(), 1.0};
 }
 
+/// Maya row-major rotation around X by 90 degrees (Y toward +Z).
+Matrix44 mayaPitchX90(const v3s &translation = v3s::zero)
+{
+	return Matrix44{1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+					0.0, -1.0, 0.0, 0.0, translation.x(), translation.y(),
+					translation.z(), 1.0};
+}
+
+/// Scene matrices from cam_identity / cam_from_below / cam_roll (translation last row).
+Matrix44 sceneIdentityCam()
+{
+	return Matrix44{1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+					0.0, 0.0, 1.0, 0.0, -2.4, 0.5, -2.4, 1.0};
+}
+
+Matrix44 sceneFromBelowCam()
+{
+	return Matrix44{0.94312784449,   0.327529276362, -0.0568721555096, 0.0,
+					-0.327529276362, 0.886255688981, -0.327529276362,  0.0,
+					-0.0568721555096, 0.327529276362, 0.94312784449,   0.0,
+					-1.15, -0.4, -1.15, 1.0};
+}
+
+Matrix44 sceneRollCam()
+{
+	return Matrix44{0.953153908355,  0.29883623875,  0.046846091645, 0.0,
+					-0.29883623875,  0.906307787037, 0.29883623875,  0.0,
+					0.046846091645, -0.29883623875,  0.953153908355, 0.0,
+					-2.4, 0.5, -2.4, 1.0};
+}
+
 Camera makeTestCamera(const Matrix44 &worldFromCamera)
 {
 	std::shared_ptr<const ImageProperties> props =
@@ -55,6 +87,33 @@ Camera makeTestCamera(const Matrix44 &worldFromCamera)
 	cam.setPixelRadius(scalar(0.0));
 	cam.setTransform(worldFromCamera);
 	return cam;
+}
+
+void printCenterRay(const char *label, Camera &cam)
+{
+	const Ray r = cam.lookRay();
+	const v3s o = r.origin();
+	const v3s d = r.direction().unit();
+	std::cout << std::setprecision(17);
+	std::cout << "  center-ray " << label << " origin=(" << o.x() << ", " << o.y()
+			  << ", " << o.z() << ") dir=(" << d.x() << ", " << d.y() << ", "
+			  << d.z() << ")\n";
+}
+
+void assertLookMatchesMatrix(const char *label, const Matrix44 &worldFromCamera)
+{
+	Camera cam = makeTestCamera(worldFromCamera);
+	const Ray center = cam.lookRay();
+	const v3s expected =
+		worldFromCamera.transformVector(cam.cameraSpaceLook()).unit();
+	if (!nearVec(center.direction().unit(), expected, scalar(1e-9)))
+	{
+		fail(label);
+	}
+	if (!nearVec(center.origin(), worldFromCamera.origin(), scalar(1e-9)))
+	{
+		fail(label);
+	}
 }
 
 } // namespace
@@ -155,6 +214,34 @@ int TransformUnitTest::run()
 		if (rotRay.direction().unit().dot(expectedLook) < scalar(0.999999))
 		{
 			fail("center ray is not the historical look rotated by the camera matrix");
+		}
+		if (!nearVec(identity.cameraSpaceLook(), localLook, scalar(1e-9)))
+		{
+			fail("cameraSpaceLook is not +Z after the 45 degree XZ yaw");
+		}
+
+		assertLookMatchesMatrix(
+			"90 degree Y: center ray != transformVector(cameraSpaceLook)", yaw);
+		assertLookMatchesMatrix(
+			"90 degree X: center ray != transformVector(cameraSpaceLook)",
+			mayaPitchX90(v3s(1.0, 2.0, 3.0)));
+		assertLookMatchesMatrix(
+			"from-below: center ray != transformVector(cameraSpaceLook)",
+			sceneFromBelowCam());
+		assertLookMatchesMatrix(
+			"roll: center ray != transformVector(cameraSpaceLook)", sceneRollCam());
+
+		Camera idScene = makeTestCamera(sceneIdentityCam());
+		Camera belowScene = makeTestCamera(sceneFromBelowCam());
+		Camera rollScene = makeTestCamera(sceneRollCam());
+		printCenterRay("identity", idScene);
+		printCenterRay("from-below", belowScene);
+		printCenterRay("roll", rollScene);
+
+		const v3s belowDir = belowScene.lookRay().direction().unit();
+		if (belowDir.y() <= scalar(0.3))
+		{
+			fail("from-below center ray should look toward +Y");
 		}
 	}
 
