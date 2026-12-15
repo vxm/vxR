@@ -304,9 +304,37 @@ void Scene::buildGrids()
 
 		// The ground fill lives below y=-0.57, under the demo floor. A grid
 		// that asks for a sphere gets a ball of voxels around its own center.
+		auto hasAttr = [&](const std::string &name) {
+			for (const auto &attr : node->attributes())
+			{
+				if (attr.first == name)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
 		if (fill == "sphere")
 		{
 			grid->createSphere(transform.origin(), size * scalar(0.42), 14);
+		}
+		else if (fill == "cave")
+		{
+			// Room around the statue cluster, and a mouth aimed at the camera
+			// so the lens sits in empty space and looks in.
+			const v3s roomMin = hasAttr("roomMin") ? node->getVector3d("roomMin")
+												   : v3s(-2.4, -0.62, -2.9);
+			const v3s roomMax = hasAttr("roomMax") ? node->getVector3d("roomMax")
+												   : v3s(3.3, 2.3, 2.7);
+			const v3s mouth = hasAttr("mouth") ? node->getVector3d("mouth")
+											   : v3s(-4.4, 0.2, -4.4);
+			const scalar mouthRadius =
+				hasAttr("mouthRadius") ? node->getScalar("mouthRadius") : scalar(1.6);
+			const scalar skylightRadius = hasAttr("skylightRadius")
+											 ? node->getScalar("skylightRadius")
+											 : scalar(12.0);
+			grid->fillCave(roomMin, roomMax, mouth, mouthRadius, skylightRadius, 15);
 		}
 		else
 		{
@@ -320,6 +348,16 @@ void Scene::buildGrids()
 		// grid->createBox(BoundingBox(-0.03, -2.3, -0.03, 0.03, 2.1, 0.03), 4);
 		// grid->dumpFileInMemory("/home/mario/Downloads/xyzrgb_statuette_1.ply");
 		// grid->createEdges((unsigned char)12u);
+
+		if (hasAttr("noiseScale"))
+		{
+			const scalar scale = node->getScalar("noiseScale");
+			const scalar carve =
+				hasAttr("noiseCarve") ? node->getScalar("noiseCarve") : scalar(0.32);
+			const scalar add =
+				hasAttr("noiseAdd") ? node->getScalar("noiseAdd") : scalar(0.78);
+			grid->applyNoise(scale, carve, add, 15);
+		}
 
 		auto na = grid->numActiveVoxels();
 		auto totals = grid->getNumberOfVoxels();

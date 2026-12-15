@@ -65,7 +65,7 @@ Common types:
 | `vxRenderSettings` | Resolution, `pixelSamples`, `rayDepth`, `giMultiplier`. |
 | `vxCamera` | Transform, focus, lens, and apertures. |
 | `vxShader` | Diffuse, reflection, refraction, subsurface, and GI coefficients. A coefficient of `0` never fires that lobe. |
-| `vxGrid` | Voxel resolution, size, and shader. Optional `fill = "sphere"`. |
+| `vxGrid` | Voxel resolution, size, and shader. Optional `fill`: `sphere` is a ball, `cave` fills the grid and clears `roomMin`..`roomMax`, a capsule of `mouthRadius` out through `mouth`, and a vertical shaft of `skylightRadius`. Optional `noiseScale`, `noiseCarve`, and `noiseAdd` eat holes out of the solid and grow lumps onto it. |
 | `vxGridGeometry` | PLY file voxelized into the grid. |
 | `vxGeometry` | PLY triangle mesh. |
 | `vxSphere`, `vxCylinder`, `vxPlane` | Analytic primitives. |

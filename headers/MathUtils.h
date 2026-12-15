@@ -154,6 +154,15 @@ public:
 	static Color clamp(const Color &c1, scalar min, scalar max);
 	static unsigned int clamp(unsigned int v, unsigned int min, unsigned int max);
 
+	///
+	/// \brief noise3
+	/// \param x
+	/// \param y
+	/// \param z
+	/// \return
+	/// Smooth value noise in 0..1. The same point always returns the same value.
+	static scalar noise3(scalar x, scalar y, scalar z);
+
 	static scalar lerp(scalar a, scalar b, scalar r);
 	static v3s lerp(const v3s &v1, const v3s &v2s, scalar r);
 	static scalar remap(scalar v, scalar max);

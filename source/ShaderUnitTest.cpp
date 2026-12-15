@@ -85,6 +85,31 @@ int ShaderUnitTest::run()
 	}
 
 	{
+		const scalar a = MU::noise3(0.2, 0.4, 0.8);
+		const scalar b = MU::noise3(0.2, 0.4, 0.8);
+		const scalar c = MU::noise3(4.2, 1.7, -2.0);
+		if (!near(a, b) || a < scalar(0.0) || a > scalar(1.0) || c < scalar(0.0) ||
+			c > scalar(1.0))
+		{
+			fail("3D noise left 0..1 or was not stable");
+		}
+	}
+
+	{
+		const Color a = Color::indexColor(0);
+		const Color b = Color::indexColor(2);
+		const Color c = Color::indexColor(9);
+		if (near(a.r(), b.r()) && near(a.g(), b.g()) && near(a.b(), b.b()))
+		{
+			fail("brick colors 0 and 2 are the same");
+		}
+		if (!(c.b() > c.r() && c.b() > c.g()))
+		{
+			fail("brick color 9 is not the blue slot");
+		}
+	}
+
+	{
 		const v3s dir = v3s(0.3, 0.4, 0.8).unit();
 		const v3s back = MU::directionFromDomeUv(MU::normalToCartesian(dir));
 		if (dir.dot(back) < scalar(0.999))

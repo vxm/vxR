@@ -12,10 +12,75 @@
 #include "PerfStats.h"
 
 #include "CirclesMap.h"
+#include "Color.h"
 
 std::mutex gridMutex;
 
 using namespace vxCore;
+
+namespace
+{
+
+Color legoShade(const VoxelData &data, const Collision &hit, const Color &tint,
+				CirclesMap &studs)
+{
+	// Bit 7 is the active flag written by setByte. The color lives below it.
+	const unsigned char index = data.byte() & 0x7f;
+	const Color brick = Color::indexColor(index) * tint;
+	if (hit.normal().y() > scalar(0.5))
+	{
+		const Color stud(std::min(brick.r() * scalar(1.18), scalar(1.0)),
+						 std::min(brick.g() * scalar(1.18), scalar(1.0)),
+						 std::min(brick.b() * scalar(1.18), scalar(1.0)),
+						 brick.alpha());
+		return studs.compute(hit, stud, brick);
+	}
+	return brick;
+}
+
+bool wallWindow(const v3s &pos, const v3s &roomMin, const v3s &roomMax)
+{
+	const scalar yLo = roomMin.y() + scalar(0.42);
+	const scalar yHi = yLo + scalar(0.62);
+	if (pos.y() < yLo || pos.y() > yHi)
+	{
+		return false;
+	}
+
+	auto opening = [](scalar p, scalar lo, scalar hi) {
+		const scalar span = hi - lo;
+		if (span < scalar(1e-4))
+		{
+			return false;
+		}
+		const scalar u = (p - lo) / span;
+		const scalar centers[3] = {scalar(0.22), scalar(0.50), scalar(0.78)};
+		for (const scalar center : centers)
+		{
+			if (std::abs(u - center) < scalar(0.055))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	const bool xWall = pos.x() < roomMin.x() || pos.x() > roomMax.x();
+	const bool zWall = pos.z() < roomMin.z() || pos.z() > roomMax.z();
+	if (xWall && pos.z() >= roomMin.z() && pos.z() <= roomMax.z() &&
+		opening(pos.z(), roomMin.z(), roomMax.z()))
+	{
+		return true;
+	}
+	if (zWall && pos.x() >= roomMin.x() && pos.x() <= roomMax.x() &&
+		opening(pos.x(), roomMin.x(), roomMax.x()))
+	{
+		return true;
+	}
+	return false;
+}
+
+} // namespace
 
 #define DBL_EPSILON 1e-12
 #define DRAWBBOX 0
@@ -726,6 +791,143 @@ void Grid::createSphere(const v3s &center, const scalar radio,
 	}
 }
 
+void Grid::fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
+				   scalar mouthRadius, scalar skylightRadius,
+				   unsigned char colorIndex)
+{
+	m_occValid = false;
+	const v3s roomCenter = (roomMin + roomMax) * scalar(0.5);
+	v3s outward = mouth - roomCenter;
+	const scalar outwardLength = outward.length();
+	if (outwardLength > scalar(1e-4))
+	{
+		outward = outward * (scalar(1.0) / outwardLength);
+	}
+	const v3s mouthEnd = mouth + outward * scalar(2.5);
+	const v3s segment = mouthEnd - roomCenter;
+	const scalar segmentLength2 = segment.dot(segment);
+	const scalar radius2 = mouthRadius * mouthRadius;
+	const scalar sky2 = skylightRadius * skylightRadius;
+	const v3s skyBase(roomCenter.x(), roomMax.y(), roomCenter.z());
+
+	for (long x = 0; x < m_resolution; ++x)
+	{
+		for (long y = 0; y < m_resolution; ++y)
+		{
+			for (long z = 0; z < m_resolution; ++z)
+			{
+				const v3s pos = getVoxelPosition(x, y, z);
+				bool hollow = pos.x() >= roomMin.x() && pos.x() <= roomMax.x() &&
+							  pos.y() >= roomMin.y() && pos.y() <= roomMax.y() &&
+							  pos.z() >= roomMin.z() && pos.z() <= roomMax.z();
+				if (!hollow && segmentLength2 > scalar(1e-8))
+				{
+					const scalar t = MU::clamp(
+						(pos - roomCenter).dot(segment) / segmentLength2,
+						scalar(0.0), scalar(1.0));
+					const v3s closest = roomCenter + segment * t;
+					const v3s delta = pos - closest;
+					hollow = delta.dot(delta) < radius2;
+				}
+				if (!hollow && sky2 > scalar(0.0) && pos.y() >= roomMax.y())
+				{
+					const scalar dx = pos.x() - skyBase.x();
+					const scalar dz = pos.z() - skyBase.z();
+					hollow = dx * dx + dz * dz < sky2;
+				}
+				if (!hollow && wallWindow(pos, roomMin, roomMax))
+				{
+					hollow = true;
+				}
+				auto &voxel = vxAt(x, y, z);
+				if (hollow)
+				{
+					voxel.deactivate();
+				}
+				else
+				{
+					voxel.setByte(colorIndex);
+				}
+			}
+		}
+	}
+}
+
+void Grid::applyNoise(scalar scale, scalar carveBelow, scalar addAbove,
+					 unsigned char colorIndex)
+{
+	m_occValid = false;
+	if (scale < scalar(1e-3))
+	{
+		scale = scalar(1.0);
+	}
+
+	auto sample = [&](long x, long y, long z) {
+		const v3s pos = getVoxelPosition(x, y, z);
+		return MU::noise3(pos.x() / scale, pos.y() / scale, pos.z() / scale);
+	};
+
+	for (long x = 0; x < m_resolution; ++x)
+	{
+		for (long y = 0; y < m_resolution; ++y)
+		{
+			for (long z = 0; z < m_resolution; ++z)
+			{
+				if (vxAt(x, y, z).active() && sample(x, y, z) < carveBelow)
+				{
+					vxAt(x, y, z).deactivate();
+				}
+			}
+		}
+	}
+
+	std::vector<std::uint8_t> grow(static_cast<std::size_t>(m_c_resXresXres), 0);
+	const int step[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0},
+							{0, -1, 0}, {0, 0, 1},  {0, 0, -1}};
+	for (long x = 0; x < m_resolution; ++x)
+	{
+		for (long y = 0; y < m_resolution; ++y)
+		{
+			for (long z = 0; z < m_resolution; ++z)
+			{
+				if (vxAt(x, y, z).active() || sample(x, y, z) <= addAbove)
+				{
+					continue;
+				}
+				bool touches = false;
+				for (const auto &d : step)
+				{
+					const long nx = x + d[0];
+					const long ny = y + d[1];
+					const long nz = z + d[2];
+					if (nx < 0 || ny < 0 || nz < 0 || nx >= m_resolution ||
+						ny >= m_resolution || nz >= m_resolution)
+					{
+						continue;
+					}
+					if (vxAt(nx, ny, nz).active())
+					{
+						touches = true;
+						break;
+					}
+				}
+				if (touches)
+				{
+					grow[static_cast<std::size_t>(index(x, y, z))] = 1;
+				}
+			}
+		}
+	}
+
+	for (long long i = 0; i < m_c_resXresXres; ++i)
+	{
+		if (grow[static_cast<std::size_t>(i)])
+		{
+			vxAt(i).setByte(colorIndex);
+		}
+	}
+}
+
 void Grid::createBox(const BoundingBox &bb, unsigned char colorIndex)
 {
 	long x, y, z;
@@ -830,10 +1032,7 @@ int Grid::throwRayReference(const Ray &ray, Collision &col) const
 				const auto maxDistance = col.maxDistance();
 				col = c;
 				col.setMaxDistance(maxDistance);
-				auto color1 = Color::indexColor(voxel.data.byte() % 22);
-				auto color2 = Color::indexColor(
-					(voxel.data.byte() + yIndex + xIndex + zIndex) % 22);
-				col.setColor(cm.compute(c, color1, color2));
+				col.setColor(legoShade(voxel.data, c, m_color, cm));
 				col.setValid(true);
 				return 1;
 			}
@@ -1121,10 +1320,7 @@ int Grid::throwRay(const Ray &ray, Collision &col) const
 				const auto maxDistance = col.maxDistance();
 				col = c;
 				col.setMaxDistance(maxDistance);
-				auto color1 = Color::indexColor(data.byte() % 22);
-				auto color2 = Color::indexColor(
-					(data.byte() + yIndex + xIndex + zIndex) % 22);
-				col.setColor(cm.compute(c, color1, color2));
+				col.setColor(legoShade(data, c, m_color, cm));
 				col.setValid(true);
 				return 1;
 			}
