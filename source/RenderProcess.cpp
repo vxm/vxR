@@ -3,9 +3,14 @@
 #include <cmath>
 #include <future>
 #include <iostream>
+#include <string>
 #include <thread>
+#include <vector>
+
+#include "tinyexr.h"
 
 #include "Camera.h"
+#include "Denoise.h"
 #include "Grid.h"
 #include "ImageProperties.h"
 #include "PerfStats.h"
@@ -125,6 +130,11 @@ Status::code RenderProcess::execute()
 	m_renderEndNs = 0;
 	m_finished = false;
 	m_contactBuffer.reserve(m_properties->numPixels());
+	if (m_denoise)
+	{
+		m_albedo.assign(m_properties->numPixels(), Color::zero);
+		m_normal.assign(m_properties->numPixels(), v3s(0, 0, 0));
+	}
 
 #if USE_THREADS
 	const auto &minUpdateInterval = 1; // seconds
@@ -176,6 +186,11 @@ Status::code RenderProcess::execute()
 	render(1, 0);
 #endif
 
+	if (m_denoise && !applyDenoise())
+	{
+		return Status::code::kError;
+	}
+
 	std::cout << "Render Process done, took: "
 			  << TimeUtils::decorateTime(start, 2);
 	return Status::code::kSuccess;
@@ -190,7 +205,11 @@ Shader *RenderProcess::getShader(const Collision &col)
 {
 	Shader *sh;
 
-	if (col.m_geo != nullptr && col.m_geo->shader() != nullptr)
+	if (col.m_shader != nullptr)
+	{
+		sh = col.m_shader;
+	}
+	else if (col.m_geo != nullptr && col.m_geo->shader() != nullptr)
 	{
 		sh = col.m_geo->shader().get();
 	}
@@ -205,16 +224,19 @@ Shader *RenderProcess::getShader(const Collision &col)
 Color RenderProcess::computeReflection(const Ray &ray, const Collision &col,
 									   unsigned int bounces)
 {
-	const auto &n = col.normal();
+	// Same side rule as GI: a back-facing vertex normal still reflects
+	// back into the half-space the ray arrived from.
+	auto n = col.normal().unit();
+	const auto incoming = ray.direction().unit();
+	if (n.dot(incoming) > 0.0)
+	{
+		n = n.inverted();
+	}
 
-	// Reflected direction
-	auto mirrorRay =
-		((n * ray.direction().dot(n) * scalar(-2.0)) + ray.direction());
+	auto mirrorRay = MU::reflect(incoming, n);
 
-	// Noise Sphere
 	auto sh = getShader(col);
-	auto invVRand = MU::getSolidSphereRand3(sh->getReflectionRadius());
-	mirrorRay += invVRand;
+	mirrorRay += MU::getSolidSphereRand3(sh->getReflectionRadius());
 
 	auto reflexRay = Ray(col.position() + n.small(), mirrorRay, VisionType::kAll);
 
@@ -470,6 +492,8 @@ Status::code RenderProcess::render(unsigned int by, unsigned int offset)
 	while (!(itV >= (m_properties->ry())))
 	{
 		Color firstHitColor(Color::zero);
+		Color albedoSum(Color::zero);
+		v3s normalSum(0, 0, 0);
 		const v2s hitCoordinates(itV / (scalar)m_properties->ry(),
 								 itH / (scalar)m_properties->rx());
 		const auto id = itH + (itV * m_properties->rx());
@@ -481,20 +505,51 @@ Status::code RenderProcess::render(unsigned int by, unsigned int offset)
 
 		for (auto s = 0u; s < m_samples; s++)
 		{
-			Collision col;
+			const auto ray = rCamera->ray(hitCoordinates, sampler);
+			// What this pixel sees: the traced color, or the visible dome
+			// when the ray misses. The dome sample stays unclamped.
+			auto seen = [&](const Ray &in, Collision *feature) {
+				Collision seenCol;
+				Color energy = computeEnergyAndColor(in, seenCol, m_rayDepth);
+				if (!seenCol.isValid())
+				{
+					m_scene->domeThrowRay(in, seenCol);
+					energy = seenCol.color();
+				}
+				else if (feature != nullptr)
+				{
+					*feature = seenCol;
+				}
+				return energy;
+			};
 
-			const auto &ray = rCamera->ray(hitCoordinates, sampler);
 			PERF_COUNT(kRayPrimary);
-			Color localColor = computeEnergyAndColor(ray, col, m_rayDepth);
-
-			//			Ray ray({-10, 0.0, 0.0}, {1, 0, 0});
-			//			m_scene->throwRay(ray, col);
-			// Color localColor = col.color();
-
-			if (!col.isValid())
+			Collision feature;
+			Color localColor = seen(ray, m_denoise ? &feature : nullptr);
+			if (m_denoise && feature.isValid())
 			{
-				m_scene->domeThrowRay(ray, col);
-				localColor = col.color();
+				const Color raw = feature.color();
+				albedoSum += Color(std::max(raw.r(), scalar(0.0)),
+								   std::max(raw.g(), scalar(0.0)),
+								   std::max(raw.b(), scalar(0.0)), scalar(1.0));
+				v3s n = feature.normal();
+				if (n.length() > scalar(1e-8))
+				{
+					n = n.unit();
+					if (n.dot(ray.direction()) > 0.0)
+					{
+						n = n.inverted();
+					}
+					normalSum = normalSum + n;
+				}
+			}
+			// Lens scatter. A second ray leaves the same point on the lens
+			// in a nearby direction. Its radiance is the real scene energy,
+			// so a sun disk blooms and a dim wall does not.
+			if (rCamera->glow() > scalar(0.0))
+			{
+				PERF_COUNT(kRayGlow);
+				localColor += seen(rCamera->glowRay(ray), nullptr) * rCamera->glow();
 			}
 
 			firstHitColor += localColor;
@@ -503,6 +558,14 @@ Status::code RenderProcess::render(unsigned int by, unsigned int offset)
 
 		sampler.resetIterator();
 		firstHitColor *= m_c_invSamples;
+		if (m_denoise)
+		{
+			auto alb = albedoSum * m_c_invSamples;
+			m_albedo[id] = Color(std::min(alb.r(), scalar(1.0)),
+								 std::min(alb.g(), scalar(1.0)),
+								 std::min(alb.b(), scalar(1.0)), scalar(1.0));
+			m_normal[id] = normalSum * m_c_invSamples;
+		}
 
 		m_contactBuffer.pixel(id) = firstHitColor;
 
@@ -542,6 +605,70 @@ Status::code RenderProcess::render(unsigned int by, unsigned int offset)
 	return Status::code::kSuccess;
 }
 
+void RenderProcess::setDenoise(bool denoise) { m_denoise = denoise; }
+
+bool RenderProcess::applyDenoise()
+{
+	if (!m_properties)
+	{
+		return false;
+	}
+	const int width = static_cast<int>(m_properties->rx());
+	const int height = static_cast<int>(m_properties->ry());
+	const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
+	if (count == 0 || m_contactBuffer.m_pxs.size() < count || m_albedo.size() < count ||
+		m_normal.size() < count)
+	{
+		std::cerr << "Denoise: the feature buffers do not match the frame"
+				  << std::endl;
+		return false;
+	}
+
+	std::vector<float> color(count * 3);
+	std::vector<float> albedo(count * 3);
+	std::vector<float> normal(count * 3);
+	for (size_t i = 0; i < count; ++i)
+	{
+		const Color &c = m_contactBuffer.m_pxs[i].m_color;
+		color[i * 3 + 0] = static_cast<float>(std::max(c.r(), scalar(0.0)));
+		color[i * 3 + 1] = static_cast<float>(std::max(c.g(), scalar(0.0)));
+		color[i * 3 + 2] = static_cast<float>(std::max(c.b(), scalar(0.0)));
+
+		const Color &a = m_albedo[i];
+		albedo[i * 3 + 0] = static_cast<float>(a.r());
+		albedo[i * 3 + 1] = static_cast<float>(a.g());
+		albedo[i * 3 + 2] = static_cast<float>(a.b());
+
+		const v3s &n = m_normal[i];
+		normal[i * 3 + 0] = static_cast<float>(n.x());
+		normal[i * 3 + 1] = static_cast<float>(n.y());
+		normal[i * 3 + 2] = static_cast<float>(n.z());
+	}
+
+	bool cleanAux = true;
+	if (m_scene != nullptr && m_scene->camera() != nullptr)
+	{
+		const auto &cam = *m_scene->camera();
+		cleanAux = cam.lensSize() <= scalar(1e-8) && cam.pixelRadius() <= scalar(1e-8);
+	}
+
+	std::string error;
+	if (!denoiseFrame(color.data(), albedo.data(), normal.data(), width, height,
+					  cleanAux, error))
+	{
+		std::cerr << "Denoise: " << error << std::endl;
+		return false;
+	}
+
+	for (size_t i = 0; i < count; ++i)
+	{
+		auto &px = m_contactBuffer.m_pxs[i].m_color;
+		const scalar alpha = px.alpha();
+		px = Color(color[i * 3 + 0], color[i * 3 + 1], color[i * 3 + 2], alpha);
+	}
+	return true;
+}
+
 const unsigned char *RenderProcess::generateImage()
 {
 	static_assert(sizeof(float) == 4, "scalar is no 32bits");
@@ -551,24 +678,76 @@ const unsigned char *RenderProcess::generateImage()
 	auto buff = m_imageData.initialise();
 
 	auto pixel = m_imageData.m_pc.get();
-	std::array<unsigned char, 4> tbuff;
+	unsigned int salt = 1u;
 
-	for (auto &&px : m_contactBuffer.m_pxs)
+	auto byteOf = [](scalar displayed, unsigned int noiseSalt) {
+		unsigned int h = noiseSalt * 747796405u + 2891336453u;
+		h = (h ^ (h >> 16)) * 0x7feb352du;
+		h ^= h >> 15;
+		const scalar noise = (h & 65535u) / scalar(65535.0) - scalar(0.5);
+		const int q =
+			static_cast<int>(std::floor(displayed * scalar(255.0) + noise + scalar(0.5)));
+		if (q <= 0)
+		{
+			return static_cast<unsigned char>(0);
+		}
+		if (q >= 255)
+		{
+			return static_cast<unsigned char>(255);
+		}
+		return static_cast<unsigned char>(q);
+	};
+
+	for (const auto &px : m_contactBuffer.m_pxs)
 	{
-		px.m_color.setToGamma(1.0);
-		px.m_color.toRGBA8888(tbuff);
-
-		*pixel = tbuff[0];
-		pixel++;
-		*pixel = tbuff[1];
-		pixel++;
-		*pixel = tbuff[2];
-		pixel++;
-		*pixel = tbuff[3];
-		pixel++;
+		const Color shown = MU::displayColor(px.m_color);
+		*pixel++ = byteOf(shown.r(), salt++);
+		*pixel++ = byteOf(shown.g(), salt++);
+		*pixel++ = byteOf(shown.b(), salt++);
+		*pixel++ = byteOf(MU::remap(px.m_color.alpha(), scalar(255.0)) / scalar(255.0),
+						  salt++);
 	}
 
 	return buff;
+}
+
+bool RenderProcess::writeLinearExr(const std::string &path) const
+{
+	if (!m_properties)
+	{
+		return false;
+	}
+
+	const int width = static_cast<int>(m_properties->rx());
+	const int height = static_cast<int>(m_properties->ry());
+	const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
+	if (count == 0 || m_contactBuffer.m_pxs.size() < count)
+	{
+		return false;
+	}
+
+	std::vector<float> rgb(count * 3);
+	for (size_t i = 0; i < count; ++i)
+	{
+		const Color &c = m_contactBuffer.m_pxs[i].m_color;
+		rgb[i * 3 + 0] = static_cast<float>(c.r());
+		rgb[i * 3 + 1] = static_cast<float>(c.g());
+		rgb[i * 3 + 2] = static_cast<float>(c.b());
+	}
+
+	const char *error = nullptr;
+	const int status = SaveEXR(rgb.data(), width, height, 3, 0, path.c_str(), &error);
+	if (status != 0)
+	{
+		std::cerr << "Could not write " << path;
+		if (error != nullptr)
+		{
+			std::cerr << " (" << error << ")";
+		}
+		std::cerr << std::endl;
+		return false;
+	}
+	return true;
 }
 
 std::shared_ptr<const ImageProperties> RenderProcess::imageProperties() const

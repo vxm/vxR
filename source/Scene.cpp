@@ -109,7 +109,7 @@ void Scene::buildLights()
 	{
 		auto env = createIBLight(FileUtils::resolve(node->getString("filePath")));
 		env->setIntensity(node->getScalar("intensity"));
-		env->setColor(Color::lookup256(node->getColor("color")));
+		env->setColor(node->getColor("color"));
 
 		env->setSamples(node->getInt("samples"));
 		env->setRadius(node->getScalar("radius"));
@@ -124,7 +124,7 @@ void Scene::buildLights()
 	{
 		auto ambient = createAmbientLight();
 		ambient->setIntensity(node->getScalar("intensity"));
-		ambient->setColor(Color::lookup256(node->getColor("color")));
+		ambient->setColor(node->getColor("color"));
 		ambient->setSamples(node->getInt("samples"));
 
 		const auto transform = node->getMatrix("transform");
@@ -137,7 +137,8 @@ void Scene::buildLights()
 	{
 		auto point = createPointLight();
 		point->setIntensity(node->getScalar("intensity"));
-		point->setColor(Color::lookup256(node->getColor("color")));
+		// getColor() is already 0..1. lookup256() would divide by 255 again.
+		point->setColor(node->getColor("color"));
 		point->setSamples(node->getInt("samples"));
 
 		std::string &&cast = node->getString("castShadows"s);
@@ -154,7 +155,7 @@ void Scene::buildLights()
 	{
 		auto point = createSphereLight();
 		point->setIntensity(node->getScalar("intensity"));
-		point->setColor(Color::lookup256(node->getColor("color")));
+		point->setColor(node->getColor("color"));
 		point->setSamples(node->getInt("samples"));
 
 		std::string &&cast = node->getString("castShadows"s);
@@ -189,7 +190,7 @@ void Scene::buildLights()
 	{
 		auto area = createAreaLight();
 		area->setIntensity(node->getScalar("intensity"));
-		area->setColor(Color::lookup256(node->getColor("color")));
+		area->setColor(node->getColor("color"));
 		area->setSamples(node->getInt("samples"));
 
 		area->setMinX(node->getScalar("minX"));
@@ -225,6 +226,17 @@ void Scene::buildCameras()
 		m_camera->setLensSize(lensSize);
 		m_camera->setPixelRadius(pRadius);
 		m_camera->setTransform(transform);
+		for (const auto &attr : node->attributes())
+		{
+			if (attr.first == "glow")
+			{
+				m_camera->setGlow(node->getScalar("glow"));
+			}
+			else if (attr.first == "glowSpread")
+			{
+				m_camera->setGlowSpread(node->getScalar("glowSpread"));
+			}
+		}
 		node->bind(m_camera);
 	}
 }
@@ -292,9 +304,37 @@ void Scene::buildGrids()
 
 		// The ground fill lives below y=-0.57, under the demo floor. A grid
 		// that asks for a sphere gets a ball of voxels around its own center.
+		auto hasAttr = [&](const std::string &name) {
+			for (const auto &attr : node->attributes())
+			{
+				if (attr.first == name)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
 		if (fill == "sphere")
 		{
 			grid->createSphere(transform.origin(), size * scalar(0.42), 14);
+		}
+		else if (fill == "cave")
+		{
+			// Room around the statue cluster, and a mouth aimed at the camera
+			// so the lens sits in empty space and looks in.
+			const v3s roomMin = hasAttr("roomMin") ? node->getVector3d("roomMin")
+												   : v3s(-2.4, -0.62, -2.9);
+			const v3s roomMax = hasAttr("roomMax") ? node->getVector3d("roomMax")
+												   : v3s(3.3, 2.3, 2.7);
+			const v3s mouth = hasAttr("mouth") ? node->getVector3d("mouth")
+											   : v3s(-4.4, 0.2, -4.4);
+			const scalar mouthRadius =
+				hasAttr("mouthRadius") ? node->getScalar("mouthRadius") : scalar(1.6);
+			const scalar skylightRadius = hasAttr("skylightRadius")
+											 ? node->getScalar("skylightRadius")
+											 : scalar(12.0);
+			grid->fillCave(roomMin, roomMax, mouth, mouthRadius, skylightRadius, 15);
 		}
 		else
 		{
@@ -308,6 +348,16 @@ void Scene::buildGrids()
 		// grid->createBox(BoundingBox(-0.03, -2.3, -0.03, 0.03, 2.1, 0.03), 4);
 		// grid->dumpFileInMemory("/home/mario/Downloads/xyzrgb_statuette_1.ply");
 		// grid->createEdges((unsigned char)12u);
+
+		if (hasAttr("noiseScale"))
+		{
+			const scalar scale = node->getScalar("noiseScale");
+			const scalar carve =
+				hasAttr("noiseCarve") ? node->getScalar("noiseCarve") : scalar(0.32);
+			const scalar add =
+				hasAttr("noiseAdd") ? node->getScalar("noiseAdd") : scalar(0.78);
+			grid->applyNoise(scale, carve, add, 15);
+		}
 
 		auto na = grid->numActiveVoxels();
 		auto totals = grid->getNumberOfVoxels();
@@ -340,6 +390,7 @@ void Scene::buildDomes()
 			}
 		}
 		node->bind(dome);
+		dome->prepareSun();
 	}
 }
 
@@ -382,7 +433,8 @@ void Scene::buildPlanes()
 		auto shaderNode = m_nodeDB->getNodeByName(shaderNodeName);
 		if (shaderNode)
 		{
-			plane->setShader(std::static_pointer_cast<Shader>(shaderNode->node()));
+			plane->setShader(
+				std::static_pointer_cast<Shader>(shaderNode->node()).get());
 		}
 
 		node->bind(plane);
@@ -485,6 +537,12 @@ void Scene::buildGeometries()
 
 		geo->setShader(std::static_pointer_cast<Shader>(shaderNode->node()));
 		geo->setTransform(transform);
+
+		if (geo->triangleCount() > 0)
+		{
+			node->bind(geo);
+			continue;
+		}
 
 		auto plyReader = std::make_shared<PLYImporter>(geo);
 		if (plyReader->processPLYFile(path))
@@ -739,6 +797,7 @@ vxTriangleMeshHandle Scene::createGeometry(const std::string &path,
 	m_accel->addVisible(geo);
 
 	m_geometries.emplace_back(geo);
+	m_triangleMeshes.emplace_back(geo);
 
 	return geo;
 }
@@ -797,6 +856,38 @@ int Scene::domeThrowRay(const Ray &ray, Collision &collide) const
 	return 0;
 }
 
+Color Scene::domeDirectLight(const Ray &ray, const Collision &collide) const
+{
+	if (m_domes.empty() || !m_domes[0]->hasSun())
+	{
+		return Color::zero;
+	}
+
+	const auto &dome = *m_domes[0];
+	auto n = collide.normal().unit();
+	if (n.dot(ray.direction()) > 0.0)
+	{
+		n = n.inverted();
+	}
+
+	const scalar ndotl = n.dot(dome.sunDirection());
+	if (ndotl <= 0.0)
+	{
+		return Color::zero;
+	}
+
+	const Ray shadow(collide.position() + n.small(), dome.sunDirection(),
+					 VisionType::kOpaque);
+	Collision blocked;
+	PERF_COUNT(kRayShadow);
+	if (throwRay(shadow, blocked) == 1)
+	{
+		return Color::zero;
+	}
+
+	return dome.sunIrradiance() * ndotl;
+}
+
 int Scene::domeComputeLight(const Ray &ray, Collision &collide) const
 {
 	if (!m_domes.empty())
@@ -812,6 +903,8 @@ int Scene::domeComputeLight(const Ray &ray, Collision &collide) const
 int Scene::throwRay(const Ray &ray, Collision &collide) const
 {
 	collide.setValid(false);
+	collide.m_geo = nullptr;
+	collide.m_shader = nullptr;
 
 	PERF_COUNT(kAccelCast);
 

@@ -49,63 +49,63 @@ Color Color::lookup256(const Color &col)
 
 Color Color::indexColor(const unsigned char idx)
 {
+	// Brick colors. The low seven bits of a voxel are the index; bit 7 is
+	// the active flag, so callers mask it off before asking.
 	switch (idx % 25)
 	{
 	case 0:
-		return red;
+		return Color(0.72, 0.16, 0.12, 1.0);
 	case 1:
-		return green;
+		return Color(0.16, 0.52, 0.22, 1.0);
 	case 2:
-		return blue;
+		return Color(0.14, 0.28, 0.72, 1.0);
 	case 3:
-		return yellow;
+		return Color(0.86, 0.72, 0.16, 1.0);
 	case 4:
-		return yellow;
+		return Color(0.90, 0.52, 0.12, 1.0);
 	case 5:
-		return grey;
+		return Color(0.55, 0.55, 0.52, 1.0);
 	case 6:
-		return grey;
+		return Color(0.22, 0.22, 0.24, 1.0);
 	case 7:
-		return green;
+		return Color(0.10, 0.42, 0.28, 1.0);
 	case 8:
-		return red;
+		return Color(0.55, 0.12, 0.16, 1.0);
 	case 9:
-		return blue;
+		return Color(0.20, 0.45, 0.72, 1.0);
 	case 10:
-		return yellow;
+		return Color(0.78, 0.62, 0.28, 1.0);
 	case 11:
-		return red;
+		return Color(0.62, 0.18, 0.14, 1.0);
 	case 12:
-		return grey;
+		return Color(0.72, 0.72, 0.68, 1.0);
 	case 13:
-		return red;
+		return Color(0.82, 0.28, 0.18, 1.0);
 	case 14:
-		return orangePink;
+		return Color(0.86, 0.45, 0.55, 1.0);
 	case 15:
-		return white;
+		return Color(0.90, 0.88, 0.82, 1.0);
 	case 16:
-		return red;
+		return Color(0.45, 0.12, 0.14, 1.0);
 	case 17:
-		return greenishYellow;
+		return Color(0.62, 0.68, 0.22, 1.0);
 	case 18:
-		return green;
+		return Color(0.18, 0.58, 0.32, 1.0);
 	case 19:
-		return green;
+		return Color(0.12, 0.48, 0.42, 1.0);
 	case 20:
-		return pink;
+		return Color(0.78, 0.42, 0.58, 1.0);
 	case 21:
-		return yellow;
+		return Color(0.92, 0.78, 0.28, 1.0);
 	case 22:
-		return red;
+		return Color(0.48, 0.28, 0.62, 1.0);
 	case 23:
-		return blue;
+		return Color(0.16, 0.32, 0.58, 1.0);
 	case 24:
-		return red;
+		return Color(0.58, 0.36, 0.18, 1.0);
 	default:
-		return red;
+		return Color(0.72, 0.16, 0.12, 1.0);
 	}
-
-	return red;
 }
 
 void Color::set(scalar r, scalar g, scalar b, scalar a)

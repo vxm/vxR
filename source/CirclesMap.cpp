@@ -1,25 +1,37 @@
 #include "CirclesMap.h"
 
+#include <algorithm>
+#include <cmath>
+
 using namespace vxCore;
 
 Color CirclesMap::compute(const Collision &collision, const Color &innerColor,
 						  const Color &outerColor) const
 {
-	Color outColor(outerColor);
-
 	const auto &uv = collision.uv();
-	auto dst = sqrtf(powf(0.5 - uv.x(), 2.0) +
-					 powf(0.5 - uv.y(), 2.0)); // collision.uv().distance(v2s(0.5,
-											   // 0.5));
-
-	if (dst < .35)
+	const scalar edge = std::min(std::min(uv.x(), scalar(1.0) - uv.x()),
+								 std::min(uv.y(), scalar(1.0) - uv.y()));
+	// The seam around the brick. It was left as the plain outer color.
+	if (edge < scalar(0.08))
 	{
-		outColor = innerColor;
+		return outerColor * scalar(0.72);
 	}
 
-	return outColor;
+	const scalar dx = uv.x() - scalar(0.5);
+	const scalar dy = uv.y() - scalar(0.5);
+	const scalar dist = std::sqrt(dx * dx + dy * dy);
+	if (dist < scalar(0.22))
+	{
+		return innerColor;
+	}
+	if (dist < scalar(0.28))
+	{
+		return innerColor * scalar(0.82);
+	}
+	return outerColor;
 }
 
-Color vxCore::CirclesMap::compute(const Collision &collision) const {
-    return Color::white;
+Color CirclesMap::compute(const Collision &collision) const
+{
+	return compute(collision, Color::white, Color(0.72, 0.72, 0.68, 1.0));
 }

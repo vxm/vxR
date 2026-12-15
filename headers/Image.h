@@ -27,6 +27,14 @@ public:
 	///
 	virtual Color compute(const Collision &collision) const override;
 	///
+	/// \brief sunIrradiance
+	/// \param direction
+	/// \param irradiance
+	/// \return
+	/// Integrates pixels near the brightest one. direction looks toward that
+	/// spot. False when the bright area is too wide to be a sun.
+	bool sunIrradiance(v3s &direction, Color &irradiance) const;
+	///
 	/// \brief m_prop
 	///
 	ImagePropertiesHandle m_prop;

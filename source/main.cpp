@@ -7,6 +7,7 @@
 
 #include "AccelStructure.h"
 #include "AccelUnitTest.h"
+#include "ShaderUnitTest.h"
 #include "Clock.h"
 #include "FileUtils.h"
 #include "Grid.h"
@@ -39,6 +40,7 @@ struct RunOptions
 	bool stats{false};
 	std::string statsOut;
 	bool quiet{false};
+	bool denoise{true};
 	std::string out;
 	unsigned resX{0}; // 0 keeps the scene value.
 	unsigned resY{0};
@@ -57,7 +59,7 @@ static int renderOptionArgs(const char *arg)
 			return 2;
 		}
 	}
-	for (const auto *name : {"--stats", "--quiet"})
+	for (const auto *name : {"--stats", "--quiet", "--no-denoise"})
 	{
 		if (name == std::string(arg))
 		{
@@ -97,7 +99,18 @@ static bool parseRunOptions(int argc, char *argv[], RunOptions &opt)
 
 		if (taken == 1)
 		{
-			(arg == "--stats" ? opt.stats : opt.quiet) = true;
+			if (arg == "--stats")
+			{
+				opt.stats = true;
+			}
+			else if (arg == "--quiet")
+			{
+				opt.quiet = true;
+			}
+			else
+			{
+				opt.denoise = false;
+			}
 			continue;
 		}
 
@@ -289,6 +302,7 @@ int executeRenderProcess(int argc, char *argv[])
 			rp.setVisSamples(samples);
 			rp.setRayDepth(rayDepth);
 			rp.setSamples(samples);
+			rp.setDenoise(opt.denoise);
 
 			// create the render process
 
@@ -333,16 +347,48 @@ int executeRenderProcess(int argc, char *argv[])
 				std::string fileName =
 					opt.out.empty() ? FileUtils::makeUnique(baseName, 0.0) : opt.out;
 
+				auto swapExtension = [](const std::string &path, const char *ext) {
+					const auto slash = path.find_last_of('/');
+					const auto dot = path.find_last_of('.');
+					if (dot == std::string::npos ||
+						(slash != std::string::npos && dot < slash))
+					{
+						return path + ext;
+					}
+					return path.substr(0, dot) + ext;
+				};
+				const auto exrName = swapExtension(fileName, ".exr");
+				{
+					ScopedPhase encodePhase(Phase::kImageEncode);
+					if (rp.writeLinearExr(exrName))
+					{
+						std::cout << "\t\tLinear plate :"s << exrName << std::endl;
+					}
+				}
+
 				std::cout << "Opening file: "s << fileName << " to write."s
 						  << std::endl;
 
-				// TODO: investigate other formats and resolution limits
+				const auto lower = fileName.size() >= 4
+									   ? fileName.substr(fileName.size() - 4)
+									   : std::string();
+				const bool asPng = lower == ".png";
 				int written = 0;
 				{
 					ScopedPhase encodePhase(Phase::kImageEncode);
-					written =
-						stbi_write_jpg(fileName.c_str(), renderProperties->rx(),
-									   renderProperties->ry(), 4, bff, 100);
+					if (asPng)
+					{
+						written = stbi_write_png(
+							fileName.c_str(), renderProperties->rx(),
+							renderProperties->ry(), 4, bff,
+							renderProperties->rx() * 4);
+					}
+					else
+					{
+						written = stbi_write_jpg(
+							fileName.c_str(), renderProperties->rx(),
+							renderProperties->ry(), 4, bff, 100);
+					}
 				}
 				if (written == 0)
 				{
@@ -440,15 +486,17 @@ int printHelp()
 			  << "\t   --threads <n>       render threads (default: min(cores, 6))" << std::endl
 			  << "\t   --res <W>x<H>       override scene resolution" << std::endl
 			  << "\t   --samples <n>       override scene pixelSamples" << std::endl
-			  << "\t   --out <file.jpg>    output image (default: image.NNNNNNN.jpg)" << std::endl
+			  << "\t   --out <file>       display image, .jpg or .png (default: image.NNNNNNN.jpg)." << std::endl
+			  << "\t                     A linear .exr is written beside it." << std::endl
 			  << "\t   --stats             print counters, timings and sanity checks" << std::endl
 			  << "\t   --stats-out <file>  write them as JSON (implies --stats)" << std::endl
 			  << "\t   --quiet             skip the per ray debug print" << std::endl
+			  << "\t   --no-denoise        keep the sampled plate unfiltered" << std::endl
+			  << "\t env VXR_MESH=bvh      per-mesh triangle BVH (closest-hit, default)"
+			  << std::endl
+			  << "\t env VXR_MESH=csr      CSR GeoGrid + DDA"
+			  << std::endl
 			  << "\t env VXR_MESH=ref      old GeoGrid walk"
-			  << std::endl
-			  << "\t env VXR_MESH=csr      CSR GeoGrid + DDA (default)"
-			  << std::endl
-			  << "\t env VXR_MESH=bvh      per-mesh triangle BVH (closest-hit)"
 			  << std::endl;
 
 	return 0;
@@ -517,11 +565,14 @@ int main(int argc, char *argv[])
 		printHelp();
 		break;
 	case 2:
+	{
 		GridUnitTest::testGrid();
 		MUUnitTest::testMU();
-		// The differential tests decide the exit code.
-		exitCode = AccelUnitTest::run() == 0 ? 0 : 1;
+		const int shaderFails = ShaderUnitTest::run();
+		const int accelFails = AccelUnitTest::run();
+		exitCode = (shaderFails == 0 && accelFails == 0) ? 0 : 1;
 		break;
+	}
 	default:
 		exitCode = executeRenderProcess(argc, argv);
 		break;

@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "ImageProperties.h"
 #include "Process.h"
@@ -59,6 +61,11 @@ private:
 	/// \brief m_contactBuffer
 	///
 	ContactBuffer m_contactBuffer;
+	/// First-hit surface color and world normal, averaged like the beauty.
+	/// Empty unless denoising is on.
+	std::vector<Color> m_albedo;
+	std::vector<v3s> m_normal;
+	bool m_denoise{true};
 	///
 	unsigned int m_samples = 1u;
 	///
@@ -83,6 +90,12 @@ private:
 	std::chrono::steady_clock::time_point m_renderBegin;
 	std::atomic<std::int64_t> m_renderEndNs{0};
 
+	///
+	/// \brief applyDenoise
+	/// \return
+	/// Replaces the linear plate with the denoised one.
+	bool applyDenoise();
+
 public:
 	// constructor with imageproperties propagation
 	RenderProcess(ImagePropertiesHandle &prop, unsigned int samples);
@@ -102,6 +115,23 @@ public:
 
 	// void createBucketList(unsigned int samples);
 	const unsigned char *generateImage();
+	///
+	/// \brief writeLinearExr
+	/// \param path
+	/// \return
+	/// Writes the sample buffer as linear float OpenEXR, before the display grade.
+	bool writeLinearExr(const std::string &path) const;
+	///
+	/// \brief setDenoise
+	/// \param denoise
+	/// When set, the linear plate is filtered after sampling, before the
+	/// display grade.
+	void setDenoise(bool denoise);
+	///
+	/// \brief denoise
+	/// \return
+	///
+	bool denoise() const { return m_denoise; }
 	///
 	/// \brief setDatabase
 	/// \return

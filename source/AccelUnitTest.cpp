@@ -1354,6 +1354,32 @@ int testMeshBvh()
 	const v3s n(-1, 0, 0);
 	const v2s uv(0.5, 0.5);
 
+	{
+		const char *env = std::getenv("VXR_MESH");
+		if (!env || env[0] == '\0')
+		{
+			if (saved != MeshBackend::kBvh)
+			{
+				fail("unset VXR_MESH selected a backend other than bvh");
+			}
+			auto def = makeTestMesh({v3s(0, 0, 0), v3s(1, 0, 0), v3s(0, 1, 0)},
+									{{{0, 1, 2}}}, n);
+			if (def->meshBvh().empty())
+			{
+				fail("default close() did not build a triangle BVH");
+			}
+			else
+			{
+				std::cout << "  default VXR_MESH is bvh ("
+						  << def->meshBvh().buildInfo().nodes << " nodes)\n";
+			}
+		}
+		else
+		{
+			std::cout << "  VXR_MESH=" << env << " (override)\n";
+		}
+	}
+
 	// Two-triangle near-cell miss / far hit from testMeshGrid. Both must hit.
 	{
 		const v3s nearA(0.04, 0.480, 0.480), nearB(0.05, 0.480, 0.490),
@@ -1741,7 +1767,10 @@ int AccelUnitTest::run()
 	failures += testSlab(rayCount);
 	failures += testSynthetic(rayCount);
 	failures += testDegenerateTrees(rayCount);
-	failures += testGrids(rayCount);
+	if (envInt("VXR_AT_SKIP_GRIDS", 0) == 0)
+	{
+		failures += testGrids(rayCount);
+	}
 	failures += testMeshGrid();
 	failures += testMeshBvh();
 

@@ -181,7 +181,10 @@ Color PointLight::acummulationLight(const Ray &,
 		Ray ff(pp + collision.normal().small(), p.inverted(), VisionType::kOpaque);
 		ff.setLength(p.length());
 
-		if (m_castShadows && reachesLightSource(ff))
+		// Shadows off means the light always arrives, matching DirectLight
+		// and SunLight. The old test required shadows to be on, so a point
+		// light with castShadows false contributed nothing.
+		if (!m_castShadows || reachesLightSource(ff))
 		{
 			ret = color().gained(lumm);
 		}
@@ -262,7 +265,7 @@ Color SphereLight::acummulationLight(const Ray &,
 		Ray ff(cp + collision.normal().small(), p, VisionType::kOpaque);
 		ff.setLength(p.length());
 
-		if (m_castShadows && reachesLightSource(ff))
+		if (!m_castShadows || reachesLightSource(ff))
 		{
 			ret = c.gained(lumm);
 		}
@@ -521,8 +524,10 @@ Color AreaLight::acummulationLight(const Ray &,
 		{
 			const Ray ff(cPnt + littleNormal, orientation);
 			Collision col;
-			PERF_COUNT(kRayShadow);
-			if (!(m_scene->throwRay(ff, col) == 1))
+			const bool blocked =
+				m_castShadows &&
+				(PERF_COUNT(kRayShadow), m_scene->throwRay(ff, col) == 1);
+			if (!blocked)
 			{
 				auto ratio = lightRatio(f, orientation);
 				ret += color().gained(finalIntensity * (ratio * ratio * ratio));

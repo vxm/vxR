@@ -7,6 +7,8 @@
 
 #define USE_STORE_RAND 0
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <random>
 
@@ -91,6 +93,14 @@ v3s MathUtils::cartesianToNormal(const v2s &coords)
 	return v3s{x, y, z}.unit();
 }
 
+v3s MathUtils::directionFromDomeUv(const v2s &uv)
+{
+	const scalar lon = uv.x() * scalar(2.0) * PI - PI;
+	const scalar lat = uv.y() * PI - (PI / scalar(2.0));
+	const scalar cy = std::cos(lat);
+	return v3s(std::cos(lon) * cy, std::sin(lat), std::sin(lon) * cy).unit();
+}
+
 v3s MathUtils::rectAndPlane(const v3s &ray, const Plane &plane)
 {
 	switch (plane.m_type)
@@ -159,6 +169,13 @@ scalar MathUtils::area(const v3s &p1, const v3s &p2, const v3s &p3)
 v3s MathUtils::normal(const v3s &p1, const v3s &p2, const v3s &p3)
 {
 	return (p2 - p1).cross(p3 - p1).unit();
+}
+
+v3s MathUtils::reflect(const v3s &incoming, const v3s &normal)
+{
+	const auto i = incoming.unit();
+	const auto n = normal.unit();
+	return i - n * (scalar(2.0) * i.dot(n));
 }
 
 v3s MathUtils::closestPointInLine(const v3s &p1, const v3s &p2, const v3s &p)
@@ -333,9 +350,87 @@ unsigned int MathUtils::clamp(unsigned int val, unsigned int min,
 	return std::max(std::min(max, val), min);
 }
 
+scalar MathUtils::noise3(scalar x, scalar y, scalar z)
+{
+	auto lattice = [](int ix, int iy, int iz) {
+		std::uint32_t h = static_cast<std::uint32_t>(ix) * 374761393u +
+						  static_cast<std::uint32_t>(iy) * 668265263u +
+						  static_cast<std::uint32_t>(iz) * 2146121005u;
+		h = (h ^ (h >> 13)) * 1274126177u;
+		return (h ^ (h >> 16)) / scalar(4294967295.0);
+	};
+	auto fade = [](scalar t) { return t * t * (scalar(3.0) - scalar(2.0) * t); };
+
+	const int x0 = static_cast<int>(std::floor(x));
+	const int y0 = static_cast<int>(std::floor(y));
+	const int z0 = static_cast<int>(std::floor(z));
+	const scalar tx = fade(x - static_cast<scalar>(x0));
+	const scalar ty = fade(y - static_cast<scalar>(y0));
+	const scalar tz = fade(z - static_cast<scalar>(z0));
+
+	const scalar c00 = lerp(lattice(x0, y0, z0), lattice(x0 + 1, y0, z0), tx);
+	const scalar c10 = lerp(lattice(x0, y0 + 1, z0), lattice(x0 + 1, y0 + 1, z0), tx);
+	const scalar c01 = lerp(lattice(x0, y0, z0 + 1), lattice(x0 + 1, y0, z0 + 1), tx);
+	const scalar c11 =
+		lerp(lattice(x0, y0 + 1, z0 + 1), lattice(x0 + 1, y0 + 1, z0 + 1), tx);
+	return lerp(lerp(c00, c10, ty), lerp(c01, c11, ty), tz);
+}
+
 scalar MathUtils::lerp(scalar a, scalar b, scalar r)
 {
 	return (b * r) + (a * (1.0 - r));
+}
+
+scalar MathUtils::filmic(scalar x)
+{
+	if (!(x > scalar(0.0)))
+	{
+		return scalar(0.0);
+	}
+	// Narkowicz fit of the ACES film curve.
+	const scalar a = scalar(2.51);
+	const scalar b = scalar(0.03);
+	const scalar c = scalar(2.43);
+	const scalar d = scalar(0.59);
+	const scalar e = scalar(0.14);
+	const scalar y = (x * (a * x + b)) / (x * (c * x + d) + e);
+	return std::min(std::max(y, scalar(0.0)), scalar(1.0));
+}
+
+scalar MathUtils::srgbEncode(scalar linear)
+{
+	if (!(linear > scalar(0.0)))
+	{
+		return scalar(0.0);
+	}
+	if (linear >= scalar(1.0))
+	{
+		return scalar(1.0);
+	}
+	if (linear <= scalar(0.0031308))
+	{
+		return linear * scalar(12.92);
+	}
+	return scalar(1.055) * std::pow(linear, scalar(1.0) / scalar(2.4)) -
+		   scalar(0.055);
+}
+
+Color MathUtils::displayColor(const Color &linear)
+{
+	const scalar r = std::max(linear.r(), scalar(0.0));
+	const scalar g = std::max(linear.g(), scalar(0.0));
+	const scalar b = std::max(linear.b(), scalar(0.0));
+	const scalar lum = scalar(0.2126729) * r + scalar(0.7151522) * g +
+					   scalar(0.0721750) * b;
+	if (!(lum > scalar(1e-12)))
+	{
+		return Color(scalar(0.0), scalar(0.0), scalar(0.0), linear.alpha());
+	}
+
+	const scalar scale = filmic(lum) / lum;
+	return Color(srgbEncode(std::min(r * scale, scalar(1.0))),
+				 srgbEncode(std::min(g * scale, scalar(1.0))),
+				 srgbEncode(std::min(b * scale, scalar(1.0))), linear.alpha());
 }
 
 scalar MathUtils::remap(scalar v, scalar max)
@@ -352,7 +447,7 @@ Color MathUtils::remap(const Color &col, scalar min, scalar max)
 Color MathUtils::lerp(const Color &c1, const Color &c2, scalar r)
 {
 	return {lerp(c1.r(), c2.r(), r), lerp(c1.g(), c2.g(), r),
-			lerp(c1.b(), c2.b(), r), lerp(c1.b(), c2.b(), r)};
+			lerp(c1.b(), c2.b(), r), lerp(c1.alpha(), c2.alpha(), r)};
 }
 
 scalar MathUtils::remap(scalar v, scalar min, scalar max)

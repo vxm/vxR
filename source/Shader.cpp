@@ -2,6 +2,7 @@
 
 #include "Geometry.h"
 #include "MathUtils.h"
+#include "Scene.h"
 #include <algorithm>
 
 using namespace vxCore;
@@ -173,6 +174,10 @@ Lambert::Lambert() : Shader() {}
 Color Lambert::getLumminance(const Ray &ray, const Collision &collide) const
 {
 	auto lumm = getLightLoop(ray, collide);
+	if (m_scene != nullptr)
+	{
+		lumm += m_scene->domeDirectLight(ray, collide);
+	}
 
 	return lumm;
 }

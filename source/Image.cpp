@@ -143,6 +143,92 @@ bool Image::load()
 	return true;
 }
 
+bool Image::sunIrradiance(v3s &direction, Color &irradiance) const
+{
+	if (!m_data.hasData() || !m_prop)
+	{
+		return false;
+	}
+
+	const unsigned rx = m_prop->rx();
+	const unsigned ry = m_prop->ry();
+	if (rx < 2 || ry < 2)
+	{
+		return false;
+	}
+
+	unsigned stride = 1;
+	while ((static_cast<unsigned long>(rx) / stride) *
+			   (static_cast<unsigned long>(ry) / stride) >
+		   1500000ul)
+	{
+		stride *= 2;
+	}
+
+	auto luminance = [](const std::array<double, 4> &px) {
+		return 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
+	};
+
+	double maxLum = 0.0;
+	for (unsigned y = 0; y < ry; y += stride)
+	{
+		for (unsigned x = 0; x < rx; x += stride)
+		{
+			const auto px = m_data.sample(
+				v2s((y + 0.5) / static_cast<double>(ry),
+					(x + 0.5) / static_cast<double>(rx)));
+			maxLum = std::max(maxLum, luminance(px));
+		}
+	}
+	// A dim sky has no disk worth a shadow ray.
+	if (maxLum < 1.0)
+	{
+		return false;
+	}
+
+	const double threshold = maxLum * 0.5;
+	const double du = (2.0 * MU::PI) / static_cast<double>(rx);
+	const double dv = MU::PI / static_cast<double>(ry);
+	const double weightScale = static_cast<double>(stride) * stride;
+
+	Color sum{0.0, 0.0, 0.0, 1.0};
+	v3s dirSum{0.0, 0.0, 0.0};
+	double solid = 0.0;
+
+	for (unsigned y = 0; y < ry; y += stride)
+	{
+		const double v = (y + 0.5) / static_cast<double>(ry);
+		const double lat = 1.0 - v;
+		const double belt = std::sin(lat * MU::PI);
+		for (unsigned x = 0; x < rx; x += stride)
+		{
+			const auto px = m_data.sample(
+				v2s(v, (x + 0.5) / static_cast<double>(rx)));
+			if (luminance(px) < threshold)
+			{
+				continue;
+			}
+			const double lon = (x + 0.5) / static_cast<double>(rx);
+			const v3s dir = MU::directionFromDomeUv(v2s(lon, lat));
+			const double w = belt * du * dv * weightScale;
+			sum += Color(px[0], px[1], px[2], 1.0) * w;
+			dirSum += dir * (luminance(px) * w);
+			solid += w;
+		}
+	}
+
+	// Wider than this is a bright sky, not a sun. Hemisphere sampling
+	// already lights that case, and a single shadow ray would be wrong.
+	if (solid <= 0.0 || solid > 0.25 || dirSum.length() < scalar(1e-8))
+	{
+		return false;
+	}
+
+	direction = dirSum.unit();
+	irradiance = sum;
+	return true;
+}
+
 Color Image::compute(const Collision &collision) const
 {
 	if (m_data.hasData())

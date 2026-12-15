@@ -15,7 +15,7 @@ class Ray;
 class TriRef;
 
 ///
-/// Per-mesh triangle BVH, selectable as VXR_MESH=bvh.
+/// Per-mesh triangle BVH, the default VXR_MESH backend (also VXR_MESH=bvh).
 ///
 /// Built over triangle AABBs with the same binned SAH as the scene Bvh
 /// (headers/Bvh.h). Traversal is closest-hit: a later triangle that is nearer

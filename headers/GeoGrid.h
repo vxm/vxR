@@ -29,8 +29,8 @@ struct SearchResult
 ///
 /// Per-mesh accelerator selected by VXR_MESH.
 /// ref keeps the original store and plane-offset walk.
-/// csr (the default) is the compact cell list plus a DDA marcher.
-/// bvh is the closest-hit triangle tree owned by TriangleMesh.
+/// csr is the compact cell list plus a DDA marcher.
+/// bvh (the default) is the closest-hit triangle tree owned by TriangleMesh.
 enum class MeshBackend
 {
 	kRef,
@@ -196,7 +196,7 @@ public:
 	///
 	bool hasTriangles(const long idx) const;
 
-	/// VXR_MESH=ref|csr|bvh. Unset is csr. setBackend overrides it.
+	/// VXR_MESH=ref|csr|bvh. Unset or empty is bvh. setBackend overrides it.
 	static void setBackend(MeshBackend mode);
 	static MeshBackend backend();
 	static const char *backendName();

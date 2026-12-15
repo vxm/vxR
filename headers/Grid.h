@@ -565,6 +565,30 @@ public:
 	virtual void updateBoundingBox() override;
 	long long legolizeColors();
 	void createBox(const BoundingBox &bb, unsigned char colorIndex);
+	///
+	/// \brief fillCave
+	/// \param roomMin
+	/// \param roomMax
+	/// \param mouth
+	/// \param mouthRadius
+	/// \param colorIndex
+	/// Fills the grid, then clears a room, a capsule from the room center
+	/// out through mouth, and a vertical shaft of skylightRadius so light
+	/// from above can reach the room. A skylight radius of 0 leaves the roof.
+	void fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
+				  scalar mouthRadius, scalar skylightRadius,
+				  unsigned char colorIndex);
+	///
+	/// \brief applyNoise
+	/// \param scale
+	/// \param carveBelow
+	/// \param addAbove
+	/// \param colorIndex
+	/// Samples 3D value noise at each voxel. Active voxels below carveBelow
+	/// are removed. Empty voxels above addAbove that touch a solid neighbor
+	/// are added, so the volume grows lumps and loses holes.
+	void applyNoise(scalar scale, scalar carveBelow, scalar addAbove,
+					unsigned char colorIndex);
 	Geometry *getVisibleVoxelGeo() const;
 	void setVisibleVoxelGeo(Geometry *visibleVoxelGeo);
 }; // namespace vxCore

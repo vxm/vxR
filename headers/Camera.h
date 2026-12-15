@@ -35,6 +35,10 @@ private:
 	scalar m_hApTan = tan(-m_horizontalAperture / scalar(2.0));
 	scalar m_vApTan = tan(-m_verticalAperture / scalar(2.0));
 	scalar m_pixelRadius{1.0};
+	/// Weight of the lens-scatter ray. 0 leaves the camera a plain thin lens.
+	scalar m_glow{0.0};
+	/// Angular radius, in radians, of that scatter.
+	scalar m_glowSpread{0.0};
 
 	scalar m_rx = 0;
 	scalar m_ry = 0;
@@ -76,6 +80,14 @@ public:
 	/// \return
 	///
 	Ray ray(const v2s &coord, Sampler &sampler) const;
+	///
+	/// \brief glowRay
+	/// \param primary
+	/// \return
+	/// A ray from the same point on the lens, scattered by up to glowSpread
+	/// radians. Traced in addition to the thin-lens ray so a bright source
+	/// blooms into neighboring pixels. Not a blur of the finished image.
+	Ray glowRay(const Ray &primary) const;
 	///
 	/// \brief givemeRandRay
 	/// \param coord
@@ -164,6 +176,18 @@ public:
 	void setLensSize(const scalar &lensSize);
 	scalar focalLength() const;
 	void setFocalLength(const scalar &focalLength);
+	///
+	/// \brief glow
+	/// \return
+	/// How much of the scattered ray is added to the thin-lens sample.
+	scalar glow() const;
+	void setGlow(scalar glow);
+	///
+	/// \brief glowSpread
+	/// \return
+	/// Scatter radius in radians.
+	scalar glowSpread() const;
+	void setGlowSpread(scalar glowSpread);
 };
 
 } // namespace vxCore
