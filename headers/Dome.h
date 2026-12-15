@@ -29,6 +29,11 @@ class Dome
 	bool m_hasSun{false};
 	v3s m_sunDir{0.0, 1.0, 0.0};
 	Color m_sunIrradiance{0.0, 0.0, 0.0, 1.0};
+	/// Steradians of the detected disk. 0 when there is no sun.
+	scalar m_sunSolidAngle{0.0};
+	/// When set, the direct sun term is the MIS shadow ray, not E*N·L.
+	bool m_useMis{false};
+	SkyDistribution m_sky;
 	
 public:
 	///
@@ -103,6 +108,9 @@ public:
 	/// \brief prepareSun
 	/// Finds the sun disk in the light image and stores its direction.
 	void prepareSun();
+	/// Called before worker threads start. Reuse the table across frames.
+	void prepareSky();
+	const SkyDistribution &sky() const { return m_sky; }
 	///
 	/// \brief hasSun
 	/// \return
@@ -117,7 +125,41 @@ public:
 	/// \brief sunIrradiance
 	/// \return
 	/// Light on a surface facing the sun, after intensity and lightClamp.
+	/// This is the integral of radiance over the disk, not a per-pixel value.
 	Color sunIrradiance() const { return m_sunIrradiance; }
+	///
+	/// \brief sunSolidAngle
+	/// \return
+	/// Steradians of the detected disk, 0 when hasSun() is false.
+	scalar sunSolidAngle() const { return m_sunSolidAngle; }
+	///
+	/// \brief sunDiskRadiance
+	/// \return
+	/// sunIrradiance() / Ω. Constant over the cone the sun strategy samples,
+	/// so the cone's power is the detected integral.
+	Color sunDiskRadiance() const;
+	///
+	/// \brief sunPdf
+	/// \param dir
+	/// \param normal
+	/// \return
+	/// 1/Ω when dir is inside the disk and the sun faces normal, otherwise 0.
+	scalar sunPdf(const v3s &dir, const v3s &normal) const;
+	///
+	/// \brief lightRadiance
+	/// \param dir
+	/// \return
+	/// Light-image radiance. intensity and lightClamp match computeLight.
+	Color lightRadiance(const v3s &dir) const;
+	///
+	/// \brief setUseMis
+	/// When set, Lambert does not add the unweighted sun shadow ray.
+	void setUseMis(bool enabled) { m_useMis = enabled; }
+	///
+	/// \brief useMis
+	/// \return
+	///
+	bool useMis() const { return m_useMis; }
 
 	///
 	/// \brief throwRay

@@ -4,6 +4,7 @@
 #include "Map2d.h"
 #include "ImageProperties.h"
 #include "MathUtils.h"
+#include "SkyDistribution.h"
 #include "imageData.h"
 
 namespace vxCore
@@ -32,8 +33,11 @@ public:
 	/// \param irradiance
 	/// \return
 	/// Integrates pixels near the brightest one. direction looks toward that
-	/// spot. False when the bright area is too wide to be a sun.
-	bool sunIrradiance(v3s &direction, Color &irradiance) const;
+	/// spot. solidAngle is the steradians those pixels cover. False when the
+	/// bright area is too wide to be a sun.
+	bool sunIrradiance(v3s &direction, Color &irradiance, scalar &solidAngle) const;
+	/// Build from the linear HDR pixels. Other images use uniform sampling.
+	SkyDistribution skyDistribution(scalar intensity, scalar lightClamp) const;
 	///
 	/// \brief m_prop
 	///

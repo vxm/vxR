@@ -176,7 +176,13 @@ Color Lambert::getLumminance(const Ray &ray, const Collision &collide) const
 	auto lumm = getLightLoop(ray, collide);
 	if (m_scene != nullptr)
 	{
-		lumm += m_scene->domeDirectLight(ray, collide);
+		const auto dome = m_scene->dome();
+		// MIS draws its own shadow ray and weights it. Adding E*N·L as well
+		// would count the sun a second time, on top of any GI hit on the disk.
+		if (!dome || !dome->useMis())
+		{
+			lumm += m_scene->domeDirectLight(ray, collide);
+		}
 	}
 
 	return lumm;

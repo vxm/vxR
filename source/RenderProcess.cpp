@@ -13,6 +13,7 @@
 #include "Denoise.h"
 #include "Grid.h"
 #include "ImageProperties.h"
+#include "Mis.h"
 #include "PerfStats.h"
 #include "Pixel.h"
 #include "RenderProcess.h"
@@ -126,6 +127,10 @@ Status::code RenderProcess::execute()
 {
 	auto start = std::chrono::system_clock::now();
 	ScopedPhase executePhase(Phase::kRenderExecute);
+	if (m_mis && m_scene && m_scene->dome())
+	{
+		m_scene->dome()->prepareSky();
+	}
 	m_renderBegin = std::chrono::steady_clock::now();
 	m_renderEndNs = 0;
 	m_finished = false;
@@ -256,7 +261,7 @@ Color RenderProcess::computeReflection(const Ray &ray, const Collision &col,
 }
 
 Color RenderProcess::computeGI(const Ray &ray, const Collision &col,
-							   unsigned int bounces)
+							   unsigned int bounces, bool weightDome)
 {
 	// Use the normal on the side the incoming ray arrives from, so a mesh
 	// with inconsistent winding still gathers light from outside.
@@ -266,19 +271,32 @@ Color RenderProcess::computeGI(const Ray &ray, const Collision &col,
 		n = n.inverted();
 	}
 
-	// Cosine weighted direction in the hemisphere around n: a point on the
-	// unit sphere tangent to the surface, offset by the normal. The cosine
-	// term and the 1/pi of a diffuse surface cancel with the pdf, so the
-	// sampled radiance is the irradiance estimate as is.
-	auto dir = n + MU::getHollowSphereRand(1.0);
-	if (dir.length() < scalar(1e-4))
+	v3s dir;
+	if (weightDome)
 	{
-		dir = n;
+		// Analytic cosine hemisphere so the pdf really is cosθ/π. The MIS
+		// weight divides by that pdf.
+		scalar cosTheta = 0.0;
+		scalar pdf = 0.0;
+		dir = Mis::sampleCosineHemisphere(n, cosTheta, pdf);
+	}
+	else
+	{
+		// Cosine weighted direction in the hemisphere around n: a point on the
+		// unit sphere tangent to the surface, offset by the normal. The cosine
+		// term and the 1/pi of a diffuse surface cancel with the pdf, so the
+		// sampled radiance is the irradiance estimate as is.
+		dir = n + MU::getHollowSphereRand(1.0);
+		if (dir.length() < scalar(1e-4))
+		{
+			dir = n;
+		}
+		dir.setUnit();
 	}
 
 	const auto p = col.position() + n.small();
 
-	const Ray giRay(p, dir.unit(), VisionType::kOpaque);
+	const Ray giRay(p, dir, VisionType::kOpaque);
 
 	Collision nextRound = col;
 
@@ -289,8 +307,15 @@ Color RenderProcess::computeGI(const Ray &ray, const Collision &col,
 
 	PERF_COUNT(kRayGI);
 	auto sh = getShader(col);
-	return computeEnergyAndColor(giRay, nextRound, bounces) *
-		   sh->getGiColorMultiplier();
+	const Color seen = computeEnergyAndColor(giRay, nextRound, bounces) *
+					   sh->getGiColorMultiplier();
+	// A miss is the dome. Weight it against the light samples. A geometry hit
+	// is indirect light; the light pdf of that direction is not applied.
+	if (weightDome && !nextRound.isValid())
+	{
+		return weightDomeSample(n, giRay.direction(), seen);
+	}
+	return seen;
 }
 
 Color RenderProcess::computeRefraction(const Ray &ray, const Collision &col,
@@ -413,36 +438,199 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 
 	Color retColor = Color::zero;
 
-	if (MU::getBoolRand(sh->getDiffuseCoeficent()) || bounces == 0)
+	if (!m_mis)
 	{
-		retColor += baseColor * sh->getLumminance(ray, ref);
+		if (MU::getBoolRand(sh->getDiffuseCoeficent()) || bounces == 0)
+		{
+			retColor += baseColor * sh->getLumminance(ray, ref);
+		}
+
+		if (bounces > 0)
+		{
+			if (MU::getBoolRand(sh->getReflectionCoefficent()))
+			{
+				retColor += baseColor * computeReflection(ray, ref, bounces);
+			}
+
+			if (MU::getBoolRand(sh->getRefractionCoefficent()))
+			{
+				retColor += baseColor * computeRefraction(ray, ref, bounces);
+			}
+
+			if (MU::getBoolRand(sh->getSscCoefficent()))
+			{
+				retColor += baseColor * computeSubsurface(ray, ref2, bounces);
+			}
+
+			if (MU::getBoolRand(sh->getGiCoeficent()))
+			{
+				retColor += baseColor * computeGI(ray, ref2, bounces, false);
+			}
+		}
+
+		return retColor;
 	}
 
+	// Draw every lobe coin before tracing so the sun sample knows whether a
+	// BRDF sample shares this vertex. --no-mis keeps the old order, where a
+	// reflection can consume random numbers before the GI coin is drawn.
+	const bool doDiffuse =
+		MU::getBoolRand(sh->getDiffuseCoeficent()) || bounces == 0;
+	bool doReflect = false;
+	bool doRefract = false;
+	bool doSss = false;
+	bool doGI = false;
 	if (bounces > 0)
 	{
-		if (MU::getBoolRand(sh->getReflectionCoefficent()))
-		{
-			retColor += baseColor * computeReflection(ray, ref, bounces);
-		}
+		doReflect = MU::getBoolRand(sh->getReflectionCoefficent());
+		doRefract = MU::getBoolRand(sh->getRefractionCoefficent());
+		doSss = MU::getBoolRand(sh->getSscCoefficent());
+		doGI = MU::getBoolRand(sh->getGiCoeficent());
+	}
 
-		if (MU::getBoolRand(sh->getRefractionCoefficent()))
-		{
-			retColor += baseColor * computeRefraction(ray, ref, bounces);
-		}
+	if (doDiffuse)
+	{
+		auto lum = sh->getLumminance(ray, ref);
+		lum += domeNextEvent(ray, ref, doGI, sh->getGiColorMultiplier());
+		retColor += baseColor * lum;
+	}
 
-		if (MU::getBoolRand(sh->getSscCoefficent()))
-		{
-			retColor += baseColor * computeSubsurface(ray, ref2, bounces);
-		}
+	if (doReflect)
+	{
+		retColor += baseColor * computeReflection(ray, ref, bounces);
+	}
 
-		if (MU::getBoolRand(sh->getGiCoeficent()))
-		{
-			retColor += baseColor * computeGI(ray, ref2, bounces);
-		}
+	if (doRefract)
+	{
+		retColor += baseColor * computeRefraction(ray, ref, bounces);
+	}
+
+	if (doSss)
+	{
+		retColor += baseColor * computeSubsurface(ray, ref2, bounces);
+	}
+
+	if (doGI)
+	{
+		retColor += baseColor * computeGI(ray, ref2, bounces, doDiffuse);
 	}
 
 	return retColor;
-} // namespace vxCompute
+}
+
+Color RenderProcess::domeNextEvent(const Ray &ray, const Collision &col,
+								   bool brdfPartner, const Color &skyTint) const
+{
+	const auto dome = m_scene->dome();
+	if (!dome)
+	{
+		return Color::zero;
+	}
+
+	auto n = col.normal().unit();
+	if (n.dot(ray.direction()) > 0.0)
+	{
+		n = n.inverted();
+	}
+	const auto origin = col.position() + n.small();
+
+	Color sum = Color::zero;
+	if (dome->hasSun() && n.dot(dome->sunDirection()) > scalar(0.0))
+	{
+		sum += connectDome(origin, n, true, brdfPartner, skyTint);
+	}
+	// The sky sample is only drawn together with the cosine sample. The last
+	// bounce has no BRDF ray, matching the old path where sky light came only
+	// from GI. The sun shadow ray still runs there.
+	if (brdfPartner)
+	{
+		sum += connectDome(origin, n, false, true, skyTint);
+	}
+	return sum;
+}
+
+Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
+								 bool sunStrategy, bool brdfPartner,
+								 const Color &skyTint) const
+{
+	const auto dome = m_scene->dome();
+	if (!dome)
+	{
+		return Color::zero;
+	}
+
+	v3s dir;
+	if (sunStrategy)
+	{
+		scalar drawn = 0.0;
+		dir = Mis::sampleSunDisk(dome->sunDirection(), dome->sunSolidAngle(), drawn);
+	}
+	else
+	{
+		dir = dome->sky().sample(normal);
+	}
+
+	const scalar cosTheta = normal.dot(dir);
+	if (!(cosTheta > scalar(0.0)))
+	{
+		return Color::zero;
+	}
+
+	const Ray shadow(origin, dir, VisionType::kOpaque);
+	Collision blocked;
+	PERF_COUNT(kRayShadow);
+	if (m_scene->throwRay(shadow, blocked) == 1)
+	{
+		return Color::zero;
+	}
+
+	const scalar pdfSun = dome->sunPdf(dir, normal);
+	const scalar pdfEnv = brdfPartner ? dome->sky().pdf(dir, normal) : scalar(0.0);
+	const scalar pdfBrdf =
+		brdfPartner ? Mis::cosineHemispherePdf(cosTheta) : scalar(0.0);
+	const scalar pdfUsed = sunStrategy ? pdfSun : pdfEnv;
+	if (!(pdfUsed > scalar(0.0)))
+	{
+		return Color::zero;
+	}
+
+	// w = pdf_this / (pdf_brdf + pdf_sun + pdf_env). A strategy that was not
+	// drawn passes a 0 pdf.
+	const scalar w =
+		sunStrategy ? Mis::balance(pdfSun, pdfEnv, pdfBrdf)
+					: Mis::balance(pdfEnv, pdfSun, pdfBrdf);
+	// Inside the cone both strategies use the disk radiance (irradiance / Ω),
+	// not the per-pixel lightClamp value. Those two Le's are not the same
+	// integral: the clamp caps each pixel, while sunIrradiance caps the sum.
+	// A sky hit takes the same GI tint whichever strategy found it. The
+	// direct sun keeps its own color, also on a cosine hit in weightDomeSample.
+	const Color le = pdfSun > scalar(0.0) ? dome->sunDiskRadiance()
+										  : dome->lightRadiance(dir) * skyTint;
+	// Lambert f = kd/π. kd is the surface color, applied by the caller.
+	// Le * f * cos / pdf * w = kd * Le * (cos/π) / pdf * w.
+	const scalar scale = (cosTheta / MU::PI) * w / pdfUsed;
+	return le * scale;
+}
+
+Color RenderProcess::weightDomeSample(const v3s &normal, const v3s &dir,
+									  const Color &le) const
+{
+	const auto dome = m_scene->dome();
+	if (!dome)
+	{
+		return le;
+	}
+
+	const scalar cosTheta = std::max(scalar(0.0), normal.dot(dir));
+	const scalar pdfBrdf = Mis::cosineHemispherePdf(cosTheta);
+	const scalar pdfSun = dome->sunPdf(dir, normal);
+	const scalar pdfEnv = dome->sky().pdf(dir, normal);
+	const scalar w = Mis::balance(pdfBrdf, pdfSun, pdfEnv);
+	// Same Le as the light strategy. A sun hit at full pixel radiance would
+	// add the disk again on top of the shadow ray.
+	const Color radiance = pdfSun > scalar(0.0) ? dome->sunDiskRadiance() : le;
+	return radiance * w;
+}
 
 Status::code RenderProcess::render(unsigned int by, unsigned int offset)
 {
@@ -763,5 +951,23 @@ void RenderProcess::setImageProperties(
 
 Scene *RenderProcess::scene() const { return m_scene; }
 
-void RenderProcess::setScene(Scene *scene) { m_scene = scene; }
+void RenderProcess::setMis(bool mis)
+{
+	m_mis = mis;
+	applyMisFlag();
+}
+
+void RenderProcess::applyMisFlag()
+{
+	if (m_scene != nullptr && m_scene->dome())
+	{
+		m_scene->dome()->setUseMis(m_mis);
+	}
+}
+
+void RenderProcess::setScene(Scene *scene)
+{
+	m_scene = scene;
+	applyMisFlag();
+}
 } // namespace vxCompute

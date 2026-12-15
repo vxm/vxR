@@ -83,6 +83,8 @@ private:
 	/// depend on the number of threads.
 	bool m_seeded = false;
 	std::uint64_t m_seed = 0u;
+	/// Balance-heuristic MIS for the dome sun and sky. On by default.
+	bool m_mis = true;
 	///
 	/// \brief m_renderBegin
 	/// Wall clock of the render and the moment (ns since m_renderBegin)
@@ -127,6 +129,18 @@ public:
 	/// When set, the linear plate is filtered after sampling, before the
 	/// display grade.
 	void setDenoise(bool denoise);
+	///
+	/// \brief setMis
+	/// \param mis
+	/// When set, dome sun and sky are shared by a cosine BRDF sample, a sun-disk
+	/// shadow ray, and a sky shadow ray. Off keeps the unweighted
+	/// GI ray and the E*N·L sun.
+	void setMis(bool mis);
+	///
+	/// \brief mis
+	/// \return
+	///
+	bool mis() const { return m_mis; }
 	///
 	/// \brief denoise
 	/// \return
@@ -261,7 +275,10 @@ public:
 	/// \param col
 	/// \return
 	///
-	Color computeGI(const Ray &ray, const Collision &col, unsigned int bounces);
+	/// weightDome mixes this sample with the light strategies when the ray
+	/// hits the dome. Off keeps the unweighted cosine sample.
+	Color computeGI(const Ray &ray, const Collision &col, unsigned int bounces,
+					bool weightDome);
 	///
 	/// \brief computeRefraction
 	/// One refracted ray. Index of refraction is 1.5. A total internal
@@ -283,6 +300,18 @@ public:
 	/// Gets the proper shader, either stored in geometry
 	/// or scene default.
 	Shader *getShader(const Collision &col);
+
+private:
+	void applyMisFlag();
+	/// One sun-disk sample and, when a BRDF sample is also drawn, one
+	/// sky sample. Returns the estimator before albedo.
+	Color domeNextEvent(const Ray &ray, const Collision &col,
+						bool brdfPartner, const Color &skyTint) const;
+	Color connectDome(const v3s &origin, const v3s &normal, bool sunStrategy,
+					  bool brdfPartner, const Color &skyTint) const;
+	/// Le * w_brdf for a cosine sample that hit the dome.
+	Color weightDomeSample(const v3s &normal, const v3s &dir,
+						   const Color &le) const;
 };
 
 #endif // VXRENDERPROCESS_H

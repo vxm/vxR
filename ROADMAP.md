@@ -6,17 +6,27 @@ Next realism improvements, ordered by leverage. They build on the existing HDR d
 
 ## Scene and camera transforms
 
-**Current starting work.** Full 4x4 matrices from `.vx` nodes must drive camera rays and object placement. Today the parser stores `transform = [1 0 0 0 ...]` and most of the engine only reads the translation (last row) plus, for meshes, the diagonal scale. Rotation, shear, and a non-diagonal linear part were incomplete or ignored. Primary rays used that origin and a hardcoded 45° XZ yaw rather than the matrix basis.
+Landed (PR #4, `a562372`). Primary rays use the `vxCamera` 4x4, and mesh vertices are baked at import. Checked visually: orbit, elevation, roll (including 90°), dolly, from-below, from-above, and pitched. `juan_kloofendal.vx` and `tiger_snake_kloofendal.vx` still look right. A voxel grid stays in world space when the camera orbits (bricks stay axis-aligned). The numeric center ray matches `transformVector` within 1e-9.
 
 The convention, matching Maya and the existing scene files, is row-major storage with translation in the last row (indices 12, 13, 14). A `vxCamera` matrix is camera-to-world. Rays are built in camera space (film mapping, focal length, thin lens, the historical +Z look with that 45° yaw so translation-only cameras on the −X/−Z diagonal still aim at the origin) and then the 4x4 maps origin as a point and direction as a vector. Mesh vertices are baked through the same point transform at import; normals use the inverse-transpose. Triangles are already in world space after that — do not transform them again at ray time.
 
-Identity-rotation scenes such as `juan_kloofendal.vx` and `tiger_snake_kloofendal.vx` keep their framing because their matrices never encoded a look-at; the camera-space convention is unchanged. Cylinders, grids, and analytic spheres still sit on the translation of the matrix; their bounding boxes ignore rotation (a known gap, not part of this pass).
+Cylinders, analytic spheres, and `vxGrid` object matrices still use translation only (`origin()`). Rotating or scaling those nodes is ignored. Bounding boxes for cylinders and grids still ignore rotation.
 
 ## Highest leverage
 
 ### 1. Multiple importance sampling (MIS) for dome + sun + BRDF
 
-GI is a cosine-weighted hemisphere; the sun is a separate shadow ray. Bright sky/sun disks will stay noisy or firefly-heavy until you mix BRDF samples with light samples (and weight them). This is the usual jump from “lit” to “photographic” on HDR skies.
+Landed on `mis-dome`. At a diffuse hit the renderer draws one sample from each active strategy and mixes them with the balance heuristic
+
+`w_i = pdf_i / (pdf_brdf + pdf_sun + pdf_env)`
+
+A strategy that was not drawn contributes a 0 pdf, which is the two-strategy form `w = pdf_this / (pdf_this + pdf_other)`.
+
+- **BRDF.** Cosine-weighted hemisphere, `pdf = cosθ/π` (`Mis::sampleCosineHemisphere`). A hit on geometry is unchanged indirect light. A hit on the dome contributes `Le * w_brdf` after the existing Lambert cancellation, i.e. `Le * brdf * cos / pdf_brdf * w_brdf` with `brdf = kd/π` and `kd` the surface color. Inside the detected sun cone, `Le` is the disk radiance below, not the raw pixel, so a GI ray that finds the sun is not added again at full strength.
+- **Sun disk.** One shadow ray into the cone `Dome::prepareSun` already finds. `pdf = 1/Ω`. `Le = sunIrradiance / Ω` (intensity and `lightClamp` already applied to that integral). The estimator is `Le * brdf * cos / pdf_sun * w_sun`. The old `domeDirectLight` term (`E * N·L`, no `1/π`, no weight) is not added while MIS is on, or the sun would be counted twice and would not match the BRDF. `--no-mis` keeps that term and the unweighted GI ray.
+- **Sky.** One luminance-weighted shadow ray. The light image is binned to at most about 1024×512, every texel is accumulated (a 16k map does not get a full-resolution table), and the pdf is that mass over the bin's solid angle. Directions below the surface are folded onto the hemisphere. An image with no positive luminance falls back to `pdf = 1/(2π)`. The ray reads the same per-sample `lightClamp` as `computeLight`. Drawn only on vertices that also draw a BRDF sample.
+
+The sun cone is the detected solid angle placed on the luminance centroid, not the exact bright-pixel mask. Its radiance stays `sunIrradiance/Ω` rather than the clamped pixel, because those two integrals are not the same. GGX is not started.
 
 ### 2. A real microfacet BRDF (GGX) instead of `reflectionCoefficent` + `reflectionRadius`
 
@@ -24,7 +34,7 @@ Dielectric vs conductor, roughness, Fresnel. Stone, skin, wet ground, and the sn
 
 ### 3. Next-event estimation on the dome
 
-Don’t wait for a random bounce to hit the sun disk. Sample the HDR (or the compact disk you already detect) explicitly. Pairs with MIS.
+Landed with item 1: a sun-disk shadow ray (pdf `1/Ω`, radiance `sunIrradiance/Ω`) and a luminance-binned sample of the rest of the HDR. Still open: a full-resolution CDF (the table is capped near 1024×512) and a finite shadow-ray `tMax` (the separate bullet below, not this item).
 
 ### 4. Color management
 
@@ -50,4 +60,4 @@ Albedo, normal, depth AOVs into the denoiser. Same spp looks much cleaner; you c
 - **Caustics** — glass/water; skip until MIS exists.
 - **Spectral or at least tight firefly clamp** — hue-preserving, after MIS, not instead of it.
 
-Suggested sequence: scene/camera matrices (this work), then MIS + dome NEE, then GGX + exposure/view transform, then denoiser AOVs.
+Suggested sequence: scene/camera matrices are in (except the cylinder, analytic sphere, and vxGrid object-matrix leftover). MIS and dome next-event (sun disk plus a binned HDR sample) are in (`mis-dome`). GGX and exposure/view transform are not. Denoiser AOVs come after those.

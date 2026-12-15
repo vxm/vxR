@@ -1,5 +1,6 @@
 #include "Dome.h"
 #include "MathUtils.h"
+#include "Mis.h"
 
 #include <algorithm>
 #include <iostream>
@@ -11,17 +12,26 @@ ImageHandle Dome::lightImage() const { return m_lightImage; }
 void Dome::setLightImage(const ImageHandle &lightImage)
 {
 	m_lightImage = lightImage;
+	m_sky = {};
 }
 
 Dome::Dome(ImageHandle env) : m_image(std::move(env)) {}
 
 scalar Dome::intensity() const { return m_intensity; }
 
-void Dome::setIntensity(const scalar &intensity) { m_intensity = intensity; }
+void Dome::setIntensity(const scalar &intensity)
+{
+	m_intensity = intensity;
+	m_sky = {};
+}
 
 scalar Dome::lightClamp() const { return m_lightClamp; }
 
-void Dome::setLightClamp(const scalar &lightClamp) { m_lightClamp = lightClamp; }
+void Dome::setLightClamp(const scalar &lightClamp)
+{
+	m_lightClamp = lightClamp;
+	m_sky = {};
+}
 
 scalar Dome::radius() const { return m_radius; }
 
@@ -50,10 +60,15 @@ int Dome::throwRay(const Ray &ray, Collision &collide) const
 	return 1;
 }
 
-int Dome::computeLight(const Ray &ray, Collision &collide) const
+Color Dome::lightRadiance(const v3s &dir) const
 {
-	collide.setUV(MU::normalToCartesian(ray.direction()));
+	if (!m_lightImage)
+	{
+		return Color::zero;
+	}
 
+	Collision collide;
+	collide.setUV(MU::normalToCartesian(dir));
 	auto environmentColor = m_lightImage->compute(collide) * m_intensity;
 
 	if (m_lightClamp > 0.0)
@@ -65,11 +80,43 @@ int Dome::computeLight(const Ray &ray, Collision &collide) const
 		{
 			// scale so the hue of the sky stays the same.
 			const auto k = m_lightClamp / peak;
-			environmentColor = Color(environmentColor.r() * k,
-									 environmentColor.g() * k,
+			environmentColor = Color(environmentColor.r() * k, environmentColor.g() * k,
 									 environmentColor.b() * k, environmentColor.alpha());
 		}
 	}
+
+	return environmentColor;
+}
+
+Color Dome::sunDiskRadiance() const
+{
+	if (!m_hasSun || !(m_sunSolidAngle > scalar(0.0)))
+	{
+		return Color::zero;
+	}
+	return m_sunIrradiance * (scalar(1.0) / m_sunSolidAngle);
+}
+
+scalar Dome::sunPdf(const v3s &dir, const v3s &normal) const
+{
+	if (!m_hasSun || !(m_sunSolidAngle > scalar(0.0)))
+	{
+		return scalar(0.0);
+	}
+	// The sun strategy is only drawn when the disk faces the surface.
+	// A direction inside the cone still has pdf 0 if that draw did not happen.
+	if (!(normal.dot(m_sunDir) > scalar(0.0)))
+	{
+		return scalar(0.0);
+	}
+	return Mis::sunDiskPdf(dir, m_sunDir, m_sunSolidAngle);
+}
+
+int Dome::computeLight(const Ray &ray, Collision &collide) const
+{
+	collide.setUV(MU::normalToCartesian(ray.direction()));
+
+	auto environmentColor = lightRadiance(ray.direction());
 
 	collide.setPosition(ray.origin() + ray.direction() * m_radius);
 
@@ -80,9 +127,18 @@ int Dome::computeLight(const Ray &ray, Collision &collide) const
 	return 1;
 }
 
+void Dome::prepareSky()
+{
+	if (m_lightImage && m_sky.empty())
+	{
+		m_sky = m_lightImage->skyDistribution(m_intensity, m_lightClamp);
+	}
+}
+
 void Dome::prepareSun()
 {
 	m_hasSun = false;
+	m_sunSolidAngle = 0;
 	if (!m_lightImage)
 	{
 		return;
@@ -90,7 +146,9 @@ void Dome::prepareSun()
 
 	v3s direction;
 	Color irradiance;
-	if (!m_lightImage->sunIrradiance(direction, irradiance))
+	scalar solid = 0.0;
+	if (!m_lightImage->sunIrradiance(direction, irradiance, solid) ||
+		!(solid > scalar(0.0)))
 	{
 		std::cout << " -- dome: no sun disk --" << std::endl;
 		return;
@@ -111,9 +169,10 @@ void Dome::prepareSun()
 
 	m_sunDir = direction;
 	m_sunIrradiance = irradiance;
+	m_sunSolidAngle = solid;
 	m_hasSun = true;
 	std::cout << " -- dome sun " << direction << " irradiance " << irradiance
-			  << " --" << std::endl;
+			  << " solid " << solid << " --" << std::endl;
 }
 
 bool Dome::hasCollision(const Ray &) const { return true; }

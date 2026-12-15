@@ -143,8 +143,20 @@ bool Image::load()
 	return true;
 }
 
-bool Image::sunIrradiance(v3s &direction, Color &irradiance) const
+SkyDistribution Image::skyDistribution(scalar intensity, scalar lightClamp) const
 {
+	if (!m_data.m_hdr || !m_prop)
+	{
+		return {};
+	}
+	return {m_data.m_hdr.get(), m_prop->rx(), m_prop->ry(),
+			m_gamma, m_gain, intensity, lightClamp};
+}
+
+bool Image::sunIrradiance(v3s &direction, Color &irradiance,
+							 scalar &solidAngle) const
+{
+	solidAngle = 0.0;
 	if (!m_data.hasData() || !m_prop)
 	{
 		return false;
@@ -226,6 +238,7 @@ bool Image::sunIrradiance(v3s &direction, Color &irradiance) const
 
 	direction = dirSum.unit();
 	irradiance = sum;
+	solidAngle = static_cast<scalar>(solid);
 	return true;
 }
 

@@ -15,6 +15,9 @@ set(VXR_SOURCES
 	source/TimeUtils.cpp
 	source/FileUtils.cpp
 	source/MathUtils.cpp
+	source/Mis.cpp
+	source/MisUnitTest.cpp
+	source/SkyDistribution.cpp
 	source/renderPresset.cpp
 	source/imageData.cpp
 	source/sseUtils.cpp
@@ -147,6 +150,9 @@ set_source_files_properties(
 	source/AccelUnitTest.cpp
 	source/Camera.cpp
 	source/Matrix44.cpp
+	source/Mis.cpp
+	source/MisUnitTest.cpp
+	source/SkyDistribution.cpp
 	source/TransformUnitTest.cpp
 	PROPERTIES
 	COMPILE_OPTIONS "$<$<CONFIG:Release>:-fno-fast-math>;$<$<CONFIG:RelWithDebInfo>:-fno-fast-math>")

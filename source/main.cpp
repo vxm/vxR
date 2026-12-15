@@ -15,6 +15,7 @@
 #include "ImageProperties.h"
 #include "MathUtils.h"
 #include "MathUtilsUnitTest.h"
+#include "MisUnitTest.h"
 #include "TransformUnitTest.h"
 #include "NonSequentalPool.h"
 #include "PerfStats.h"
@@ -42,6 +43,7 @@ struct RunOptions
 	std::string statsOut;
 	bool quiet{false};
 	bool denoise{true};
+	bool mis{true};
 	std::string out;
 	unsigned resX{0}; // 0 keeps the scene value.
 	unsigned resY{0};
@@ -60,7 +62,7 @@ static int renderOptionArgs(const char *arg)
 			return 2;
 		}
 	}
-	for (const auto *name : {"--stats", "--quiet", "--no-denoise"})
+	for (const auto *name : {"--stats", "--quiet", "--no-denoise", "--no-mis"})
 	{
 		if (name == std::string(arg))
 		{
@@ -107,6 +109,10 @@ static bool parseRunOptions(int argc, char *argv[], RunOptions &opt)
 			else if (arg == "--quiet")
 			{
 				opt.quiet = true;
+			}
+			else if (arg == "--no-mis")
+			{
+				opt.mis = false;
 			}
 			else
 			{
@@ -304,6 +310,7 @@ int executeRenderProcess(int argc, char *argv[])
 			rp.setRayDepth(rayDepth);
 			rp.setSamples(samples);
 			rp.setDenoise(opt.denoise);
+			rp.setMis(opt.mis);
 
 			// create the render process
 
@@ -493,6 +500,7 @@ int printHelp()
 			  << "\t   --stats-out <file>  write them as JSON (implies --stats)" << std::endl
 			  << "\t   --quiet             skip the per ray debug print" << std::endl
 			  << "\t   --no-denoise        keep the sampled plate unfiltered" << std::endl
+			  << "\t   --no-mis            unweighted GI plus the E*N·L sun" << std::endl
 			  << "\t env VXR_MESH=bvh      per-mesh triangle BVH (closest-hit, default)"
 			  << std::endl
 			  << "\t env VXR_MESH=csr      CSR GeoGrid + DDA"
@@ -572,8 +580,9 @@ int main(int argc, char *argv[])
 		const int shaderFails = ShaderUnitTest::run();
 		const int transformFails = TransformUnitTest::run();
 		const int accelFails = AccelUnitTest::run();
+		const int misFails = MisUnitTest::run();
 		exitCode = (gridFails == 0 && shaderFails == 0 && accelFails == 0 &&
-					transformFails == 0)
+					transformFails == 0 && misFails == 0)
 					   ? 0
 					   : 1;
 		break;
