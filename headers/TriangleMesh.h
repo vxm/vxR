@@ -26,7 +26,7 @@ class TriangleMesh final : public Geometry
 	GeoGrid m_grid;
 	///
 	/// \brief m_bvh
-	/// Per-mesh triangle BVH, built only when VXR_MESH=bvh.
+	/// Per-mesh triangle BVH, built when VXR_MESH is bvh (the default).
 	///
 	MeshBvh m_bvh;
 	///
@@ -215,7 +215,7 @@ public:
 	///
 	/// \brief meshBvh
 	/// \return
-	/// The triangle tree. Empty unless VXR_MESH=bvh and the mesh was closed.
+	/// The triangle tree. Empty unless the mesh backend is bvh and the mesh was closed.
 	const MeshBvh &meshBvh() const { return m_bvh; }
 
 private:

@@ -22,17 +22,17 @@ MeshBackend currentBackend()
 	if (mode < 0)
 	{
 		const char *env = std::getenv("VXR_MESH");
-		if (env && std::strcmp(env, "ref") == 0)
+		if (env && env[0] != '\0' && std::strcmp(env, "ref") == 0)
 		{
 			mode = static_cast<int>(MeshBackend::kRef);
 		}
-		else if (env && std::strcmp(env, "bvh") == 0)
+		else if (env && env[0] != '\0' && std::strcmp(env, "csr") == 0)
 		{
-			mode = static_cast<int>(MeshBackend::kBvh);
+			mode = static_cast<int>(MeshBackend::kCsr);
 		}
 		else
 		{
-			mode = static_cast<int>(MeshBackend::kCsr);
+			mode = static_cast<int>(MeshBackend::kBvh);
 		}
 		g_meshBackend.store(mode, std::memory_order_relaxed);
 	}
@@ -53,11 +53,12 @@ const char *GeoGrid::backendName()
 	{
 	case MeshBackend::kRef:
 		return "ref";
+	case MeshBackend::kCsr:
+		return "csr";
 	case MeshBackend::kBvh:
 		return "bvh";
-	default:
-		return "csr";
 	}
+	return "bvh";
 }
 
 GeoGrid::GeoGrid() {}
@@ -66,6 +67,18 @@ std::shared_ptr<BoundingBox> GeoGrid::bb() const { return m_bb; }
 
 void GeoGrid::updateCache()
 {
+	if (currentBackend() == MeshBackend::kBvh)
+	{
+		m_members.clear();
+		m_pending.clear();
+		m_offsets.clear();
+		m_ids.clear();
+		m_xvalues.clear();
+		m_yvalues.clear();
+		m_zvalues.clear();
+		return;
+	}
+
 	const auto n = m_rx * m_ry * m_rz;
 	if (currentBackend() == MeshBackend::kRef)
 	{

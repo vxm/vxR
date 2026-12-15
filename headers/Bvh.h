@@ -15,7 +15,7 @@ namespace vxCore
 ///
 /// Hybrid layout:
 ///  - bounded visibles go in a binned SAH tree, 4 or fewer per leaf. A leaf
-///    visible keeps its own accelerator (voxel Grid, mesh GeoGrid), the tree
+///    visible keeps its own accelerator (voxel Grid, mesh triangle BVH or GeoGrid), the tree
 ///    only decides which visibles a ray must be given to;
 ///  - visibles whose box is empty, not finite, or whose hits can fall outside
 ///    their box stay in a short list that every ray goes through;
