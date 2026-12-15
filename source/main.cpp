@@ -15,6 +15,7 @@
 #include "ImageProperties.h"
 #include "MathUtils.h"
 #include "MathUtilsUnitTest.h"
+#include "TransformUnitTest.h"
 #include "NonSequentalPool.h"
 #include "PerfStats.h"
 #include "RenderProcess.h"
@@ -569,8 +570,12 @@ int main(int argc, char *argv[])
 		const int gridFails = GridUnitTest::testGrid();
 		MUUnitTest::testMU();
 		const int shaderFails = ShaderUnitTest::run();
+		const int transformFails = TransformUnitTest::run();
 		const int accelFails = AccelUnitTest::run();
-		exitCode = (gridFails == 0 && shaderFails == 0 && accelFails == 0) ? 0 : 1;
+		exitCode = (gridFails == 0 && shaderFails == 0 && accelFails == 0 &&
+					transformFails == 0)
+					   ? 0
+					   : 1;
 		break;
 	}
 	default:

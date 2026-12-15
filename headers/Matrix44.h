@@ -54,7 +54,8 @@ public:
 	Status::code	get(scalar dest[]) const;
 	///
 	/// \brief transpose
-	/// \return 
+	/// \return
+	/// A new matrix with rows and columns swapped. Does not mutate this.
 	///
 	Matrix44 transpose() const;
 	///
@@ -204,9 +205,20 @@ public:
 	v3s origin() const;
 	///
 	/// \brief getScale
-	/// \return 
+	/// \return
 	///
 	v3s getScale() const;
+	///
+	/// Scene matrices are Maya-style row-major 4x4 values: the basis sits in
+	/// the first three rows and translation is the last row (indices 12, 13,
+	/// 14). A vxCamera transform is camera-to-world. Points are row vectors,
+	/// p' = p * M.
+	///
+	v3s transformPoint(const v3s &p) const;
+	/// Linear part only (rotation, scale, shear). Directions, not points.
+	v3s transformVector(const v3s &v) const;
+	/// Inverse-transpose of the linear 3x3, unit length when possible.
+	v3s transformNormal(const v3s &n) const;
 };
 
 }

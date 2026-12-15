@@ -172,9 +172,7 @@ void TriangleMesh::addVertexTransformed(const v3s &v3)
 		return;
 	}
 
-	const auto &&orig = m_transform.origin();
-	const auto &&scale = m_transform.getScale();
-	const auto &newPoint = (v3 * scale) + orig;
+	const auto &newPoint = m_transform.transformPoint(v3);
 	m_bb->extend(newPoint);
 	m_vertices.emplace_back(newPoint);
 }
@@ -188,10 +186,7 @@ void TriangleMesh::addVertexNormalTransformed(const v3s &normal)
 		return;
 	}
 
-	// TODO: get rotation matrix and transform normal.
-
-	// TODO:emplace_back ?
-	m_vertexNormals.emplace_back(normal);
+	m_vertexNormals.emplace_back(m_transform.transformNormal(normal));
 }
 
 void TriangleMesh::addUV(const v2s &uv)
