@@ -10,6 +10,8 @@ Color Plane::color() const { return m_color; }
 
 void Plane::setColor(const Color &color) { m_color = color; }
 
+void Plane::setShader(Shader *shader) { m_shader = shader; }
+
 v3s Plane::pointA() const { return m_pointA; }
 
 void Plane::setPointA(const v3s &point1) { m_pointA = point1; }
@@ -61,6 +63,7 @@ int Plane::throwRay(const Ray &ray, Collision &collide) const
 			collide.setU((scalar)0.5);
 			collide.setV((scalar)0.5);
 			collide.setColor(m_color);
+			collide.m_shader = m_shader;
 			collide.setValid(true);
 			return 1;
 		}
@@ -75,7 +78,9 @@ int Plane::throwRay(const Ray &ray, Collision &collide) const
 			collide.setPosition(p + ray.origin());
 			collide.setU((scalar)0.5);
 			collide.setV((scalar)0.5);
-			collide.setColor(Color::white);
+			collide.setColor(m_color);
+			collide.m_shader = m_shader;
+			collide.setValid(true);
 			return 1;
 		}
 	}

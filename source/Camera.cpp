@@ -1,4 +1,6 @@
 #include "Camera.h"
+#include <algorithm>
+#include <cmath>
 #include <utility>
 using namespace vxCore;
 
@@ -136,6 +138,29 @@ Ray Camera::ray(const v2s &coord, Sampler &sampler) const
 
 	return ret;
 }
+
+Ray Camera::glowRay(const Ray &primary) const
+{
+	const auto dir = primary.direction().unit();
+	const v3s helper =
+		std::fabs(dir.y()) < scalar(0.9) ? v3s::constY : v3s::constX;
+	const auto tangent = dir.cross(helper).unit();
+	const auto bitangent = dir.cross(tangent).unit();
+	const scalar ang = scalar(2.0) * MU::PI * MU::getRand();
+	const scalar radius = m_glowSpread * std::sqrt(std::max(MU::getRand(), scalar(1e-8)));
+	const auto scattered = (dir + tangent * (std::cos(ang) * radius) +
+							bitangent * (std::sin(ang) * radius))
+							   .unit();
+	return Ray(primary.origin(), scattered, VisionType::kAll);
+}
+
+scalar Camera::glow() const { return m_glow; }
+
+void Camera::setGlow(scalar glow) { m_glow = glow; }
+
+scalar Camera::glowSpread() const { return m_glowSpread; }
+
+void Camera::setGlowSpread(scalar glowSpread) { m_glowSpread = glowSpread; }
 
 Ray Camera::givemeRandRay(const v2s &coord)
 {

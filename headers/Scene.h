@@ -309,6 +309,14 @@ public:
   /// \return
   ///
   int domeComputeLight(const Ray &ray, Collision &collide) const;
+  ///
+  /// \brief domeDirectLight
+  /// \param ray
+  /// \param collide
+  /// \return
+  /// Sun light from the dome, zero when the sun is behind the surface or a
+  /// shadow ray hits something.
+  Color domeDirectLight(const Ray &ray, const Collision &collide) const;
 
   ///
   /// \brief createSphere

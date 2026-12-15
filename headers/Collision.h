@@ -10,6 +10,7 @@ namespace vxCore
 
 class Visible;
 class Ray;
+class Shader;
 
 class Collision
 {
@@ -24,6 +25,8 @@ private:
 
 public:
 	Visible *m_geo{nullptr};
+	/// Set by surfaces that are not visibles, such as a plane with a shader.
+	Shader *m_shader{nullptr};
 
 	Collision() = default;
 

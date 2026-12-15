@@ -109,7 +109,7 @@ void Scene::buildLights()
 	{
 		auto env = createIBLight(FileUtils::resolve(node->getString("filePath")));
 		env->setIntensity(node->getScalar("intensity"));
-		env->setColor(Color::lookup256(node->getColor("color")));
+		env->setColor(node->getColor("color"));
 
 		env->setSamples(node->getInt("samples"));
 		env->setRadius(node->getScalar("radius"));
@@ -124,7 +124,7 @@ void Scene::buildLights()
 	{
 		auto ambient = createAmbientLight();
 		ambient->setIntensity(node->getScalar("intensity"));
-		ambient->setColor(Color::lookup256(node->getColor("color")));
+		ambient->setColor(node->getColor("color"));
 		ambient->setSamples(node->getInt("samples"));
 
 		const auto transform = node->getMatrix("transform");
@@ -137,7 +137,8 @@ void Scene::buildLights()
 	{
 		auto point = createPointLight();
 		point->setIntensity(node->getScalar("intensity"));
-		point->setColor(Color::lookup256(node->getColor("color")));
+		// getColor() is already 0..1. lookup256() would divide by 255 again.
+		point->setColor(node->getColor("color"));
 		point->setSamples(node->getInt("samples"));
 
 		std::string &&cast = node->getString("castShadows"s);
@@ -154,7 +155,7 @@ void Scene::buildLights()
 	{
 		auto point = createSphereLight();
 		point->setIntensity(node->getScalar("intensity"));
-		point->setColor(Color::lookup256(node->getColor("color")));
+		point->setColor(node->getColor("color"));
 		point->setSamples(node->getInt("samples"));
 
 		std::string &&cast = node->getString("castShadows"s);
@@ -189,7 +190,7 @@ void Scene::buildLights()
 	{
 		auto area = createAreaLight();
 		area->setIntensity(node->getScalar("intensity"));
-		area->setColor(Color::lookup256(node->getColor("color")));
+		area->setColor(node->getColor("color"));
 		area->setSamples(node->getInt("samples"));
 
 		area->setMinX(node->getScalar("minX"));
@@ -225,6 +226,17 @@ void Scene::buildCameras()
 		m_camera->setLensSize(lensSize);
 		m_camera->setPixelRadius(pRadius);
 		m_camera->setTransform(transform);
+		for (const auto &attr : node->attributes())
+		{
+			if (attr.first == "glow")
+			{
+				m_camera->setGlow(node->getScalar("glow"));
+			}
+			else if (attr.first == "glowSpread")
+			{
+				m_camera->setGlowSpread(node->getScalar("glowSpread"));
+			}
+		}
 		node->bind(m_camera);
 	}
 }
@@ -340,6 +352,7 @@ void Scene::buildDomes()
 			}
 		}
 		node->bind(dome);
+		dome->prepareSun();
 	}
 }
 
@@ -382,7 +395,8 @@ void Scene::buildPlanes()
 		auto shaderNode = m_nodeDB->getNodeByName(shaderNodeName);
 		if (shaderNode)
 		{
-			plane->setShader(std::static_pointer_cast<Shader>(shaderNode->node()));
+			plane->setShader(
+				std::static_pointer_cast<Shader>(shaderNode->node()).get());
 		}
 
 		node->bind(plane);
@@ -485,6 +499,12 @@ void Scene::buildGeometries()
 
 		geo->setShader(std::static_pointer_cast<Shader>(shaderNode->node()));
 		geo->setTransform(transform);
+
+		if (geo->triangleCount() > 0)
+		{
+			node->bind(geo);
+			continue;
+		}
 
 		auto plyReader = std::make_shared<PLYImporter>(geo);
 		if (plyReader->processPLYFile(path))
@@ -739,6 +759,7 @@ vxTriangleMeshHandle Scene::createGeometry(const std::string &path,
 	m_accel->addVisible(geo);
 
 	m_geometries.emplace_back(geo);
+	m_triangleMeshes.emplace_back(geo);
 
 	return geo;
 }
@@ -797,6 +818,38 @@ int Scene::domeThrowRay(const Ray &ray, Collision &collide) const
 	return 0;
 }
 
+Color Scene::domeDirectLight(const Ray &ray, const Collision &collide) const
+{
+	if (m_domes.empty() || !m_domes[0]->hasSun())
+	{
+		return Color::zero;
+	}
+
+	const auto &dome = *m_domes[0];
+	auto n = collide.normal().unit();
+	if (n.dot(ray.direction()) > 0.0)
+	{
+		n = n.inverted();
+	}
+
+	const scalar ndotl = n.dot(dome.sunDirection());
+	if (ndotl <= 0.0)
+	{
+		return Color::zero;
+	}
+
+	const Ray shadow(collide.position() + n.small(), dome.sunDirection(),
+					 VisionType::kOpaque);
+	Collision blocked;
+	PERF_COUNT(kRayShadow);
+	if (throwRay(shadow, blocked) == 1)
+	{
+		return Color::zero;
+	}
+
+	return dome.sunIrradiance() * ndotl;
+}
+
 int Scene::domeComputeLight(const Ray &ray, Collision &collide) const
 {
 	if (!m_domes.empty())
@@ -812,6 +865,8 @@ int Scene::domeComputeLight(const Ray &ray, Collision &collide) const
 int Scene::throwRay(const Ray &ray, Collision &collide) const
 {
 	collide.setValid(false);
+	collide.m_geo = nullptr;
+	collide.m_shader = nullptr;
 
 	PERF_COUNT(kAccelCast);
 

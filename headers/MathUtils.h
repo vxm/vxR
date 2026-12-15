@@ -42,6 +42,12 @@ public:
 	// Polar coordinates.
 	static v2s normalToCartesian(const v3s &normal);
 	static v3s cartesianToNormal(const v2s &coords);
+	///
+	/// \brief directionFromDomeUv
+	/// \param uv
+	/// \return
+	/// Inverse of normalToCartesian. uv is the (u, v) stored on a dome hit.
+	static v3s directionFromDomeUv(const v2s &uv);
 
 	///
 	/// \brief rectAndPlane
@@ -88,6 +94,14 @@ public:
 	/// computes the normal perpendicular
 	/// to the plane containing these points.
 	static v3s normal(const v3s &p1, const v3s &p2, const v3s &p3);
+	///
+	/// \brief reflect
+	/// \param incoming
+	/// \param normal
+	/// \return
+	/// Mirror of incoming about normal. Both are treated as directions.
+	/// The caller flips a back-facing normal first.
+	static v3s reflect(const v3s &incoming, const v3s &normal);
 
 	// Distances
 	static v3s closestPointInLine(const v3s &p1, const v3s &p2, const v3s &p);
@@ -145,6 +159,25 @@ public:
 	static scalar remap(scalar v, scalar max);
 	static scalar remap(scalar v, scalar min, scalar max);
 	static Color remap(const Color &col, scalar min, scalar max);
+	///
+	/// \brief filmic
+	/// \param x
+	/// \return
+	/// Highlight shoulder. Values above about 1 roll toward 1 and keep a slope.
+	static scalar filmic(scalar x);
+	///
+	/// \brief srgbEncode
+	/// \param linear
+	/// \return
+	/// IEC sRGB transfer, for a channel already in 0..1.
+	static scalar srgbEncode(scalar linear);
+	///
+	/// \brief displayColor
+	/// \param linear
+	/// \return
+	/// Scene light turned into a display color. Luminance takes the filmic
+	/// shoulder, so a warm sun stays warm, then each channel is sRGB encoded.
+	static Color displayColor(const Color &linear);
 	static Color lerp(const Color &c1, const Color &c2, scalar r);
 
 	static scalar scaleFrom01(const scalar v, const scalar min, const scalar max);

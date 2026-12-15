@@ -73,6 +73,7 @@ enum class Stat : unsigned
 	kDomeLookup,
 	kRayRefraction,
 	kRaySss,
+	kRayGlow,
 	kCount
 };
 

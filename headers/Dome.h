@@ -25,6 +25,10 @@ class Dome
 	// disk of an HDR sky is thousands of times brighter than the sky and
 	// makes a few random samples burn. 0 disables the ceiling.
 	scalar m_lightClamp{0.0};
+
+	bool m_hasSun{false};
+	v3s m_sunDir{0.0, 1.0, 0.0};
+	Color m_sunIrradiance{0.0, 0.0, 0.0, 1.0};
 	
 public:
 	///
@@ -95,6 +99,25 @@ public:
 	/// \return 
 	///
 	int computeLight(const Ray &ray, Collision &collide) const;
+	///
+	/// \brief prepareSun
+	/// Finds the sun disk in the light image and stores its direction.
+	void prepareSun();
+	///
+	/// \brief hasSun
+	/// \return
+	///
+	bool hasSun() const { return m_hasSun; }
+	///
+	/// \brief sunDirection
+	/// \return
+	/// Direction from the scene toward the sun.
+	v3s sunDirection() const { return m_sunDir; }
+	///
+	/// \brief sunIrradiance
+	/// \return
+	/// Light on a surface facing the sun, after intensity and lightClamp.
+	Color sunIrradiance() const { return m_sunIrradiance; }
 
 	///
 	/// \brief throwRay

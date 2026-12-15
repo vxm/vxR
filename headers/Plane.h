@@ -7,10 +7,13 @@
 
 namespace vxCore {
 
+class Shader;
+
 ///
 /// Infinite plane. kX, kY, and kZ are axis-aligned; kFree uses pointA/B/C.
 /// Planes are tested by Scene before the acceleration structure, and the
-/// closest one bounds that search. They are not visibles.
+/// closest one bounds that search. They are not visibles, so a shader is
+/// carried on the collision instead of on a Visible.
 ///
 class Plane
 {
@@ -24,6 +27,7 @@ class Plane
 	v3s m_pointC;
 	
 	Color m_color{Color::white};
+	Shader *m_shader{nullptr};
 	
 	public:
 
@@ -110,6 +114,11 @@ class Plane
 	/// Already in 0..1 when the scene loaded it.
 	Color color() const;
 	void setColor(const Color &color);
+	///
+	/// \brief setShader
+	/// \param shader
+	/// The plane is not a Visible, so the hit writes this pointer onto the collision.
+	void setShader(Shader *shader);
 	v3s pointA() const;
 	void setPointA(const v3s &pointA);
 	v3s pointB() const;
