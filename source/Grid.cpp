@@ -634,7 +634,7 @@ void Grid::getComponentsOfIndex(const long idx, long &retx, long &rety,
 
 long long Grid::indexAtPosition(const v3s &pos) const
 {
-	auto p = ((pos + m_c_midSize) / m_c_voxelSize).floorVector();
+	auto p = ((pos - m_bb->min()) + m_c_midSize) / m_c_voxelSize;
 
 	return index((long)p.x(), (long)p.y(), (long)p.z());
 }
@@ -661,13 +661,17 @@ v3s Grid::getVoxelPosition(long long idx) const
 VoxelData &Grid::vxAtPosition(const v3s &position)
 {
 	auto idx = indexAtPosition(position);
-	return vxAt(idx >= m_c_resXresXres ? 0 : idx);
+	if (idx < 0) idx = 0;
+	if (idx >= m_c_resXresXres) idx = m_c_resXresXres - 1;
+	return vxAt(idx);
 }
 
 VoxelData Grid::vxAtPosition(const v3s &position) const
 {
 	auto idx = indexAtPosition(position);
-	return vxAt(idx >= m_c_resXresXres ? 0 : idx);
+	if (idx < 0) idx = 0;
+	if (idx >= m_c_resXresXres) idx = m_c_resXresXres - 1;
+	return vxAt(idx);
 }
 
 VoxelData &Grid::vxAt(const long iX, const long iY, const long iZ)

@@ -100,7 +100,9 @@ scalar v2s::angle() const { return atan2(m_y, m_x); }
 
 scalar v2s::sqrDistance(const v2s &other) const
 {
-	return (other.m_x - m_x) * (other.m_y - m_y);
+	const scalar dx = other.m_x - m_x;
+	const scalar dy = other.m_y - m_y;
+	return dx * dx + dy * dy;
 }
 
 scalar v2s::distance(const v2s &other) const
@@ -202,7 +204,10 @@ v3s v3s::small() const
 
 scalar v3s::sqrDistance(const v3s &in) const
 {
-	return (in.m_x - m_x) * (in.m_y - m_y) * (in.m_z - m_z);
+	const scalar dx = in.m_x - m_x;
+	const scalar dy = in.m_y - m_y;
+	const scalar dz = in.m_z - m_z;
+	return dx * dx + dy * dy + dz * dz;
 }
 
 void v3s::get(scalar &x, scalar &y, scalar &z) const
@@ -272,7 +277,7 @@ v3s::axis v3s::mainAxis() const
 		return axis::kX;
 	}
 
-	if (fabs(m_y) > fabs(m_x) && fabs(m_x) > fabs(m_z))
+	if (fabs(m_y) > fabs(m_x) && fabs(m_y) > fabs(m_z))
 	{
 		return axis::kY;
 	}
@@ -474,7 +479,7 @@ v3s &v3s::operator/=(const scalar f)
 
 v3s v3s::operator/(const v3s &other) const
 {
-	return v3s(other.m_x / m_x, other.m_y / m_y, other.m_z / m_z);
+	return v3s(m_x / other.m_x, m_y / other.m_y, m_z / other.m_z);
 }
 
 v3s v3s::operator*(scalar factor) const
@@ -517,9 +522,9 @@ v3s &v3s::operator+=(const v3s &other)
 
 v2s v3s::vectorXY() const { return (v2s(m_x, m_y)); }
 
-v2s v3s::vectorYZ() const { return (v2s(m_x, m_y)); }
+v2s v3s::vectorYZ() const { return (v2s(m_y, m_z)); }
 
-v2s v3s::vectorZX() const { return (v2s(m_x, m_y)); }
+v2s v3s::vectorZX() const { return (v2s(m_z, m_x)); }
 
 bool v3s::xPositive() const { return m_x >= 0.0; }
 
