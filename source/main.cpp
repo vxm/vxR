@@ -566,11 +566,11 @@ int main(int argc, char *argv[])
 		break;
 	case 2:
 	{
-		GridUnitTest::testGrid();
+		const int gridFails = GridUnitTest::testGrid();
 		MUUnitTest::testMU();
 		const int shaderFails = ShaderUnitTest::run();
 		const int accelFails = AccelUnitTest::run();
-		exitCode = (shaderFails == 0 && accelFails == 0) ? 0 : 1;
+		exitCode = (gridFails == 0 && shaderFails == 0 && accelFails == 0) ? 0 : 1;
 		break;
 	}
 	default:

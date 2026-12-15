@@ -94,6 +94,8 @@ public:
 	/// True when no tree has been built or loaded.
 	bool empty() const { return m_nodes.empty(); }
 	const BuildInfo &buildInfo() const { return m_info; }
+	/// Slides every node box. Valid after a pure translation of the triangles.
+	void translate(const v3s &delta);
 
 private:
 	/// Same 64-byte node as Bvh: children are adjacent, left is offset.

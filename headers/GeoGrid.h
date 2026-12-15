@@ -203,6 +203,8 @@ public:
 
 	/// Flatten pending CSR inserts. No-op on the reference store.
 	void finalize();
+	/// Slides the slice coordinates. The shared bounding box is moved by the caller.
+	void translate(const v3s &delta);
 
 	/// CSR cell contents. count is 0 when the cell is empty.
 	const std::uint32_t *cellIds(unsigned long idx, unsigned &count) const;

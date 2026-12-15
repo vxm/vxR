@@ -82,6 +82,19 @@ bool hitInFront(const Ray &ray, const v3s &origin, const Collision &col)
 
 } // namespace
 
+void MeshBvh::translate(const v3s &delta)
+{
+	for (auto &node : m_nodes)
+	{
+		node.bmin[0] += delta.x();
+		node.bmin[1] += delta.y();
+		node.bmin[2] += delta.z();
+		node.bmax[0] += delta.x();
+		node.bmax[1] += delta.y();
+		node.bmax[2] += delta.z();
+	}
+}
+
 void MeshBvh::build(const std::vector<TriRef> &tris)
 {
 	m_nodes.clear();

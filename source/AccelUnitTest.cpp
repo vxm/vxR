@@ -840,14 +840,15 @@ struct GridCase
 	int blobs;
 };
 
-/// Brute force for the voxel grid: every active voxel, and every thin slab
-/// over an active voxel, is tested with the same boxes the traversals use.
+/// Brute force for the voxel grid: every active voxel box, and the cylinder
+/// stud on an exposed +Y face, using the same test the traversals use.
 /// Returns the distance to the nearest hit, or -1.
 scalar gridOracle(const Grid &grid, const std::vector<long long> &sortedActive, long res,
 				  scalar vs, const Ray &ray)
 {
 	scalar best = -1.0;
 	Collision c;
+	Collision stud;
 	BoundingBox box;
 	const auto consider = [&](const BoundingBox &b) {
 		c = Collision();
@@ -870,11 +871,19 @@ scalar gridOracle(const Grid &grid, const std::vector<long long> &sortedActive, 
 		consider(box);
 		if (y + 1 < res && !isActive(idx + res))
 		{
-			const v3s position = grid.getVoxelPosition(x, y + 1, z);
-			box.set(position, vs / 2.0);
-			box.setMinY(position.y() - vs / 2.0);
-			box.setMaxY(position.y() - vs / 4.0);
-			consider(box);
+			const v3s center = grid.getVoxelPosition(x, y, z);
+			if (Cylinder::intersectStanding(
+					ray,
+					v3s(center.x(), center.y() + vs * scalar(0.5), center.z()),
+					vs * Grid::kStudRadiusScale, vs * Grid::kStudHeightScale,
+					stud))
+			{
+				const scalar d = stud.position().distance(ray.origin());
+				if (best < 0.0 || d < best)
+				{
+					best = d;
+				}
+			}
 		}
 	}
 	return best;

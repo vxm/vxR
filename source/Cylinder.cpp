@@ -1,6 +1,9 @@
 #include "Cylinder.h"
 #include "PerfStats.h"
 
+#include <cmath>
+#include <limits>
+
 using namespace vxCore;
 
 scalar Cylinder::height() const { return m_height; }
@@ -116,6 +119,88 @@ int Cylinder::throwRay(const Ray &ray, Collision &col) const
 bool Cylinder::hasCollision(const Ray &ray) const
 {
 	return Geometry::hasCollision(ray);
+}
+
+int Cylinder::intersectStanding(const Ray &ray, const v3s &baseCenter,
+								scalar radius, scalar height, Collision &col)
+{
+	if (radius <= scalar(0.0) || height <= scalar(0.0))
+	{
+		return 0;
+	}
+
+	const v3s o = ray.origin();
+	const v3s d = ray.direction();
+	const scalar y0 = baseCenter.y();
+	const scalar y1 = y0 + height;
+	const scalar r2 = radius * radius;
+	const scalar ox = o.x() - baseCenter.x();
+	const scalar oz = o.z() - baseCenter.z();
+	const scalar dx = d.x();
+	const scalar dz = d.z();
+
+	scalar bestT = std::numeric_limits<scalar>::max();
+	v3s bestN;
+	bool hit = false;
+	const auto consider = [&](scalar t, const v3s &n) {
+		if (t < scalar(1e-8) || t >= bestT)
+		{
+			return;
+		}
+		bestT = t;
+		bestN = n;
+		hit = true;
+	};
+
+	const scalar a = dx * dx + dz * dz;
+	if (a > scalar(1e-12))
+	{
+		const scalar b = scalar(2.0) * (ox * dx + oz * dz);
+		const scalar c = ox * ox + oz * oz - r2;
+		scalar disc = b * b - scalar(4.0) * a * c;
+		if (disc >= scalar(0.0))
+		{
+			disc = std::sqrt(disc);
+			const scalar inv = scalar(1.0) / (scalar(2.0) * a);
+			const scalar ts[2] = {(-b - disc) * inv, (-b + disc) * inv};
+			for (const scalar t : ts)
+			{
+				const scalar y = o.y() + t * d.y();
+				if (y < y0 || y > y1)
+				{
+					continue;
+				}
+				const scalar hx = ox + t * dx;
+				const scalar hz = oz + t * dz;
+				const scalar len = std::sqrt(hx * hx + hz * hz);
+				const v3s n = len > scalar(1e-8) ? v3s(hx / len, 0.0, hz / len)
+												  : v3s(1.0, 0.0, 0.0);
+				consider(t, n);
+			}
+		}
+	}
+
+	if (std::abs(d.y()) > scalar(1e-12))
+	{
+		const scalar t = (y1 - o.y()) / d.y();
+		const scalar x = o.x() + t * d.x();
+		const scalar z = o.z() + t * d.z();
+		const scalar dxs = x - baseCenter.x();
+		const scalar dzs = z - baseCenter.z();
+		if (dxs * dxs + dzs * dzs <= r2)
+		{
+			consider(t, v3s::constY);
+		}
+	}
+
+	if (!hit)
+	{
+		return 0;
+	}
+	col.setPosition(o + d * bestT);
+	col.setNormal(bestN);
+	col.setValid(true);
+	return 1;
 }
 
 void Cylinder::updateBoundingBox()

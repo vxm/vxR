@@ -1,11 +1,14 @@
 
 #include <memory>
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <future>
 #include <limits>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include "BroadPhase.h"
 #include "Light.h"
@@ -315,6 +318,7 @@ void Scene::buildGrids()
 			return false;
 		};
 
+		scalar floorY = scalar(-1.0e20);
 		if (fill == "sphere")
 		{
 			grid->createSphere(transform.origin(), size * scalar(0.42), 14);
@@ -334,7 +338,12 @@ void Scene::buildGrids()
 			const scalar skylightRadius = hasAttr("skylightRadius")
 											 ? node->getScalar("skylightRadius")
 											 : scalar(12.0);
-			grid->fillCave(roomMin, roomMax, mouth, mouthRadius, skylightRadius, 15);
+			if (hasAttr("floorY"))
+			{
+				floorY = node->getScalar("floorY");
+			}
+			grid->fillCave(roomMin, roomMax, mouth, mouthRadius, skylightRadius, 15,
+						   floorY);
 		}
 		else
 		{
@@ -356,7 +365,7 @@ void Scene::buildGrids()
 				hasAttr("noiseCarve") ? node->getScalar("noiseCarve") : scalar(0.32);
 			const scalar add =
 				hasAttr("noiseAdd") ? node->getScalar("noiseAdd") : scalar(0.78);
-			grid->applyNoise(scale, carve, add, 15);
+			grid->applyNoise(scale, carve, add, 15, floorY);
 		}
 
 		auto na = grid->numActiveVoxels();
@@ -364,6 +373,88 @@ void Scene::buildGrids()
 		std::cout << "Number of active voxels " << na << " of " << totals
 				  << std::endl;
 		node->bind(grid);
+	}
+
+	// After the cave and its noise exist, drop each mesh onto the voxel
+	// surface under it. The shift is the measured stud top, not a fixed y.
+	std::shared_ptr<Grid> ground;
+	for (const auto &grid : m_grids)
+	{
+		if (grid->size() < 8)
+		{
+			continue;
+		}
+		if (!ground || grid->size() > ground->size())
+		{
+			ground = grid;
+		}
+	}
+	if (!ground)
+	{
+		return;
+	}
+
+	struct Seat
+	{
+		TriangleMesh *mesh;
+		scalar minY;
+		scalar floor;
+		bool found;
+	};
+	std::vector<Seat> seats;
+	std::vector<scalar> foundFloors;
+	for (const auto &geo : m_geometries)
+	{
+		auto *mesh = dynamic_cast<TriangleMesh *>(geo.get());
+		if (!mesh || mesh->triangleCount() == 0 || !mesh->boundingBox())
+		{
+			continue;
+		}
+		const auto &bb = *mesh->boundingBox();
+		scalar floor = 0;
+		const bool found = ground->floorUnder(bb.minX(), bb.maxX(), bb.minZ(),
+											   bb.maxZ(), bb.minY(), floor);
+		seats.push_back({mesh, bb.minY(), floor, found});
+		if (found)
+		{
+			foundFloors.push_back(floor);
+		}
+	}
+	scalar groupFloor = std::numeric_limits<scalar>::quiet_NaN();
+	if (!foundFloors.empty())
+	{
+		std::sort(foundFloors.begin(), foundFloors.end());
+		groupFloor = foundFloors[foundFloors.size() / 2];
+	}
+	for (const auto &seat : seats)
+	{
+		scalar floor = seat.floor;
+		const char *how = "local";
+		if (!seat.found)
+		{
+			floor = groupFloor;
+			how = "group";
+		}
+		if (!(floor == floor))
+		{
+			std::cout << "seat skip " << seat.mesh->constructionPath() << std::endl;
+			continue;
+		}
+		const scalar dy = floor - seat.minY;
+		if (std::fabs(dy) < scalar(1e-4))
+		{
+			std::cout << "seat flush " << seat.mesh->constructionPath() << std::endl;
+			continue;
+		}
+		if (std::fabs(dy) > scalar(0.35))
+		{
+			std::cout << "seat refused " << dy << " " << how << " "
+					  << seat.mesh->constructionPath() << std::endl;
+			continue;
+		}
+		seat.mesh->translate(v3s(0.0, dy, 0.0));
+		std::cout << "seat " << dy << " " << how << " " << seat.mesh->constructionPath()
+				  << std::endl;
 	}
 }
 

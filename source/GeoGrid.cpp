@@ -63,6 +63,22 @@ const char *GeoGrid::backendName()
 
 GeoGrid::GeoGrid() {}
 
+void GeoGrid::translate(const v3s &delta)
+{
+	for (auto &x : m_xvalues)
+	{
+		x += delta.x();
+	}
+	for (auto &y : m_yvalues)
+	{
+		y += delta.y();
+	}
+	for (auto &z : m_zvalues)
+	{
+		z += delta.z();
+	}
+}
+
 std::shared_ptr<BoundingBox> GeoGrid::bb() const { return m_bb; }
 
 void GeoGrid::updateCache()

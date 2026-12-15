@@ -11,8 +11,10 @@
 #include "MathUtils.h"
 #include "PerfStats.h"
 
-#include "CirclesMap.h"
 #include "Color.h"
+
+#include <algorithm>
+#include <cmath>
 
 std::mutex gridMutex;
 
@@ -21,28 +23,48 @@ using namespace vxCore;
 namespace
 {
 
-Color legoShade(const VoxelData &data, const Collision &hit, const Color &tint,
-				CirclesMap &studs)
+Color brickColor(const VoxelData &data, const Color &tint)
 {
 	// Bit 7 is the active flag written by setByte. The color lives below it.
-	const unsigned char index = data.byte() & 0x7f;
-	const Color brick = Color::indexColor(index) * tint;
+	return Color::indexColor(data.byte() & 0x7f) * tint;
+}
+
+Color shadeBrick(const VoxelData &data, const Collision &hit, const Color &tint)
+{
+	const Color brick = brickColor(data, tint);
+	// Seam on the top face only. The stud itself is a cylinder, not a disk.
 	if (hit.normal().y() > scalar(0.5))
 	{
-		const Color stud(std::min(brick.r() * scalar(1.18), scalar(1.0)),
-						 std::min(brick.g() * scalar(1.18), scalar(1.0)),
-						 std::min(brick.b() * scalar(1.18), scalar(1.0)),
-						 brick.alpha());
-		return studs.compute(hit, stud, brick);
+		const auto &uv = hit.uv();
+		const scalar edge = std::min(std::min(uv.x(), scalar(1.0) - uv.x()),
+									  std::min(uv.y(), scalar(1.0) - uv.y()));
+		if (edge < scalar(0.08))
+		{
+			return brick * scalar(0.72);
+		}
 	}
 	return brick;
 }
 
+bool studHit(const Ray &ray, const v3s &voxelCenter, scalar voxelSize, Collision &hit)
+{
+	const v3s base(voxelCenter.x(),
+				   voxelCenter.y() + voxelSize * scalar(0.5), voxelCenter.z());
+	return Cylinder::intersectStanding(ray, base,
+									   voxelSize * Grid::kStudRadiusScale,
+									   voxelSize * Grid::kStudHeightScale,
+									   hit) == 1;
+}
+
 bool wallWindow(const v3s &pos, const v3s &roomMin, const v3s &roomMax)
 {
-	const scalar yLo = roomMin.y() + scalar(0.42);
-	const scalar yHi = yLo + scalar(0.62);
-	if (pos.y() < yLo || pos.y() > yHi)
+	const scalar low0 = roomMin.y() + scalar(0.40);
+	const scalar low1 = low0 + scalar(0.64);
+	const scalar high0 = low1 + scalar(0.22);
+	const scalar high1 = high0 + scalar(0.58);
+	const bool low = pos.y() >= low0 && pos.y() <= low1;
+	const bool high = pos.y() >= high0 && pos.y() <= high1;
+	if (!low && !high)
 	{
 		return false;
 	}
@@ -57,7 +79,7 @@ bool wallWindow(const v3s &pos, const v3s &roomMin, const v3s &roomMax)
 		const scalar centers[3] = {scalar(0.22), scalar(0.50), scalar(0.78)};
 		for (const scalar center : centers)
 		{
-			if (std::abs(u - center) < scalar(0.055))
+			if (std::abs(u - center) < scalar(0.095))
 			{
 				return true;
 			}
@@ -93,7 +115,6 @@ namespace
 thread_local VoxelInfo tl_voxel;
 thread_local Collision tl_c;
 thread_local BoundingBox tl_box;
-thread_local CirclesMap tl_cm;
 
 // -1 means "not decided yet, ask the environment".
 std::atomic<int> g_traversal{-1};
@@ -793,7 +814,7 @@ void Grid::createSphere(const v3s &center, const scalar radio,
 
 void Grid::fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
 				   scalar mouthRadius, scalar skylightRadius,
-				   unsigned char colorIndex)
+				   unsigned char colorIndex, scalar floorY)
 {
 	m_occValid = false;
 	const v3s roomCenter = (roomMin + roomMax) * scalar(0.5);
@@ -839,6 +860,10 @@ void Grid::fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
 				{
 					hollow = true;
 				}
+				if (floorY > scalar(-1.0e19) && pos.y() <= floorY)
+				{
+					hollow = false;
+				}
 				auto &voxel = vxAt(x, y, z);
 				if (hollow)
 				{
@@ -854,7 +879,7 @@ void Grid::fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
 }
 
 void Grid::applyNoise(scalar scale, scalar carveBelow, scalar addAbove,
-					 unsigned char colorIndex)
+					 unsigned char colorIndex, scalar floorY)
 {
 	m_occValid = false;
 	if (scale < scalar(1e-3))
@@ -875,6 +900,11 @@ void Grid::applyNoise(scalar scale, scalar carveBelow, scalar addAbove,
 			{
 				if (vxAt(x, y, z).active() && sample(x, y, z) < carveBelow)
 				{
+					if (floorY > scalar(-1.0e19) &&
+						getVoxelPosition(x, y, z).y() <= floorY)
+					{
+						continue;
+					}
 					vxAt(x, y, z).deactivate();
 				}
 			}
@@ -926,6 +956,110 @@ void Grid::applyNoise(scalar scale, scalar carveBelow, scalar addAbove,
 			vxAt(i).setByte(colorIndex);
 		}
 	}
+}
+
+bool Grid::floorUnder(scalar minX, scalar maxX, scalar minZ, scalar maxZ,
+					   scalar nearY, scalar &height) const
+{
+	const scalar vs = m_c_voxelSize;
+	if (vs <= scalar(0.0) || m_resolution <= 0)
+	{
+		return false;
+	}
+
+	scalar x0 = std::min(minX, maxX);
+	scalar x1 = std::max(minX, maxX);
+	scalar z0 = std::min(minZ, maxZ);
+	scalar z1 = std::max(minZ, maxZ);
+	const scalar insetX = (x1 - x0) * scalar(0.15);
+	const scalar insetZ = (z1 - z0) * scalar(0.15);
+	x0 += insetX;
+	x1 -= insetX;
+	z0 += insetZ;
+	z1 -= insetZ;
+	if (x1 < x0)
+	{
+		x0 = x1 = (minX + maxX) * scalar(0.5);
+	}
+	if (z1 < z0)
+	{
+		z0 = z1 = (minZ + maxZ) * scalar(0.5);
+	}
+
+	const auto toIndex = [&](scalar p, scalar origin) {
+		long i = static_cast<long>(std::floor((p - origin) / vs));
+		if (i < 0)
+		{
+			i = 0;
+		}
+		if (i >= m_resolution)
+		{
+			i = m_resolution - 1;
+		}
+		return i;
+	};
+	long ix0 = toIndex(x0, m_bb->minX());
+	long ix1 = toIndex(x1, m_bb->minX());
+	long iz0 = toIndex(z0, m_bb->minZ());
+	long iz1 = toIndex(z1, m_bb->minZ());
+	if (ix1 < ix0)
+	{
+		std::swap(ix0, ix1);
+	}
+	if (iz1 < iz0)
+	{
+		std::swap(iz0, iz1);
+	}
+
+	scalar best = std::numeric_limits<scalar>::lowest();
+	bool found = false;
+	for (long z = iz0; z <= iz1; ++z)
+	{
+		for (long x = ix0; x <= ix1; ++x)
+		{
+			for (long y = m_resolution - 1; y >= 0; --y)
+			{
+				if (!vxAt(x, y, z).active())
+				{
+					continue;
+				}
+				const bool exposed =
+					(y + 1 >= m_resolution) || !vxAt(x, y + 1, z).active();
+				if (!exposed)
+				{
+					continue;
+				}
+				const scalar top = getVoxelPosition(x, y, z).y() +
+								   m_c_halfVoxelSize + vs * kStudHeightScale;
+				if (!(top > scalar(-1.0e5) && top < scalar(1.0e5)))
+				{
+					break;
+				}
+				// A roof or wall cap sits above the statues. Keep looking down
+				// for the floor. A pit below the band is not ground.
+				if (top > nearY + scalar(0.05))
+				{
+					continue;
+				}
+				if (top < nearY - scalar(0.22))
+				{
+					break;
+				}
+				if (top > best)
+				{
+					best = top;
+					found = true;
+				}
+				break;
+			}
+		}
+	}
+	if (!found)
+	{
+		return false;
+	}
+	height = best;
+	return true;
 }
 
 void Grid::createBox(const BoundingBox &bb, unsigned char colorIndex)
@@ -997,7 +1131,6 @@ int Grid::throwRayReference(const Ray &ray, Collision &col) const
 	const auto velX = d.xPositive() ? 1 : -1;
 	const auto velY = d.yPositive() ? 1 : -1;
 	const auto velZ = d.zPositive() ? 1 : -1;
-	auto &cm = tl_cm;
 	///////////////////////////////////////////////////////////////////////
 
 	auto sp = m_bb->closestPointInside(col.position(), m_c_halfVoxelSize / 10.0);
@@ -1018,8 +1151,17 @@ int Grid::throwRayReference(const Ray &ray, Collision &col) const
 
 	do
 	{
+		if (xIndex < 0 || yIndex < 0 || zIndex < 0 || xIndex >= m_resolution ||
+			yIndex >= m_resolution || zIndex >= m_resolution)
+		{
+			break;
+		}
 		PERF_COUNT(kGridVoxelStep);
 		voxel.index = index(xIndex, yIndex, zIndex);
+		if (voxel.index < 0 || voxel.index >= m_c_resXresXres)
+		{
+			break;
+		}
 		voxel.data = vxAt(voxel.index);
 
 		if (voxel.data.active())
@@ -1032,31 +1174,24 @@ int Grid::throwRayReference(const Ray &ray, Collision &col) const
 				const auto maxDistance = col.maxDistance();
 				col = c;
 				col.setMaxDistance(maxDistance);
-				col.setColor(legoShade(voxel.data, c, m_color, cm));
+				col.setColor(shadeBrick(voxel.data, c, m_color));
 				col.setValid(true);
 				return 1;
 			}
 		}
 		else if (yIndex > 0)
 		{
-			auto neighbour = neighbourVoxel(voxel, {0, -1, 0});
-
-			if (neighbour.data.active())
+			const VoxelData belowData = vxAt(xIndex, yIndex - 1, zIndex);
+			if (belowData.active())
 			{
-				neighbour.position = getVoxelPosition(voxel.index);
-
-				box.set(neighbour.position, neighbour.size / 2.0);
-				box.setMinY(neighbour.position.y() - m_c_voxelSize / 2.0);
-				box.setMaxY(neighbour.position.y() - m_c_voxelSize / 4.0);
-
+				const v3s below = getVoxelPosition(xIndex, yIndex - 1, zIndex);
 				PERF_COUNT(kGridVoxelBoxTest);
-				if (box.throwRay(ray, c))
+				if (studHit(ray, below, m_c_voxelSize, c))
 				{
 					const auto maxDistance = col.maxDistance();
 					col = c;
 					col.setMaxDistance(maxDistance);
-					auto color = Color::indexColor(neighbour.data.byte() % 22);
-					col.setColor(color);
+					col.setColor(brickColor(belowData, m_color));
 					col.setValid(true);
 					return 1;
 				}
@@ -1194,7 +1329,6 @@ int Grid::throwRay(const Ray &ray, Collision &col) const
 
 	auto &c = tl_c;
 	auto &box = tl_box;
-	auto &cm = tl_cm;
 
 	const long res = m_resolution;
 	const scalar vs = m_c_voxelSize;
@@ -1320,32 +1454,26 @@ int Grid::throwRay(const Ray &ray, Collision &col) const
 				const auto maxDistance = col.maxDistance();
 				col = c;
 				col.setMaxDistance(maxDistance);
-				col.setColor(legoShade(data, c, m_color, cm));
+				col.setColor(shadeBrick(data, c, m_color));
 				col.setValid(true);
 				return 1;
 			}
 		}
 		else if (yIndex > 0)
 		{
-			// Empty voxel on top of an active one: a thin slab in the bottom of
-			// it is hit. The occupancy grids already count these voxels.
+			// Empty voxel on top of an active one: the stud cylinder stands on
+			// that face. The occupancy grids already count these voxels.
 			const VoxelData below = m_data[vi - res];
 			if (below.active())
 			{
-				const v3s position = getVoxelPosition(xIndex, yIndex, zIndex);
-
-				box.set(position, vs / 2.0);
-				box.setMinY(position.y() - vs / 2.0);
-				box.setMaxY(position.y() - vs / 4.0);
-
+				const v3s belowPos = getVoxelPosition(xIndex, yIndex - 1, zIndex);
 				PERF_COUNT(kGridVoxelBoxTest);
-				if (box.throwRay(ray, c))
+				if (studHit(ray, belowPos, vs, c))
 				{
 					const auto maxDistance = col.maxDistance();
 					col = c;
 					col.setMaxDistance(maxDistance);
-					auto color = Color::indexColor(below.byte() % 22);
-					col.setColor(color);
+					col.setColor(brickColor(below, m_color));
 					col.setValid(true);
 					return 1;
 				}

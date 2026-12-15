@@ -209,7 +209,7 @@ public:
 	/// voxels) and, from 128 voxels per side, the level 2 grid (8x8x8 level 1
 	/// cells). A cell is also set when a voxel of the layer below it, along Y, is
 	/// active, because an empty voxel on top of an active one is still hit
-	/// (a thin slab in it), see throwRayReference. Until it is called, and after
+	/// (a cylinder stud on its +Y face), see throwRayReference. Until it is called, and after
 	/// any change to the voxels, the ray traversal uses throwRayReference.
 	void rebuildOccupancy();
 	/// True when the occupancy grids match the voxels.
@@ -565,6 +565,9 @@ public:
 	virtual void updateBoundingBox() override;
 	long long legolizeColors();
 	void createBox(const BoundingBox &bb, unsigned char colorIndex);
+	/// Fraction of the voxel size. One stud, on +Y only.
+	static constexpr scalar kStudRadiusScale = 0.28;
+	static constexpr scalar kStudHeightScale = 0.18;
 	///
 	/// \brief fillCave
 	/// \param roomMin
@@ -575,9 +578,15 @@ public:
 	/// Fills the grid, then clears a room, a capsule from the room center
 	/// out through mouth, and a vertical shaft of skylightRadius so light
 	/// from above can reach the room. A skylight radius of 0 leaves the roof.
+	/// When floorY is above -1e19, voxels whose center is at or below floorY
+	/// stay solid, so the mouth and the windows cannot dig the floor out.
 	void fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
 				  scalar mouthRadius, scalar skylightRadius,
-				  unsigned char colorIndex);
+				  unsigned char colorIndex, scalar floorY = -1.0e20);
+	/// Highest exposed surface under the footprint that sits near nearY,
+	/// including the stud. False when nothing qualifies.
+	bool floorUnder(scalar minX, scalar maxX, scalar minZ, scalar maxZ,
+					scalar nearY, scalar &height) const;
 	///
 	/// \brief applyNoise
 	/// \param scale
@@ -587,8 +596,10 @@ public:
 	/// Samples 3D value noise at each voxel. Active voxels below carveBelow
 	/// are removed. Empty voxels above addAbove that touch a solid neighbor
 	/// are added, so the volume grows lumps and loses holes.
+	/// floorY at or above -1e19 keeps voxels at or below that center from
+	/// being carved, so a cave floor stays under the meshes.
 	void applyNoise(scalar scale, scalar carveBelow, scalar addAbove,
-					unsigned char colorIndex);
+					unsigned char colorIndex, scalar floorY = -1.0e20);
 	Geometry *getVisibleVoxelGeo() const;
 	void setVisibleVoxelGeo(Geometry *visibleVoxelGeo);
 }; // namespace vxCore

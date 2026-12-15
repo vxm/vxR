@@ -188,6 +188,12 @@ public:
 	/// \brief updateBoundingBox
 	/// World box of the transformed vertices.
 	virtual void updateBoundingBox() override;
+	///
+	/// \brief translate
+	/// \param delta
+	/// Moves baked vertices, the box, and the already built accelerators.
+	/// Does not rewrite the on-disk BVH cache.
+	void translate(const v3s &delta);
 
 	///
 	/// \brief throwRay

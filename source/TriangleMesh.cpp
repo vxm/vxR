@@ -208,48 +208,11 @@ void TriangleMesh::addUV(const v2s &uv)
 
 TriRef &TriangleMesh::addTriangle(unsigned long a, unsigned long b,
 								  unsigned long c)
+{
+	if (!m_openForEdition)
 	{
-		if (!m_openForEdition)
-		{
-			std::cerr << "You are editing a geometry when is closed for edition"
-					  << std::endl;
-		}
-
-		auto &&uvRefA = m_uvs.empty() ? defaultUV : m_uvs[a];
-		auto &&uvRefB = m_uvs.empty() ? defaultUV : m_uvs[b];
-		auto &&uvRefC = m_uvs.empty() ? defaultUV : m_uvs[c];
-
-		const auto &va = m_vertices[a];
-		const auto &vb = m_vertices[b];
-		const auto &vc = m_vertices[c];
-		// TriRef keeps the normals by reference. The referent has to be a member
-		// that outlives the triangle, not a local copy.
-		if (a < m_vertexNormals.size() && b < m_vertexNormals.size() &&
-			c < m_vertexNormals.size())
-		{
-			auto &tref = m_triangles.emplace_back(va, vb, vc, m_vertexNormals[a],
-							 m_vertexNormals[b], m_vertexNormals[c], uvRefA,
-							 uvRefB, uvRefC);
-			if (tref.area() < 1e-6)
-			{
-				m_triangles.pop_back();
-				std::cerr << "Warning: degenerate triangle skipped" << std::endl;
-			}
-			return tref;
-		}
-		else
-		{
-			m_faceNormals.push_back((vb - va).cross(vc - va).unit());
-			const auto &n = m_faceNormals.back();
-			auto &tref = m_triangles.emplace_back(va, vb, vc, n, n, n, uvRefA,
-							uvRefB, uvRefC);
-			if (tref.area() < 1e-6)
-			{
-				m_triangles.pop_back();
-				std::cerr << "Warning: degenerate triangle skipped" << std::endl;
-			}
-			return tref;
-		}
+		std::cerr << "You are editing a geometry when is closed for edition"
+				  << std::endl;
 	}
 
 	auto &&uvRefA = m_uvs.empty() ? defaultUV : m_uvs[a];
@@ -544,4 +507,23 @@ void TriangleMesh::updateBoundingBox()
 	{
 		m_bb->extend(v);
 	}
+}
+
+void TriangleMesh::translate(const v3s &delta)
+{
+	for (auto &v : m_vertices)
+	{
+		v += delta;
+	}
+	if (m_bb)
+	{
+		m_bb->setMinX(m_bb->minX() + delta.x());
+		m_bb->setMinY(m_bb->minY() + delta.y());
+		m_bb->setMinZ(m_bb->minZ() + delta.z());
+		m_bb->setMaxX(m_bb->maxX() + delta.x());
+		m_bb->setMaxY(m_bb->maxY() + delta.y());
+		m_bb->setMaxZ(m_bb->maxZ() + delta.z());
+	}
+	m_bvh.translate(delta);
+	m_grid.translate(delta);
 }

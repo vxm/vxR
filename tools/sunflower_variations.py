@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Write variations of the sunflowers study and render them one at a time.
+"""Write a tree of sunflowers variations and render each leaf in order.
 
-Each scene is the sunflowers sky and the same statues. Cameras stay close to
-that frame, with a slightly tighter field of view. Cave scenes fill a dense
-voxel grid and leave a room, plus a mouth toward the camera, so the statues
-sit inside the voxels.
+The tree has four branches. Camera tightens the open sunflower frame
+(field of view, a mild iris, a mild glow, focus). The other branches put
+the same statues in one cave chamber and change a single axis: grid size
+or resolution, noise carve/add, or the voxel shader coefficients.
+
+Each leaf is written to a .vx file and rendered before the next leaf.
+Frames that already have a png and an exr are left on disk. The denoiser
+stays on.
 """
 
 import argparse
@@ -24,6 +28,190 @@ VXR = Path("/Users/mblanc/Documents/GitHub/vxR/build/release/vxR")
 ROOM_MIN = "-2.4 -0.62 -2.9"
 ROOM_MAX = "3.3 1.55 2.6"
 MOUTH = "-4.6 0.15 -4.6"
+
+# Shared cave look. Size is the full width of the cube. Resolution is the
+# voxel count along each edge. Branches below override one field at a time.
+LOOK = {"focalLength": 2.35, "lensSize": 0.0, "pixelRadius": 0.0}
+CHAMBER = {
+    "resolution": 320,
+    "size": 13,
+    "origin": "0 0.25 0",
+    "color": "186 170 148",
+    "mouthRadius": 1.65,
+    "skylight": 12,
+}
+NOISE = {
+    **CHAMBER,
+    "noiseScale": 0.9,
+    "noiseCarve": 0.32,
+    "noiseAdd": 0.78,
+}
+FIELDS = ("camera", "dome", "shader1", "shader_voxel", "cave")
+
+
+def limb(name, children, **deltas):
+    node = {"name": name, "children": children}
+    node.update(deltas)
+    return node
+
+
+def shot(name, **deltas):
+    deltas["name"] = name
+    return deltas
+
+
+# Leaves are the renders. A branch passes its deltas down, and each shot
+# changes one thing.
+TREE = [
+    limb(
+        "camera",
+        [
+            shot(
+                "open_zoom",
+                camera={"focalLength": 2.4, "lensSize": 0.0, "pixelRadius": 0.0},
+            ),
+            shot(
+                "open_closer",
+                camera={"focalLength": 2.75, "lensSize": 0.0, "pixelRadius": 0.0},
+            ),
+            shot(
+                "open_iris",
+                camera={
+                    "focalLength": 2.4,
+                    "lensSize": 0.035,
+                    "focusDistance": 5.0,
+                    "pixelRadius": 0.0,
+                },
+            ),
+            shot(
+                "open_glow",
+                camera={
+                    "focalLength": 2.4,
+                    "lensSize": 0.0,
+                    "pixelRadius": 0.0,
+                    "glow": 0.05,
+                    "glowSpread": 0.016,
+                },
+            ),
+            shot(
+                "open_near_focus",
+                camera={
+                    "focalLength": 2.45,
+                    "lensSize": 0.05,
+                    "focusDistance": 3.5,
+                    "pixelRadius": 0.0,
+                },
+            ),
+        ],
+    ),
+    limb(
+        "grid",
+        [
+            shot("grid_size_12", cave={"size": 12}),
+            shot("grid_size_13", cave={"size": 13}),
+            shot("grid_size_16", cave={"size": 16}),
+            shot("grid_res_256", cave={"resolution": 256}),
+            shot("grid_res_384", cave={"resolution": 384}),
+        ],
+        camera=LOOK,
+        cave=CHAMBER,
+    ),
+    limb(
+        "noise",
+        [
+            shot("noise_carve_mild", cave={"noiseCarve": 0.18}),
+            shot("noise_carve_deep", cave={"noiseCarve": 0.46}),
+            shot("noise_add_sparse", cave={"noiseAdd": 0.88}),
+            shot("noise_add_lumpy", cave={"noiseAdd": 0.64}),
+            shot("noise_fine", cave={"noiseScale": 0.45}),
+            shot("noise_broad", cave={"noiseScale": 1.7}),
+        ],
+        camera=LOOK,
+        cave=NOISE,
+    ),
+    limb(
+        "shader",
+        [
+            shot(
+                "shader_matte",
+                shader_voxel={
+                    "diffuseCoeficent": 0.98,
+                    "giCoeficent": 0.10,
+                    "reflectionCoefficent": 0.0,
+                },
+            ),
+            shot(
+                "shader_gi",
+                shader_voxel={
+                    "diffuseCoeficent": 0.62,
+                    "giCoeficent": 0.85,
+                    "reflectionCoefficent": 0.0,
+                },
+            ),
+            shot(
+                "shader_sheen",
+                shader_voxel={
+                    "diffuseCoeficent": 0.68,
+                    "giCoeficent": 0.30,
+                    "reflectionCoefficent": 0.28,
+                },
+            ),
+            shot(
+                "shader_soft",
+                shader_voxel={
+                    "diffuseCoeficent": 0.80,
+                    "giCoeficent": 0.40,
+                    "reflectionCoefficent": 0.14,
+                    "reflectionRadius": 0.06,
+                },
+            ),
+        ],
+        camera=LOOK,
+        cave=CHAMBER,
+    ),
+]
+
+
+def merged(parent, node):
+    spec = {}
+    for key in FIELDS:
+        base = dict(parent.get(key, {}))
+        if key in node:
+            base.update(node[key])
+        if base:
+            spec[key] = base
+    if "point" in node:
+        spec["point"] = dict(node["point"])
+    elif "point" in parent:
+        spec["point"] = dict(parent["point"])
+    return spec
+
+
+def leaves(node, parent=None, prefix=""):
+    if isinstance(node, list):
+        found = []
+        for item in node:
+            found.extend(leaves(item, parent, prefix))
+        return found
+    parent = parent or {}
+    spec = merged(parent, node)
+    path = f"{prefix}/{node['name']}" if prefix else node["name"]
+    children = node.get("children")
+    if children:
+        found = []
+        for child in children:
+            found.extend(leaves(child, spec, path))
+        return found
+    spec = dict(spec)
+    spec["name"] = node["name"]
+    spec["path"] = path
+    return [spec]
+
+
+VARIATIONS = leaves(TREE)
+_names = [item["name"] for item in VARIATIONS]
+if len(_names) != len(set(_names)):
+    raise SystemExit("duplicate variation names")
 
 
 def split_scene(text):
@@ -116,272 +304,33 @@ def build_scene(base_text, spec):
     return "".join(written)
 
 
-# The open frames keep the sunflower sky. The cave frames put the same
-# statues in a voxel chamber. Camera changes stay small.
-VARIATIONS = [
-    {
-        "name": "open_zoom",
-        "camera": {"focalLength": 2.4, "lensSize": 0.0, "pixelRadius": 0.0},
-    },
-    {
-        "name": "open_closer",
-        "camera": {"focalLength": 2.75, "lensSize": 0.0, "pixelRadius": 0.0},
-    },
-    {
-        "name": "open_iris",
-        "camera": {
-            "focalLength": 2.4,
-            "lensSize": 0.035,
-            "focusDistance": 5.0,
-            "pixelRadius": 0.0,
-        },
-    },
-    {
-        "name": "open_glow",
-        "camera": {
-            "focalLength": 2.4,
-            "lensSize": 0.0,
-            "pixelRadius": 0.0,
-            "glow": 0.05,
-            "glowSpread": 0.016,
-        },
-    },
-    {
-        "name": "open_near_focus",
-        "camera": {
-            "focalLength": 2.45,
-            "lensSize": 0.05,
-            "focusDistance": 3.5,
-            "pixelRadius": 0.0,
-        },
-    },
-    {
-        "name": "cave_hall",
-        "camera": {"focalLength": 2.25, "lensSize": 0.0, "pixelRadius": 0.0},
-        "cave": {
-            "resolution": 384,
-            "size": 13,
-            "origin": "0 0.25 0",
-            "color": "186 170 148",
-            "mouthRadius": 1.7,
-            "noiseScale": 0.85,
-            "noiseCarve": 0.30,
-            "noiseAdd": 0.80,
-        },
-    },
-    {
-        "name": "cave_dense",
-        "camera": {"focalLength": 2.4, "lensSize": 0.0, "pixelRadius": 0.0},
-        "cave": {
-            "resolution": 384,
-            "size": 12,
-            "origin": "0 0.2 0",
-            "color": "176 164 146",
-            "mouthRadius": 1.45,
-            "noiseScale": 0.45,
-            "noiseCarve": 0.38,
-            "noiseAdd": 0.84,
-        },
-    },
-    {
-        "name": "cave_tight_mouth",
-        "camera": {"focalLength": 2.55, "lensSize": 0.0, "pixelRadius": 0.0},
-        "cave": {
-            "resolution": 352,
-            "size": 14,
-            "origin": "0 0.3 0",
-            "color": "168 158 142",
-            "mouthRadius": 1.15,
-        },
-    },
-    {
-        "name": "cave_wide",
-        "camera": {"focalLength": 2.15, "lensSize": 0.0, "pixelRadius": 0.0},
-        "cave": {
-            "resolution": 320,
-            "size": 16,
-            "origin": "0 0.4 0",
-            "color": "190 176 154",
-            "mouthRadius": 2.15,
-            "noiseScale": 1.4,
-            "noiseCarve": 0.42,
-            "noiseAdd": 0.70,
-        },
-    },
-    {
-        "name": "cave_big",
-        "camera": {"focalLength": 2.35, "lensSize": 0.0, "pixelRadius": 0.0},
-        "cave": {
-            "resolution": 352,
-            "size": 18,
-            "origin": "0 0.5 0",
-            "color": "180 168 150",
-            "mouthRadius": 1.85,
-        },
-    },
-    {
-        "name": "cave_moody",
-        "camera": {"focalLength": 2.4, "lensSize": 0.0, "pixelRadius": 0.0},
-        "dome": {"intensity": 0.85, "lightClamp": 4.0},
-        "cave": {
-            "resolution": 352,
-            "size": 13,
-            "origin": "0 0.25 0",
-            "color": "150 140 128",
-            "mouthRadius": 1.5,
-        },
-    },
-    {
-        "name": "cave_bright",
-        "camera": {"focalLength": 2.3, "lensSize": 0.0, "pixelRadius": 0.0},
-        "dome": {"intensity": 2.4, "lightClamp": 9.0},
-        "cave": {
-            "resolution": 384,
-            "size": 13,
-            "origin": "0 0.25 0",
-            "color": "198 184 162",
-            "mouthRadius": 1.75,
-        },
-    },
-    {
-        "name": "cave_lantern",
-        "camera": {"focalLength": 2.4, "lensSize": 0.0, "pixelRadius": 0.0},
-        "dome": {"intensity": 1.05, "lightClamp": 5.0},
-        "point": {"origin": "0.2 1.15 -0.4", "intensity": 4.5, "color": "255 214 170"},
-        "cave": {
-            "resolution": 384,
-            "size": 13,
-            "origin": "0 0.25 0",
-            "color": "170 158 142",
-            "mouthRadius": 1.55,
-        },
-    },
-    {
-        "name": "cave_sheen",
-        "camera": {"focalLength": 2.45, "lensSize": 0.0, "pixelRadius": 0.0},
-        "shader1": {"reflectionCoefficent": 0.12, "diffuseCoeficent": 0.85},
-        "shader_voxel": {
-            "reflectionCoefficent": 0.22,
-            "diffuseCoeficent": 0.7,
-            "giCoeficent": 0.35,
-        },
-        "cave": {
-            "resolution": 384,
-            "size": 13,
-            "origin": "0 0.25 0",
-            "color": "182 172 156",
-            "mouthRadius": 1.6,
-        },
-    },
-    {
-        "name": "cave_warm",
-        "camera": {"focalLength": 2.4, "lensSize": 0.0, "pixelRadius": 0.0},
-        "cave": {
-            "resolution": 352,
-            "size": 13,
-            "origin": "0 0.2 0",
-            "color": "198 150 112",
-            "mouthRadius": 1.55,
-        },
-    },
-    {
-        "name": "cave_cool",
-        "camera": {"focalLength": 2.4, "lensSize": 0.0, "pixelRadius": 0.0},
-        "dome": {"intensity": 1.4, "lightClamp": 5.5},
-        "cave": {
-            "resolution": 352,
-            "size": 13,
-            "origin": "0 0.2 0",
-            "color": "148 158 168",
-            "mouthRadius": 1.55,
-        },
-    },
-    {
-        "name": "cave_dof",
-        "camera": {
-            "focalLength": 2.4,
-            "lensSize": 0.04,
-            "focusDistance": 5.1,
-            "pixelRadius": 0.0,
-        },
-        "cave": {
-            "resolution": 384,
-            "size": 13,
-            "origin": "0 0.25 0",
-            "color": "186 170 148",
-            "mouthRadius": 1.65,
-        },
-    },
-    {
-        "name": "cave_low_room",
-        "camera": {"focalLength": 2.5, "lensSize": 0.0, "pixelRadius": 0.0},
-        "cave": {
-            "resolution": 360,
-            "size": 12,
-            "origin": "0 0.05 0",
-            "color": "174 162 146",
-            "roomMax": "3.3 1.35 2.6",
-            "mouthRadius": 1.35,
-        },
-    },
-    {
-        "name": "cave_glow",
-        "camera": {
-            "focalLength": 2.4,
-            "lensSize": 0.0,
-            "pixelRadius": 0.0,
-            "glow": 0.06,
-            "glowSpread": 0.02,
-        },
-        "cave": {
-            "resolution": 384,
-            "size": 13,
-            "origin": "0 0.25 0",
-            "color": "186 170 148",
-            "mouthRadius": 1.6,
-            "noiseScale": 1.1,
-            "noiseCarve": 0.28,
-            "noiseAdd": 0.82,
-        },
-    },
-    {
-        "name": "cave_eaten",
-        "camera": {"focalLength": 2.35, "lensSize": 0.0, "pixelRadius": 0.0},
-        "cave": {
-            "resolution": 320,
-            "size": 14,
-            "origin": "0 0.3 0",
-            "color": "168 154 138",
-            "mouthRadius": 1.5,
-            "noiseScale": 0.55,
-            "noiseCarve": 0.46,
-            "noiseAdd": 0.88,
-        },
-    },
-    {
-        "name": "cave_crust",
-        "camera": {
-            "focalLength": 2.6,
-            "lensSize": 0.03,
-            "focusDistance": 5.0,
-            "pixelRadius": 0.0,
-        },
-        "shader_voxel": {"diffuseCoeficent": 0.8, "giCoeficent": 0.55},
-        "cave": {
-            "resolution": 288,
-            "size": 15,
-            "origin": "0 0.35 0",
-            "color": "198 176 150",
-            "mouthRadius": 1.8,
-            "noiseScale": 1.6,
-            "noiseCarve": 0.22,
-            "noiseAdd": 0.66,
-        },
-    },
-]
+def frame_done(name):
+    png = OUT / f"{name}.png"
+    exr = OUT / f"{name}.exr"
+    return (
+        png.is_file()
+        and exr.is_file()
+        and png.stat().st_size > 100_000
+        and exr.stat().st_size > 1_000_000
+    )
+
+
+def render_in_progress():
+    result = subprocess.run(
+        ["ps", "-ax", "-o", "pid=,command="],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    hits = []
+    for line in result.stdout.splitlines():
+        if "vxR" in line and " -r " in line and "-scene" in line:
+            hits.append(line.strip())
+    return hits
 
 
 def render_one(scene_path, image_path, res, samples, threads):
+    # Denoiser stays on. Do not pass --no-denoise.
     command = [
         str(VXR),
         "-r",
@@ -405,18 +354,39 @@ def render_one(scene_path, image_path, res, samples, threads):
 
 
 def main():
+    global OUT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("names", nargs="*", help="variation names, default all")
     parser.add_argument("--res", default="1920x1080")
-    parser.add_argument("--samples", type=int, default=48)
+    parser.add_argument("--samples", type=int, default=32)
     parser.add_argument("--threads", type=int, default=16)
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="png, exr, and scenes directory (default: sunflower_study)",
+    )
     parser.add_argument("--scenes-only", action="store_true")
+    parser.add_argument(
+        "--rerender",
+        action="store_true",
+        help="render again even when png and exr are already on disk",
+    )
     args = parser.parse_args()
+    if args.out_dir is not None:
+        OUT = args.out_dir
 
     if not BASE.is_file():
         raise SystemExit(f"missing base scene {BASE}")
     if not args.scenes_only and not VXR.is_file():
         raise SystemExit(f"missing renderer {VXR}")
+    if not args.scenes_only:
+        busy = render_in_progress()
+        if busy:
+            print("renderer already running:", flush=True)
+            for line in busy:
+                print(line, flush=True)
+            return 1
 
     wanted = set(args.names)
     chosen = [item for item in VARIATIONS if not wanted or item["name"] in wanted]
@@ -424,10 +394,15 @@ def main():
     if unknown:
         raise SystemExit("unknown variation: " + ", ".join(sorted(unknown)))
 
+    print(f"{len(chosen)} variations", flush=True)
+    for spec in chosen:
+        print(f"  {spec['path']}", flush=True)
+
     scene_dir = OUT / "scenes"
     scene_dir.mkdir(parents=True, exist_ok=True)
     base_text = BASE.read_text()
     failures = []
+    skipped = []
 
     for spec in chosen:
         scene_path = scene_dir / f"{spec['name']}.vx"
@@ -435,9 +410,18 @@ def main():
         print(f"scene {scene_path}", flush=True)
         if args.scenes_only:
             continue
+        if not args.rerender and frame_done(spec["name"]):
+            skipped.append(spec["name"])
+            print(f"skip {spec['name']}", flush=True)
+            continue
         image_path = OUT / f"{spec['name']}.png"
-        code = render_one(image_path=image_path, scene_path=scene_path, res=args.res,
-                          samples=args.samples, threads=args.threads)
+        code = render_one(
+            image_path=image_path,
+            scene_path=scene_path,
+            res=args.res,
+            samples=args.samples,
+            threads=args.threads,
+        )
         if code != 0:
             failures.append(spec["name"])
             print(f"FAILED {spec['name']} exit {code}", flush=True)
@@ -447,7 +431,8 @@ def main():
     if failures:
         print("failed: " + ", ".join(failures), flush=True)
         return 1
-    print(f"all {len(chosen)} variations finished", flush=True)
+    note = f" ({len(skipped)} already on disk)" if skipped else ""
+    print(f"all {len(chosen)} variations finished{note}", flush=True)
     return 0
 
 

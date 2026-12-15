@@ -64,6 +64,20 @@ public:
 	/// \return
 	///
 	virtual bool hasCollision(const Ray &ray) const override;
+
+	///
+	/// \brief intersectStanding
+	/// \param ray
+	/// \param baseCenter
+	/// Center of the bottom cap. The axis is +Y.
+	/// \param radius
+	/// \param height
+	/// \param col
+	/// \return
+	/// Nearest hit on the side or the top cap. The bottom cap is open so it
+	/// does not fight the face the cylinder stands on. 1 on a hit.
+	static int intersectStanding(const Ray &ray, const v3s &baseCenter,
+								 scalar radius, scalar height, Collision &col);
 };
 
 using CylinderHandle = std::shared_ptr<Cylinder>;
