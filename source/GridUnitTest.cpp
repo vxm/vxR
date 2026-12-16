@@ -2,6 +2,8 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 
 #include "Collision.h"
 #include "Color.h"
@@ -133,6 +135,94 @@ void testVoxelization()
 	}
 }
 
+void testFractal()
+{
+	Grid grid({2, 3, -1}, 4.25);
+	grid.setResolution(17);
+	grid.setStuds(false);
+	Grid::Fractal shape;
+	shape.center = grid.position();
+	shape.depth = 0.75;
+	shape.iterations = 32;
+	grid.vxAt(8, 8, 8).setByte(7);
+	grid.updateCaches();
+	grid.addFractal(shape);
+	// At pitch 0.25, columns 14, 10, 6 and 2 have c = -2, -1, 0 and 1.
+	if (!grid.active(14, 8, 8) || !grid.active(10, 8, 8) ||
+		!grid.active(6, 8, 8) || grid.active(2, 8, 8))
+		fail("Mandelbrot membership or escape boundary");
+	if (grid.active(6, 8, 6) || !grid.active(6, 8, 7) ||
+		!grid.active(6, 8, 9) || grid.active(6, 8, 10))
+		fail("Mandelbrot extrusion depth");
+	if ((grid.vxAt(8, 8, 8).byte() & 127) != 7 ||
+		(grid.vxAt(6, 8, 8).byte() & 127) != shape.palette)
+		fail("Mandelbrot changed existing cells or lost its palette");
+	const auto count = grid.numActiveVoxels();
+	grid.addFractal(shape);
+	shape.center = {2, 3, 20};
+	grid.addFractal(shape);
+	if (grid.numActiveVoxels() != count)
+		fail("Mandelbrot repeat or clipping");
+
+	grid.initialize(false);
+	shape.center = grid.position();
+	shape.orbitRelief = 0.9;
+	shape.bands = 1;
+	grid.addFractal(shape);
+	if (!grid.active(6, 8, 7) || grid.active(8, 8, 7) ||
+		(grid.vxAt(2, 8, 9).byte() & 127) != shape.rimPalette)
+		fail("Mandelbrot orbit depth or exterior band");
+	shape.orbitRelief = 0;
+	shape.bands = 0;
+	shape.terraces = 4;
+	shape.layerPalette = {4, 7, 21};
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		grid.initialize(false);
+		shape.axis = axis;
+		grid.addFractal(shape);
+		long cell[] = {8, 8, 8};
+		for (int k = 6; k <= 10; ++k)
+		{
+			cell[axis] = k;
+			const int expected = k >= 7 && k <= 9 ? shape.layerPalette[9 - k] : -1;
+			const int actual = grid.active(cell[0], cell[1], cell[2])
+				? grid.vxAt(cell[0], cell[1], cell[2]).byte() & 127 : -1;
+			if (actual != expected)
+				fail("Mandelbrot axis or rear-to-front color order");
+		}
+	}
+	grid.initialize(false);
+	shape.roll = 90;
+	grid.addFractal(shape);
+	if (!grid.active(8, 10, 8) || grid.active(8, 2, 8))
+		fail("rotated Mandelbrot section");
+	shape.layerPalette.push_back(-1);
+	try
+	{
+		grid.addFractal(shape);
+		fail("accepted invalid Mandelbrot layer color");
+	}
+	catch (const std::invalid_argument &) {}
+	shape.layerPalette.clear();
+	for (long invalid : {0L, -1L, std::numeric_limits<long>::max()})
+	{
+		try
+		{
+			grid.setResolution(invalid);
+			fail("accepted invalid grid resolution");
+		}
+		catch (const std::invalid_argument &) {}
+	}
+	shape.iterations = 0;
+	try
+	{
+		grid.addFractal(shape);
+		fail("accepted zero Mandelbrot iterations");
+	}
+	catch (const std::invalid_argument &) {}
+}
+
 } // namespace
 
 int GridUnitTest::testGrid()
@@ -141,6 +231,7 @@ int GridUnitTest::testGrid()
 	g_fails = 0;
 	testBevels();
 	testVoxelization();
+	testFractal();
 
 	{
 		Grid moved(v3s(-3, 2, 7), 1.0);

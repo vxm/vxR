@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cstdio>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <sstream>
@@ -299,6 +300,7 @@ struct RunOptions
 	bool stats{false};
 	std::string statsOut;
 	bool quiet{false};
+	bool resume{false};
 	bool denoise{true};
 	bool mis{true};
 	std::string out;
@@ -319,7 +321,7 @@ static int renderOptionArgs(const char *arg)
 			return 2;
 		}
 	}
-	for (const auto *name : {"--stats", "--quiet", "--no-denoise", "--no-mis"})
+	for (const auto *name : {"--stats", "--resume", "--quiet", "--no-denoise", "--no-mis"})
 	{
 		if (name == std::string(arg))
 		{
@@ -359,7 +361,11 @@ static bool parseRunOptions(int argc, char *argv[], RunOptions &opt)
 
 		if (taken == 1)
 		{
-			if (arg == "--stats")
+			if (arg == "--resume")
+			{
+				opt.resume = true;
+			}
+			else if (arg == "--stats")
 			{
 				opt.stats = true;
 			}
@@ -507,12 +513,36 @@ int executeRenderProcess(int argc, char *argv[])
 	}
 	std::shared_ptr<Scene> m_scene;
 
+	bool dolly = false;
+	scalar from = 0, to = 0, focus = 0;
+	v3s origin, forward;
 	int frameStart = 0;
 	int frameEnd = 1;
 	for (const auto &timeOption : sceneParser->getNodesByType("vxClock"))
 	{
 		frameStart = timeOption->getScalar("start");
 		frameEnd = timeOption->getScalar("end");
+		for (const auto &[key, value] : timeOption->attributes())
+		{
+			if (key != "dollyStart" && key != "dollyEnd")
+				continue;
+			if (value.valueType != ValueType::kScalar && value.valueType != ValueType::kInt)
+			{
+				std::cerr << "Dolly offsets must be numeric\n";
+				return 1;
+			}
+			dolly = true;
+			(key == "dollyStart" ? from : to) = timeOption->getScalar(key);
+		}
+	}
+
+	const bool exrOnly = dolly && fs::path(opt.out).extension() == ".exr";
+	if ((dolly && (opt.out.empty() || frameStart < 0 || frameEnd <= frameStart ||
+				   !std::isfinite(from) || !std::isfinite(to))) ||
+		(opt.resume && !exrOnly) || (exrOnly && statsOn))
+	{
+		std::cerr << "Dolly needs --out and a valid frame range. --resume requires a dolly EXR, which does not support display stats.\n";
+		return 1;
 	}
 
 	for (const auto &renderSettings :
@@ -520,6 +550,38 @@ int executeRenderProcess(int argc, char *argv[])
 	{
 		for (int i = frameStart; i < frameEnd; i++)
 		{
+			std::string pathError;
+			fs::path request(opt.out);
+			if (dolly)
+			{
+				char suffix[32];
+				std::snprintf(suffix, sizeof(suffix), ".%04d", i);
+				request = request.parent_path() / (request.stem().string() + suffix + request.extension().string());
+			}
+			const auto fileName = resolveRenderOutput(request.string(), scenePath, pathError);
+			if (fileName.empty())
+			{
+				std::cerr << pathError << std::endl;
+				return 1;
+			}
+			auto ext = fs::path(fileName).extension().string();
+			std::transform(ext.begin(), ext.end(), ext.begin(),
+						   [](unsigned char c) { return std::tolower(c); });
+			if (ext == ".npy" || (ext == ".exr" && !exrOnly))
+			{
+				std::cerr << "Use .jpg or .png for stills or .exr for a dolly sequence.\n";
+				return 1;
+			}
+			if (exrOnly && fs::exists(fileName))
+			{
+				if (opt.resume && fs::is_regular_file(fileName) && fs::file_size(fileName) > 0)
+				{
+					std::cout << "Skipping " << fileName << std::endl;
+					continue;
+				}
+				std::cerr << "Output exists: " << fileName << std::endl;
+				return 1;
+			}
 			const auto resolution = renderSettings->getVector2d("resolution");
 			const unsigned width = opt.resX ? opt.resX : resolution.x();
 			const unsigned height = opt.resY ? opt.resY : resolution.y();
@@ -550,6 +612,15 @@ int executeRenderProcess(int argc, char *argv[])
 				try
 				{
 					m_scene->build(sceneParser);
+					if (dolly)
+					{
+						auto camera = m_scene->camera();
+						if (!camera || !(camera->focusDistance() > std::max(from, to)))
+							throw std::invalid_argument("Dolly needs a camera and cannot pass its focus");
+						origin = camera->transform().origin();
+						forward = camera->lookRay().direction().unit();
+						focus = camera->focusDistance();
+					}
 				}
 				catch (const std::invalid_argument &error)
 				{
@@ -566,7 +637,18 @@ int executeRenderProcess(int argc, char *argv[])
 						  << std::endl;
 			}
 
-			// call time callbacks.
+			if (dolly)
+			{
+				// Absolute poses allow any frame to restart without accumulated motion.
+				const scalar t = scalar(i - frameStart) / std::max(1, frameEnd - frameStart - 1);
+				const scalar offset = from + (to - from) * t * t * (3 - 2 * t);
+				auto camera = m_scene->camera();
+				auto transform = camera->transform();
+				transform.setOrigin(origin + forward * offset);
+				camera->setTransform(transform);
+				camera->setFocusDistance(focus - offset);
+				std::cout << "Frame " << i << " dolly " << offset << " focus " << focus - offset << std::endl;
+			}
 
 			rp.setScene(m_scene.get());
 			rp.setDatabase(sceneParser);
@@ -600,21 +682,20 @@ int executeRenderProcess(int argc, char *argv[])
 			std::cout << "\t\tFinished render : " << TimeUtils::decorateTime(start, 2)
 					  << std::endl;
 
-			std::string pathError;
-			const auto fileName = resolveRenderOutput(opt.out, scenePath, pathError);
-			if (fileName.empty())
+			if (exrOnly)
 			{
-				std::cerr << pathError << std::endl;
-				return 1;
-			}
-			auto ext = fs::path(fileName).extension().string();
-			std::transform(ext.begin(), ext.end(), ext.begin(),
-						   [](unsigned char c) { return std::tolower(c); });
-			if (ext == ".npy" || ext == ".exr")
-			{
-				std::cerr << "Use a display filename for --out (.jpg or .png). "
-							 "The .npy and .exr are written automatically.\n";
-				return 1;
+				const auto temp = fileName + ".part";
+				if (!rp.writeLinearExr(temp))
+					return 1;
+				std::error_code ec;
+				fs::rename(temp, fileName, ec);
+				if (ec)
+				{
+					std::cerr << "Cannot publish " << fileName << ": " << ec.message() << std::endl;
+					return 1;
+				}
+				std::cout << "Finished " << fileName << std::endl;
+				continue;
 			}
 
 			// Preserve the original radiance before invoking any float-only codec or filter.
@@ -725,6 +806,8 @@ int executeRenderProcess(int argc, char *argv[])
 
 			std::cout << "\tEnded frame " << std::endl;
 
+			if (dolly || i + 1 == frameEnd)
+				continue;
 			if (!m_scene->grids().empty())
 			{
 				m_scene->grids().front()->playGameOfLife();
@@ -765,12 +848,13 @@ int printHelp()
 			  << "\t   --threads <n>       render threads (default: min(cores, 6))" << std::endl
 			  << "\t   --res <W>x<H>       override scene resolution" << std::endl
 			  << "\t   --samples <n>       override scene pixelSamples" << std::endl
-			  << "\t   --out <file>       display image, .jpg or .png." << std::endl
+			  << "\t   --out <file>       display .jpg/.png or dolly sequence .exr." << std::endl
 			  << "\t                     An absolute path is used as given. A relative" << std::endl
 			  << "\t                     path is written under the main checkout's images/." << std::endl
 			  << "\t                     Default: images/<scene>/<scene>.jpg" << std::endl
 			  << "\t                     (.0002 suffix when that file already exists)." << std::endl
 			  << "\t                     Also writes raw float64 RGB .npy and float32 .exr." << std::endl
+			  << "\t   --resume            skip completed dolly EXRs in the same shot" << std::endl
 			  << "\t   --stats             print counters, timings and sanity checks" << std::endl
 			  << "\t   --stats-out <file>  write them as JSON (implies --stats)" << std::endl
 			  << "\t   --quiet             skip the per ray debug print" << std::endl

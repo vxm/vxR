@@ -778,6 +778,29 @@ int testGridLighting(Scene &scene, ImagePropertiesHandle &props,
 		return 1;
 	}
 
+	if (hdr)
+	{
+		auto dome = scene.dome();
+		const auto rotate = [](const v3s &d) { return v3s(d.z(), d.y(), -d.x()); };
+		MU::seedRand(17, 131);
+		const auto dir = dome->sampleSky(v3s::constY);
+		const auto pdf = dome->skyPdf(dir, v3s::constY);
+		const auto sun = dome->sunDirection();
+		const auto a = dome->lightRadiance(dir);
+		dome->setYawDegrees(90);
+		MU::seedRand(17, 131);
+		const auto turned = dome->sampleSky(v3s::constY);
+		const auto b = dome->lightRadiance(turned);
+		if ((turned - rotate(dir)).length() > 1e-10 ||
+			(dome->hasSun() && (dome->sunDirection() - rotate(sun)).length() > 1e-10) ||
+			std::abs(dome->skyPdf(turned, v3s::constY) - pdf) > 1e-10 ||
+			std::abs(a.r() - b.r()) + std::abs(a.g() - b.g()) + std::abs(a.b() - b.b()) > 1e-9)
+		{
+			std::cout << "  FAIL dome rotation changed sky sampling or radiance\n";
+			return 1;
+		}
+	}
+
 	vxCompute::RenderProcess renderer(props, 4);
 	renderer.setScene(&scene);
 	renderer.setRayDepth(3);

@@ -308,7 +308,26 @@ public:
 	/// \brief addGeometry
 	/// \param geo
 	///
-	void addGeometry(const vxTriangleMeshHandle &geo);
+	void addGeometry(const vxTriangleMeshHandle &geo, unsigned char palette = 15);
+
+	// A finite Mandelbrot extrusion oriented in the XY plane.
+	struct Fractal
+	{
+		v3s center{0, 0, 0};
+		scalar width = 3.2;
+		scalar depth = 0.1;
+		int iterations = 128;
+		int bands = 0;
+		scalar orbitRelief = 0;
+		scalar trapRadius = 0;
+		int terraces = 0;
+		int axis = 2;
+		scalar roll = 0;
+		std::vector<int> layerPalette;
+		int palette = 21;
+		int rimPalette = 4;
+	};
+	void addFractal(const Fractal &shape);
 	///
 	/// \brief dumpFileInMemory
 	/// \param fileName

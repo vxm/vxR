@@ -34,6 +34,10 @@ class Dome
 	/// When set, the direct sun term is the MIS shadow ray, not E*N·L.
 	bool m_useMis{false};
 	SkyDistribution m_sky;
+	scalar m_sinYaw{0}, m_cosYaw{1};
+	v3s m_sourceSun{0, 1, 0};
+	v3s toWorld(const v3s &d) const;
+	v3s toMap(const v3s &d) const;
 	
 public:
 	///
@@ -111,6 +115,10 @@ public:
 	/// Called before worker threads start. Reuse the table across frames.
 	void prepareSky();
 	const SkyDistribution &sky() const { return m_sky; }
+	/// Rotate both environment maps and their sampling distributions about +Y.
+	void setYawDegrees(scalar degrees);
+	v3s sampleSky(const v3s &normal) const;
+	scalar skyPdf(const v3s &dir, const v3s &normal) const;
 	///
 	/// \brief hasSun
 	/// \return

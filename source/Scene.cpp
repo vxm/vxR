@@ -7,6 +7,7 @@
 #include <future>
 #include <limits>
 #include <stdexcept>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -245,8 +246,89 @@ void Scene::buildCameras()
 	}
 }
 
+static int paletteOf(const Node &node, int fallback = 15)
+{
+	for (const auto &[key, value] : node.attributes())
+		if (key == "palette")
+		{
+			if (value.valueType != ValueType::kInt || value.asInt() < 0 || value.asInt() >= 25)
+				throw std::invalid_argument("voxel palette must be an integer from 0 to 24");
+			return value.asInt();
+		}
+	return fallback;
+}
+
+static Grid::Fractal readFractal(Node &node)
+{
+	Grid::Fractal result;
+	for (const auto &attr : node.attributes())
+	{
+		const auto &key = attr.first;
+		const auto &value = attr.second;
+		const auto integer = [&]() {
+			if (value.valueType != ValueType::kInt)
+				throw std::invalid_argument("vxFractal " + key + " requires an integer");
+			return value.asInt();
+		};
+		const auto number = [&]() {
+			if (value.valueType != ValueType::kScalar && value.valueType != ValueType::kInt)
+				throw std::invalid_argument("vxFractal " + key + " requires a number");
+			return node.getScalar(key);
+		};
+		if (key == "center")
+		{
+			if (value.valueType != ValueType::kVector3d)
+				throw std::invalid_argument("vxFractal center requires three coordinates");
+			result.center = value.asVector3d();
+		}
+		else if (key == "width") result.width = number();
+		else if (key == "roll") result.roll = number();
+		else if (key == "depth") result.depth = number();
+		else if (key == "orbitRelief") result.orbitRelief = number();
+		else if (key == "trapRadius") result.trapRadius = number();
+		else if (key == "iterations") result.iterations = integer();
+		else if (key == "bands") result.bands = integer();
+		else if (key == "palette") result.palette = integer();
+		else if (key == "rimPalette") result.rimPalette = integer();
+		else if (key == "terraces") result.terraces = integer();
+		else if (key == "axis")
+		{
+			const std::string axis = value.valueType == ValueType::kString ? value.asString() : "";
+			if (axis != "x" && axis != "y" && axis != "z")
+				throw std::invalid_argument("vxFractal axis must be x, y or z");
+			result.axis = axis[0] - 'x';
+		}
+		else if (key == "layerPalette")
+		{
+			if (value.valueType != ValueType::kString)
+				throw std::invalid_argument("vxFractal layerPalette requires a quoted list");
+			std::istringstream list(value.asString());
+			while (list >> std::ws && !list.eof())
+			{
+				int index;
+				if (!(list >> index))
+					throw std::invalid_argument("invalid vxFractal layerPalette entry");
+				result.layerPalette.push_back(index);
+			}
+			if (result.layerPalette.empty())
+				throw std::invalid_argument("empty vxFractal layerPalette");
+		}
+	}
+	return result;
+}
+
 void Scene::buildGrids()
 {
+	const auto shapes = m_nodeDB->getNodesByType("vxFractal");
+	for (const auto &shape : shapes)
+	{
+		for (const auto &[key, value] : shape->attributes())
+			if (key == "grid" && value.valueType != ValueType::kString)
+				throw std::invalid_argument("vxFractal grid must be a quoted name");
+		const auto target = m_nodeDB->getNodeByName(shape->getString("grid"));
+		if (!target || target->type() != "vxGrid")
+			throw std::invalid_argument("vxFractal requires a named active grid");
+	}
 	for (const auto &node : m_nodeDB->getNodesByType("vxGrid"))
 	{
 		const auto transform = node->getMatrix("transform");
@@ -268,7 +350,8 @@ void Scene::buildGrids()
 		const auto color = node->getColor("color");
 		const auto resolution = (long)node->getInt("resolution");
 
-		grid->setResolution(resolution);
+		// Build the hierarchy only once, after all voxel writers finish.
+		grid->createGridData(resolution);
 		grid->setTransform(transform);
 		for (const auto &attr : node->attributes())
 		{
@@ -283,31 +366,7 @@ void Scene::buildGrids()
 		m_geometries.emplace_back(grid);
 		m_accel->addVisible(grid);
 
-		for (const auto &nodeGeo : m_nodeDB->getNodesByType("vxGridGeometry"))
-		{
-			std::string target;
-			for (const auto &attr : nodeGeo->attributes())
-				if (attr.first == "grid")
-					target = attr.second.asString();
-			if (!target.empty() && target != node->name())
-				continue;
-			const auto path = FileUtils::resolve(nodeGeo->getString("filePath"));
-			const auto transform = nodeGeo->getMatrix("transform");
-
-			auto grid_geo = std::make_shared<TriangleMesh>();
-			grid_geo->setTransform(transform);
-			PLYImporter plyReader(grid_geo);
-			if (plyReader.processPLYFile(path, TriangleMesh::Use::Voxelization))
-				grid->addGeometry(grid_geo);
-		}
-
-		// grid->createGround(3, (unsigned char)4u);
-		// grid->createEdges((unsigned char)12u);
-		// grid->createRandom(.3,-0.64);
-		// grid->fill();
-		// grid->createRandom(.03,-0.6);
-		// grid->createRandom(.0003,-0.5);
-
+		const auto palette = paletteOf(*node);
 		std::string fill;
 		for (const auto &attr : node->attributes())
 		{
@@ -332,10 +391,10 @@ void Scene::buildGrids()
 
 		scalar floorY = scalar(-1.0e20);
 		if (fill == "box")
-			grid->fill(15);
+			grid->fill(palette);
 		else if (fill == "sphere")
 		{
-			grid->createSphere(transform.origin(), size * scalar(0.42), 14);
+			grid->createSphere(transform.origin(), size * scalar(0.42), paletteOf(*node, 14));
 		}
 		else if (fill == "cave")
 		{
@@ -356,7 +415,7 @@ void Scene::buildGrids()
 			{
 				floorY = node->getScalar("floorY");
 			}
-			grid->fillCave(roomMin, roomMax, mouth, mouthRadius, skylightRadius, 15,
+			grid->fillCave(roomMin, roomMax, mouth, mouthRadius, skylightRadius, palette,
 						   floorY);
 		}
 		else if (fill != "mesh")
@@ -368,18 +427,39 @@ void Scene::buildGrids()
 			grid->createRandom(.01, -0.57);
 			grid->legolizeColors();
 		}
-		// grid->createBox(BoundingBox(-0.03, -2.3, -0.03, 0.03, 2.1, 0.03), 4);
-		// grid->dumpFileInMemory("/home/mario/Downloads/xyzrgb_statuette_1.ply");
-		// grid->createEdges((unsigned char)12u);
 
 		if (hasAttr("noiseScale"))
 		{
 			const scalar scale = node->getScalar("noiseScale");
-			const scalar carve =
-				hasAttr("noiseCarve") ? node->getScalar("noiseCarve") : scalar(0.32);
-			const scalar add =
-				hasAttr("noiseAdd") ? node->getScalar("noiseAdd") : scalar(0.78);
-			grid->applyNoise(scale, carve, add, 15, floorY);
+			const scalar carve = hasAttr("noiseCarve") ? node->getScalar("noiseCarve") : 0.32;
+			const scalar add = hasAttr("noiseAdd") ? node->getScalar("noiseAdd") : 0.78;
+			grid->applyNoise(scale, carve, add, palette, floorY);
+		}
+
+		// Build the architecture first. Neither the carve nor the noise may
+		// erase a sculpture added to the resulting empty space.
+		for (const auto &nodeGeo : m_nodeDB->getNodesByType("vxGridGeometry"))
+		{
+			std::string target;
+			for (const auto &attr : nodeGeo->attributes())
+				if (attr.first == "grid")
+					target = attr.second.asString();
+			if (!target.empty() && target != node->name())
+				continue;
+			const auto path = FileUtils::resolve(nodeGeo->getString("filePath"));
+			const auto transform = nodeGeo->getMatrix("transform");
+
+			auto grid_geo = std::make_shared<TriangleMesh>();
+			grid_geo->setTransform(transform);
+			PLYImporter plyReader(grid_geo);
+			if (plyReader.processPLYFile(path, TriangleMesh::Use::Voxelization))
+				grid->addGeometry(grid_geo, paletteOf(*nodeGeo));
+		}
+
+		for (const auto &shape : shapes)
+		{
+			if (shape->getString("grid") == node->name())
+				grid->addFractal(readFractal(*shape));
 		}
 
 		auto na = grid->numActiveVoxels();
@@ -488,6 +568,10 @@ void Scene::buildDomes()
 			if (attr.first == "intensity")
 			{
 				dome->setIntensity(node->getScalar("intensity"));
+			}
+			else if (attr.first == "yaw")
+			{
+				dome->setYawDegrees(node->getScalar("yaw"));
 			}
 			else if (attr.first == "lightClamp")
 			{

@@ -1,0 +1,855 @@
+#vxR scene
+#format ascii 1.0
+# Tidal Fold | vxR
+# Use --accel bvh --seed 271828. The camera uses a 16 by 9 gate.
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 1
+    step = 1
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 3840 2160
+    pixelSamples = 160
+    rayDepth = 4
+    giMultiplier = 1
+    numThreads = -1
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.9319080038 -0.3351673229 0.1386013638 0 0.2575001137 0.8805258266 0.3979547212 0 -0.255423499 -0.3351673229 0.9068746892 0 -4.4 4.62 -6.8 1]
+    focusDistance = 9.1983476777
+    lensSize = 0.008
+    horizontalAperture = 1.2332671535
+    verticalAperture = 1.8
+    focalLength = 2.83
+    pixelRadius = 1
+}
+
+node
+{
+name = "basalt"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    metallic = 0.66
+    roughness = 0.32
+    roughnessVariation = 0.095
+    roughnessScale = 0.044
+    bumpStrength = 0.029
+    bumpScale = 0.022
+    curvatureStrength = 0.36
+    curvatureScale = 0.015
+    curvatureRoughness = 0.14
+}
+
+node
+{
+name = "reef"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+    size = 8
+    resolution = 2048
+    fill = "cave"
+    roomMin = -5 -2.24 -5
+    roomMax = 5 5 5
+    mouthRadius = 0
+    skylightRadius = 0
+    studs = 0
+    color = 227 219 211
+    palette = 6
+    shader = "basalt"
+    bevelRadius = 0.000556640625
+}
+
+node
+{
+name = "coil0"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0 0.34 -1.69
+    axis = "z"
+    width = 0.4823
+    depth = 0.1151027027
+    roll = 167
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil1"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.0458062332 0.3383589642 -1.5986486486
+    axis = "z"
+    width = 1.3133082216
+    depth = 0.1151027027
+    roll = 160.8918918919
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil2"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.0907772479 0.3334657789 -1.5072972973
+    axis = "z"
+    width = 1.8013014587
+    depth = 0.1151027027
+    roll = 154.7837837838
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil3"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.1340930546 0.3254096652 -1.4159459459
+    axis = "z"
+    width = 2.2060441317
+    depth = 0.1151027027
+    roll = 148.6756756757
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "19 19 19 19 21"
+}
+
+node
+{
+name = "coil4"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.1749638446 0.3143375161 -1.3245945946
+    axis = "z"
+    width = 2.5606540669
+    depth = 0.1151027027
+    roll = 142.5675675676
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil5"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.2126443908 0.3004512181 -1.2332432432
+    axis = "z"
+    width = 2.8782136057
+    depth = 0.1151027027
+    roll = 136.4594594595
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "10 10 10 10 10"
+}
+
+node
+{
+name = "coil6"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.2464476363 0.2840039704 -1.1418918919
+    axis = "z"
+    width = 3.1652902899
+    depth = 0.1151027027
+    roll = 130.3513513514
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "21 21 21 21 21"
+}
+
+node
+{
+name = "coil7"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.2757572217 0.2652956675 -1.0505405405
+    axis = "z"
+    width = 3.4255872423
+    depth = 0.1151027027
+    roll = 124.2432432432
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "10 10 10 10 10"
+}
+
+node
+{
+name = "coil8"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.3000387241 0.2446674318 -0.9591891892
+    axis = "z"
+    width = 3.6613301609
+    depth = 0.1151027027
+    roll = 118.1351351351
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil9"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.3188494009 0.2224953928 -0.8678378378
+    axis = "z"
+    width = 3.8739040773
+    depth = 0.1151027027
+    roll = 112.027027027
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil10"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.3318462634 0.1991838296 -0.7764864865
+    axis = "z"
+    width = 4.0641841489
+    depth = 0.1151027027
+    roll = 105.9189189189
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil11"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.3387923303 0.175157799 -0.6851351351
+    axis = "z"
+    width = 4.2327232771
+    depth = 0.1151027027
+    roll = 99.8108108108
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "19 19 19 19 21"
+}
+
+node
+{
+name = "coil12"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.3395609487 0.1508553852 -0.5937837838
+    axis = "z"
+    width = 4.3798657053
+    depth = 0.1151027027
+    roll = 93.7027027027
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "19 19 19 19 19"
+}
+
+node
+{
+name = "coil13"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.334138104 0.1267197118 -0.5024324324
+    axis = "z"
+    width = 4.5058193034
+    depth = 0.1151027027
+    roll = 87.5945945946
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil14"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.3226226749 0.1031908623 -0.4110810811
+    axis = "z"
+    width = 4.6107033093
+    depth = 0.1151027027
+    roll = 81.4864864865
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil15"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.3052246306 0.0806978553 -0.3197297297
+    axis = "z"
+    width = 4.6945806955
+    depth = 0.1151027027
+    roll = 75.3783783784
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil16"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.2822612023 0.0596508223 -0.2283783784
+    axis = "z"
+    width = 4.7574804199
+    depth = 0.1151027027
+    roll = 69.2702702703
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "19 19 19 19 19"
+}
+
+node
+{
+name = "coil17"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.254151099 0.0404335293 -0.137027027
+    axis = "z"
+    width = 4.7994126929
+    depth = 0.1151027027
+    roll = 63.1621621622
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil18"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.2214068729 0.0233963791 -0.0456756757
+    axis = "z"
+    width = 4.8203791616
+    depth = 0.1151027027
+    roll = 57.0540540541
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "10 10 10 10 10"
+}
+
+node
+{
+name = "coil19"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.1846255733 0.0088500228 0.0456756757
+    axis = "z"
+    width = 4.8203791616
+    depth = 0.1151027027
+    roll = 50.9459459459
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "21 21 21 21 21"
+}
+
+node
+{
+name = "coil20"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.1444778606 -0.0029403055 0.137027027
+    axis = "z"
+    width = 4.7994126929
+    depth = 0.1151027027
+    roll = 44.8378378378
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "10 10 10 10 10"
+}
+
+node
+{
+name = "coil21"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.1016957774 -0.011759624 0.2283783784
+    axis = "z"
+    width = 4.7574804199
+    depth = 0.1151027027
+    roll = 38.7297297297
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil22"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.0570594006 -0.0174471236 0.3197297297
+    axis = "z"
+    width = 4.6945806955
+    depth = 0.1151027027
+    roll = 32.6216216216
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil23"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0.0113826181 -0.0198991001 0.4110810811
+    axis = "z"
+    width = 4.6107033093
+    depth = 0.1151027027
+    roll = 26.5135135135
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil24"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.034501712 -0.0190708447 0.5024324324
+    axis = "z"
+    width = 4.5058193034
+    depth = 0.1151027027
+    roll = 20.4054054054
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "19 19 19 19 19"
+}
+
+node
+{
+name = "coil25"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.0797569471 -0.0149774595 0.5937837838
+    axis = "z"
+    width = 4.3798657053
+    depth = 0.1151027027
+    roll = 14.2972972973
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "19 19 19 19 19"
+}
+
+node
+{
+name = "coil26"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.1235579156 -0.0076935824 0.6851351351
+    axis = "z"
+    width = 4.2327232771
+    depth = 0.1151027027
+    roll = 8.1891891892
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil27"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.1651059621 0.0026479745 0.7764864865
+    axis = "z"
+    width = 4.0641841489
+    depth = 0.1151027027
+    roll = 2.0810810811
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 21"
+}
+
+node
+{
+name = "coil28"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.2036435109 0.0158586459 0.8678378378
+    axis = "z"
+    width = 3.8739040773
+    depth = 0.1151027027
+    roll = -4.027027027
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil29"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.2384678786 0.0316975521 0.9591891892
+    axis = "z"
+    width = 3.6613301609
+    depth = 0.1151027027
+    roll = -10.1351351351
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "19 19 19 19 19"
+}
+
+node
+{
+name = "coil30"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.268944087 0.0498758907 1.0505405405
+    axis = "z"
+    width = 3.4255872423
+    depth = 0.1151027027
+    roll = -16.2432432432
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil31"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.2945164412 0.0700622027 1.1418918919
+    axis = "z"
+    width = 3.1652902899
+    depth = 0.1151027027
+    roll = -22.3513513514
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "10 10 10 10 10"
+}
+
+node
+{
+name = "coil32"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.3147186617 0.0918884163 1.2332432432
+    axis = "z"
+    width = 2.8782136057
+    depth = 0.1151027027
+    roll = -28.4594594595
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "21 21 21 21 21"
+}
+
+node
+{
+name = "coil33"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.3291823866 0.1149565583 1.3245945946
+    axis = "z"
+    width = 2.5606540669
+    depth = 0.1151027027
+    roll = -34.5675675676
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "10 10 10 10 10"
+}
+
+node
+{
+name = "coil34"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.3376438883 0.1388460103 1.4159459459
+    axis = "z"
+    width = 2.2060441317
+    depth = 0.1151027027
+    roll = -40.6756756757
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil35"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.339948882 0.1631211785 1.5072972973
+    axis = "z"
+    width = 1.8013014587
+    depth = 0.1151027027
+    roll = -46.7837837838
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 21"
+}
+
+node
+{
+name = "coil36"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.3360553391 0.1873394359 1.5986486486
+    axis = "z"
+    width = 1.3133082216
+    depth = 0.1151027027
+    roll = -52.8918918919
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "7 7 7 7 7"
+}
+
+node
+{
+name = "coil37"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = -0.3260342534 0.2110591934 1.69
+    axis = "z"
+    width = 0.4823000001
+    depth = 0.1151027027
+    roll = -59
+    iterations = 104
+    bands = 8
+    orbitRelief = 0.46
+    trapRadius = 0.07
+    terraces = 9
+    layerPalette = "19 19 19 19 19"
+}
+
+node
+{
+name = "tide0"
+type = "vxGridGeometry"
+active = "true"
+    grid = "reef"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+    filePath = "reef/tide0.ply"
+    palette = 6
+}
+
+node
+{
+name = "tide1"
+type = "vxGridGeometry"
+active = "true"
+    grid = "reef"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+    filePath = "reef/tide1.ply"
+    palette = 10
+}
+
+node
+{
+name = "tide2"
+type = "vxGridGeometry"
+active = "true"
+    grid = "reef"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+    filePath = "reef/tide2.ply"
+    palette = 6
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../../../HDRI/kloofendal_48d_partly_cloudy_puresky_8k.exr"
+    gain = 0
+    gamma = 1
+}
+
+node
+{
+name = "day"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    radius = 1000
+    intensity = 1.08
+    lightClamp = 0
+    yaw = 72
+}

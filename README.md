@@ -87,12 +87,66 @@ Common types:
 | `vxCamera` | Transform, focus, lens, and apertures. |
 | `vxShader` | Select GGX with `brdf = "ggx"` or use the legacy diffuse, reflection, refraction, subsurface and GI coefficients. |
 | `vxGrid` | Voxel resolution, size, and shader. Optional `fill`: `sphere` is a ball, `cave` fills the grid and clears `roomMin`..`roomMax`, a capsule of `mouthRadius` out through `mouth`, and a vertical shaft of `skylightRadius`. Optional `noiseScale`, `noiseCarve`, and `noiseAdd` eat holes out of the solid and grow lumps onto it. |
+| `vxFractal` | [Mandelbrot sections](#tidal-fold) in a named grid. |
 | `vxGridGeometry` | PLY surface voxelized into a [named grid](#smooth-mesh-normals-and-physical-bevels) or all grids. |
 | `vxGeometry` | PLY triangle mesh with optional [smooth shading](#smooth-mesh-normals-and-physical-bevels). |
 | `vxSphere`, `vxCylinder`, `vxPlane` | Analytic primitives. |
-| `vxDome` | Environment. `imageNode` is the background, `lightImageNode` is the light. Optional `intensity` and `lightClamp`. A compact bright disk in the light image casts shadows. |
+| `vxDome` | Optional `yaw` in degrees rotates the background, sampled sky and sun together about +Y. `imageNode` is the background, `lightImageNode` is the light. Optional `intensity` and `lightClamp`. A compact bright disk in the light image casts shadows. |
 | `vxAreaLight`, `vxPointLight`, `vxSphereLight`, `vxSunLight`, `vxDirectLight`, `vxAmbientLight`, `vxIBLight` | Lights. |
 | `vxImage` | Image for a dome or an image-based light. `.exr` is read as linear HDR. JPEG, PNG, and the other formats stb_image supports are read as 8-bit. `gamma` and `gain` are applied when the image is sampled; use `gamma = 1.0` for an EXR sky. |
+
+## Tidal Fold
+
+[Tidal Fold](scenes/reef.vx) uses one 2048³ grid. The renderer carves a floor, voxelizes three folded triangle sheets and grows a spiral from 38 overlapping Mandelbrot sections. The voxel array takes 8 GiB, plus 16 MiB and 32 KiB for occupancy. Allow additional memory for the two HDR image roles, sampling tables, meshes and film. Set the `vxImage` path to your local copy of `kloofendal_48d_partly_cloudy_puresky_8k.exr`. Paths are relative to the scene.
+
+```sh
+./build/vxR -r -scene scenes/reef.vx --accel bvh --seed 271828 --threads 16 --res 960x540 --samples 16 --out study.png
+./build/vxR -r -scene scenes/reef.vx --accel bvh --seed 271828 --threads 16 --out reef.png
+```
+
+The preview reduces the film only. To reduce the grid to 1 GiB, change the grid resolution to 1024 and double its bevel radius. The full scene uses 160 samples per pixel at 3840 × 2160.
+
+For a single section, add this node to a scene with a grid named `reef`. Use `fill = "mesh"` to start empty. Grid fill and noise run first, then triangle surfaces, then fractal sections. Each surface and section writes only empty cells. Within each stage, names sort lexicographically. The grid shares one shader. Set `palette` on the box, cave or sphere grid or on individual `vxGridGeometry` nodes to select a color from 0 to 24.
+
+```
+node
+{
+name = "section"
+type = "vxFractal"
+active = "true"
+    grid = "reef"
+    center = 0 0 0
+    axis = "z"
+    roll = 15
+    width = 3.2
+    depth = 1
+    iterations = 128
+    bands = 8
+    orbitRelief = 0.65
+    trapRadius = 0.07
+    terraces = 12
+    layerPalette = "10 21 7 19"
+}
+```
+
+- `center` is the middle of the maximum extrusion in world space. The square of side `width` spans 3.2 complex units around −0.5 + 0i. `axis` selects X, Y or Z using lowercase letters. `roll` rotates the section about that axis in degrees. The back plane is half the depth along the positive axis. Growth runs toward the negative axis.
+- Each sample iterates z² + c from zero until it escapes radius 2 or reaches `iterations`. With `bands = 0`, only points reaching the limit remain. A positive value below the iteration limit admits exterior points surviving at least that many steps. Longer survival builds taller shelves.
+- `orbitRelief` (0 to 1) reserves a fraction of the depth for interior relief. Orbits approaching the circle of radius `trapRadius` (0 to 2) project farther. Positive `terraces` rounds height up to that many steps. Zero leaves only voxel quantization.
+- `layerPalette` divides the maximum depth into equal bands from back to front. It overrides the interior `palette` (default 21) and exterior `rimPalette` (default 4). Clipping at the grid edge preserves layer positions.
+
+### Camera dolly and EXR sequences
+
+[The dolly shot](scenes/reef_dolly.vx) lasts three seconds when interpreted at 60 fps. Import `reef.0000.exr` through `reef.0179.exr` as linear RGB. Set the frame rate in the compositor. The recessed folds use red and the shared GGX surface is more reflective.
+
+```sh
+./build/vxR -r -scene scenes/reef_dolly.vx --accel bvh --threads 16 --seed 271828 --quiet --resume --out reef-dolly/frames/reef.exr
+```
+
+Add `dollyStart` and `dollyEnd` to a `vxClock` for a static scene with a moving camera. Offsets are world units along the initial viewing direction, positive toward the subject. The camera eases between the endpoints from `start` inclusive to `end` exclusive, preserving the focus point and focal length. The renderer loads the grid once and skips the legacy voxel simulation. Use one render settings node per shot.
+
+With a dolly, `--out shot.exr` writes numbered float32 EXRs only. Lighting and accumulation use binary64. The default denoiser uses float32 and operates independently on each frame. Use `--no-denoise` for raw linear EXRs. A JPEG or PNG output instead produces display proofs with NPY and EXR sidecars. For a short preview, make a copy of the scene in the same folder and set `end = 3` with `--res 960x540 --samples 20`.
+
+EXRs are renamed from temporary files after encoding. Use `--resume` only with unchanged settings and inputs. It trusts existing nonempty frames and renders missing ones. Choose a new folder for a different shot or sample count.
 
 ## GGX materials
 
@@ -287,6 +341,7 @@ The [rabbit comparison](scenes/ggx_bevel.vx) uses one PLY as a smooth metal cast
 | `vxGeometry` | `smoothAngle` | `0` | Maximum angle between adjacent triangle normals, in degrees. Zero preserves the existing PLY or flat shading. Try `58` for a casting. |
 | `vxGrid`, `vxCylinder` | `bevelRadius` | `0` | Radius in world units. Zero keeps sharp edges. Start at 5–15% of a cell width for grids. |
 | `vxGrid` | `studs` | `1` | Set to `0` for plain voxels without studs or painted brick seams. |
+| `vxFractal` | [Mandelbrot sections](#tidal-fold) in a named grid. |
 | `vxGridGeometry` | `grid` | all grids | Name of the destination `vxGrid`. Use one source node per transform when placing several copies. |
 
 A positive `smoothAngle` generates angle-weighted corner normals at load time. Exactly coincident PLY vertices can join across a shared, consistently wound edge with two incident faces. Open boundaries, non-manifold edges, isolated point contacts and creases above the threshold stay separate. At a hit, the renderer interpolates the three normals by barycentric weight. GGX layers micro-bumps on the result. The triangle still defines the silhouette, culling, the permitted light hemisphere and the direction of the ray offset. GGX secondary rays now use a small scale-aware offset so thin details can cast contact shadows.

@@ -3,9 +3,43 @@
 #include "Mis.h"
 
 #include <algorithm>
+#include <cmath>
+#include <stdexcept>
 #include <iostream>
 
 using namespace vxCore;
+
+void Dome::setYawDegrees(scalar degrees)
+{
+	if (!std::isfinite(degrees))
+		throw std::invalid_argument("dome yaw must be finite");
+	const scalar angle = std::remainder(degrees, 360.0) * (MU::PI / 180.0);
+	m_cosYaw = std::cos(angle);
+	m_sinYaw = std::sin(angle);
+	m_sunDir = toWorld(m_sourceSun);
+}
+
+v3s Dome::toWorld(const v3s &d) const
+{
+	if (m_sinYaw == 0 && m_cosYaw == 1) return d;
+	return {m_cosYaw * d.x() + m_sinYaw * d.z(), d.y(), m_cosYaw * d.z() - m_sinYaw * d.x()};
+}
+
+v3s Dome::toMap(const v3s &d) const
+{
+	if (m_sinYaw == 0 && m_cosYaw == 1) return d;
+	return {m_cosYaw * d.x() - m_sinYaw * d.z(), d.y(), m_cosYaw * d.z() + m_sinYaw * d.x()};
+}
+
+v3s Dome::sampleSky(const v3s &normal) const
+{
+	return toWorld(m_sky.sample(toMap(normal)));
+}
+
+scalar Dome::skyPdf(const v3s &dir, const v3s &normal) const
+{
+	return m_sky.pdf(toMap(dir), toMap(normal));
+}
 
 ImageHandle Dome::lightImage() const { return m_lightImage; }
 
@@ -49,7 +83,7 @@ bool Dome::throwRay(const Ray &) const { return true; }
 
 int Dome::throwRay(const Ray &ray, Collision &collide) const
 {
-	collide.setUV(MU::normalToCartesian(ray.direction()));
+	collide.setUV(MU::normalToCartesian(toMap(ray.direction())));
 
 	auto environmentColor = m_image->compute(collide);
 
@@ -68,7 +102,7 @@ Color Dome::lightRadiance(const v3s &dir) const
 	}
 
 	Collision collide;
-	collide.setUV(MU::normalToCartesian(dir));
+	collide.setUV(MU::normalToCartesian(toMap(dir)));
 	auto environmentColor = m_lightImage->compute(collide) * m_intensity;
 
 	if (m_lightClamp > 0.0)
@@ -114,7 +148,7 @@ scalar Dome::sunPdf(const v3s &dir, const v3s &normal) const
 
 int Dome::computeLight(const Ray &ray, Collision &collide) const
 {
-	collide.setUV(MU::normalToCartesian(ray.direction()));
+	collide.setUV(MU::normalToCartesian(toMap(ray.direction())));
 
 	auto environmentColor = lightRadiance(ray.direction());
 
@@ -167,11 +201,12 @@ void Dome::prepareSun()
 		}
 	}
 
-	m_sunDir = direction;
+	m_sourceSun = direction;
+	m_sunDir = toWorld(direction);
 	m_sunIrradiance = irradiance;
 	m_sunSolidAngle = solid;
 	m_hasSun = true;
-	std::cout << " -- dome sun " << direction << " irradiance " << irradiance
+	std::cout << " -- dome sun " << m_sunDir << " irradiance " << irradiance
 			  << " solid " << solid << " --" << std::endl;
 }
 

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <stdexcept>
 
 #include "CellMarcher.h"
 #include "Bevel.h"
@@ -163,10 +164,13 @@ void Grid::updateBB() { m_bb->set(m_position, m_size); }
 void Grid::createGridData(const long resolution)
 {
 	m_occValid = false;
+	const auto limit = std::min<std::size_t>(m_data.max_size(), std::numeric_limits<long>::max());
+	if (resolution <= 0 || limit / resolution / resolution < static_cast<std::size_t>(resolution))
+		throw std::invalid_argument("grid resolution must be positive and its cube must fit the index range");
+	m_data.resize(static_cast<std::size_t>(resolution) * resolution * resolution);
 	m_resolution = resolution;
 	m_c_resXres = resolution * resolution;
 	m_c_resXresXres = m_c_resXres * resolution;
-	m_data.resize(m_c_resXresXres);
 	setBoxSize();
 }
 
@@ -499,7 +503,109 @@ void Grid::createRandom(scalar ratio, scalar y_threshold)
 	}
 }
 
-void Grid::addGeometry(const vxTriangleMeshHandle &geo)
+void Grid::addFractal(const Fractal &shape)
+{
+	if (!(shape.width > 0 && shape.depth > 0) ||
+		!std::isfinite(shape.roll) || !std::isfinite(shape.width) || !std::isfinite(shape.depth) ||
+		!std::isfinite(shape.center.x()) || !std::isfinite(shape.center.y()) ||
+		!std::isfinite(shape.center.z()) || shape.iterations < 1 ||
+		!(shape.orbitRelief >= 0 && shape.orbitRelief <= 1) ||
+		!(shape.trapRadius >= 0 && shape.trapRadius <= 2) ||
+		shape.terraces < 0 || shape.axis < 0 || shape.axis > 2 ||
+		shape.bands < 0 || shape.bands >= shape.iterations)
+		throw std::invalid_argument("invalid Mandelbrot dimensions, axis, iteration count or relief");
+	const auto badColor = [](int p) { return p < 0 || p >= 25; };
+	if (badColor(shape.palette) || badColor(shape.rimPalette) ||
+		std::any_of(shape.layerPalette.begin(), shape.layerPalette.end(), badColor))
+		throw std::invalid_argument("Mandelbrot palette entries must be in [0, 24]");
+
+	// Rotate the XY sampling plane cyclically for relief along X or Y.
+	const int w = shape.axis, u = (w + 1) % 3, v = (w + 2) % 3;
+	const v3s origin = getVoxelPosition(0, 0, 0);
+	const auto coord = [&](int axis, long i) {
+		return origin[axis] + i * m_c_voxelSize - shape.center[axis];
+	};
+	// Layer heights are measured from the original back plane. Clipping
+	// the shape to the grid must not rescale its terraces or colors.
+	const scalar half = shape.depth * 0.5;
+	long first = 0, end = m_resolution;
+	while (first < end && coord(w, first) < -half)
+		++first;
+	while (end > first && coord(w, end - 1) >= half)
+		--end;
+	if (first == end)
+		return;
+
+	// One small depth lookup per shape, shared by every orbit.
+	std::vector<unsigned char> colors;
+	if (!shape.layerPalette.empty())
+	{
+		for (long k = first; k < end; ++k)
+		{
+			const scalar t = std::clamp((half - coord(w, k)) / shape.depth, 0.0, 1.0);
+			const auto layer = static_cast<std::size_t>(t * shape.layerPalette.size());
+			colors.push_back(shape.layerPalette[std::min(layer, shape.layerPalette.size() - 1)]);
+		}
+	}
+
+	m_occValid = false;
+	const scalar angle = std::remainder(shape.roll, 360.0) * (MU::PI / 180.0);
+	const scalar cs = std::cos(angle), sn = std::sin(angle);
+	long cell[3];
+	for (long j = 0; j < m_resolution; ++j)
+	{
+		cell[v] = j;
+		const scalar y = coord(v, j) / shape.width * 3.2;
+		if (std::abs(y) > 2.27)
+			continue;
+		for (long i = 0; i < m_resolution; ++i)
+		{
+			cell[u] = i;
+			// Inverse rotate the sample in the plane of the section.
+			// Viewed along +Z, negative X is to the right.
+			const scalar x = coord(u, i) / shape.width * 3.2;
+			const scalar ci = cs * y - sn * x;
+			const scalar cr = -(cs * x + sn * y) - 0.5;
+			if (std::abs(ci) > 1.6 || cr < -2.1 || cr > 1.1)
+				continue;
+			scalar re = 0, im = 0, nearest = 1;
+			int steps = 0;
+			while (steps < shape.iterations)
+			{
+				const scalar next = re * re - im * im + cr;
+				im = 2 * re * im + ci;
+				re = next;
+				const scalar radius2 = re * re + im * im;
+				if (radius2 > 4)
+					break;
+				const scalar distance = std::abs(std::sqrt(radius2) - shape.trapRadius);
+				nearest = std::min(nearest, distance);
+				++steps;
+			}
+			const bool inside = steps == shape.iterations;
+			if (!inside && (shape.bands == 0 || steps < shape.bands))
+				continue;
+
+			// Longer escape times build higher exterior shelves. Inside the
+			// set, the closest approach to a circle carves the upper region.
+			scalar height = inside ? 1 - shape.orbitRelief * nearest
+				: (1 - shape.orbitRelief) * (1 - scalar(shape.bands) / (steps + 1));
+			if (shape.terraces > 0)
+				height = std::ceil(height * shape.terraces) / shape.terraces;
+			const scalar front = half - std::max(height * shape.depth, m_c_voxelSize);
+			for (long k = end - 1; k >= first && coord(w, k) >= front; --k)
+			{
+				cell[w] = k;
+				auto &voxel = m_data[index(cell[0], cell[1], cell[2])];
+				if (!voxel.active())
+					voxel.setByte(colors.empty() ? (inside ? shape.palette : shape.rimPalette)
+												 : colors[k - first]);
+			}
+		}
+	}
+}
+
+void Grid::addGeometry(const vxTriangleMeshHandle &geo, unsigned char palette)
 {
 	if (!geo || !(m_c_voxelSize > 0) || m_resolution <= 0)
 		return;
@@ -560,7 +666,7 @@ void Grid::addGeometry(const vxTriangleMeshHandle &geo)
 						return d >= s.min && d <= s.max;
 					};
 					if (std::all_of(slabs.begin(), slabs.end(), overlaps))
-						cell.setByte(15); // Neutral palette entry, tinted by the grid.
+						cell.setByte(palette);
 				}
 	}
 }
@@ -794,11 +900,11 @@ void Grid::fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
 	const scalar sky2 = skylightRadius * skylightRadius;
 	const v3s skyBase(roomCenter.x(), roomMax.y(), roomCenter.z());
 
-	for (long x = 0; x < m_resolution; ++x)
+	for (long z = 0; z < m_resolution; ++z)
 	{
 		for (long y = 0; y < m_resolution; ++y)
 		{
-			for (long z = 0; z < m_resolution; ++z)
+			for (long x = 0; x < m_resolution; ++x)
 			{
 				const v3s pos = getVoxelPosition(x, y, z);
 				bool hollow = pos.x() >= roomMin.x() && pos.x() <= roomMax.x() &&

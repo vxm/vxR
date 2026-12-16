@@ -167,6 +167,8 @@ public:
 	/// matrix maps origin as a point and direction as a vector into world.
 	///
 	void setTransform(const Matrix44 &transform);
+	scalar focusDistance() const { return m_focusDistance; }
+	void setFocusDistance(scalar distance) { m_focusDistance = distance; }
 	///
 	/// \brief cameraSpaceLook
 	/// \return

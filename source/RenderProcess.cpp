@@ -515,7 +515,7 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 static v3s sampleDome(const Dome &dome, const v3s &normal, bool sun)
 {
 	if (!sun)
-		return dome.sky().sample(normal);
+		return dome.sampleSky(normal);
 	scalar pdf;
 	return Mis::sampleSunDisk(dome.sunDirection(), dome.sunSolidAngle(), pdf);
 }
@@ -578,7 +578,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 		// Balance weight / proposal pdf simplifies to 1 / sum(active pdfs).
 		PERF_COUNT(kDomeLookup);
 		const scalar sunPdf = dome->sunPdf(dir, n);
-		const scalar lightPdf = m_mis ? sunPdf + dome->sky().pdf(dir, n) : 0;
+		const scalar lightPdf = m_mis ? sunPdf + dome->skyPdf(dir, n) : 0;
 		const Color le = sunPdf > 0 ? dome->sunDiskRadiance() : dome->lightRadiance(dir);
 		return le * e.projected / (e.pdf + lightPdf);
 	};
@@ -651,7 +651,7 @@ Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
 	}
 
 	const scalar pdfSun = dome->sunPdf(dir, normal);
-	const scalar pdfEnv = brdfPartner ? dome->sky().pdf(dir, normal) : scalar(0.0);
+	const scalar pdfEnv = brdfPartner ? dome->skyPdf(dir, normal) : scalar(0.0);
 	const scalar pdfBrdf =
 		brdfPartner ? Mis::cosineHemispherePdf(cosTheta) : scalar(0.0);
 	const scalar pdfUsed = sunStrategy ? pdfSun : pdfEnv;
@@ -690,7 +690,7 @@ Color RenderProcess::weightDomeSample(const v3s &normal, const v3s &dir,
 	const scalar cosTheta = std::max(scalar(0.0), normal.dot(dir));
 	const scalar pdfBrdf = Mis::cosineHemispherePdf(cosTheta);
 	const scalar pdfSun = dome->sunPdf(dir, normal);
-	const scalar pdfEnv = dome->sky().pdf(dir, normal);
+	const scalar pdfEnv = dome->skyPdf(dir, normal);
 	const scalar w = Mis::balance(pdfBrdf, pdfSun, pdfEnv);
 	// Same Le as the light strategy. A sun hit at full pixel radiance would
 	// add the disk again on top of the shadow ray.
