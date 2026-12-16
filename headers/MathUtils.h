@@ -4,14 +4,9 @@
 #include "Plane.h"
 #include <cmath>
 #include <cstdint>
-#include <vector>
 
 namespace vxCore
 {
-
-static std::vector<scalar> rand_scalar;
-static std::vector<v2s> rand_v2s;
-static std::vector<v3s> rand_v3s;
 
 class MathUtils
 {
@@ -108,14 +103,12 @@ public:
 	static scalar distanceToLine(const v3s &p1, const v3s &p2, const v3s &p);
 
 	// Random
-	static void fillRand();
 	///
 	/// \brief seedRand
 	/// Makes the random numbers of the calling thread a function of (seed,
 	/// stream) only. The renderer seeds each pixel with its own stream, so
 	/// the image does not depend on how pixels are split between threads.
 	static void seedRand(std::uint64_t seed, std::uint64_t stream);
-	static unsigned long m_k;
 	static scalar getRand(const scalar range = 1.0);
 	static v2s getRand2d(const scalar range);
 	static v3s getRand3d(const scalar range);
@@ -159,9 +152,12 @@ public:
 	/// \param x
 	/// \param y
 	/// \param z
+	/// \param seed Selects the field independently of the path sampler.
+	/// \param gradient Optional analytic derivative with respect to (x,y,z).
 	/// \return
 	/// Smooth value noise in 0..1. The same point always returns the same value.
-	static scalar noise3(scalar x, scalar y, scalar z);
+	static scalar noise3(scalar x, scalar y, scalar z, std::uint32_t seed = 0,
+						 v3s *gradient = nullptr);
 
 	static scalar lerp(scalar a, scalar b, scalar r);
 	static v3s lerp(const v3s &v1, const v3s &v2s, scalar r);

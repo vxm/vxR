@@ -1,12 +1,18 @@
 #include "TriangleMesh.h"
 #include "CellMarcher.h"
+#include "CompensatedSum.h"
+#include "Curvature.h"
 #include "PerfStats.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <numeric>
 #include <sstream>
+#include <tuple>
 
 #define DRAWBBOX 0
 
@@ -44,6 +50,8 @@ void TriangleMesh::setVertices(const std::vector<v3s> &vertices)
 
 void TriangleMesh::clear()
 {
+	m_cornerNormals.clear();
+	m_curvature.clear();
 	m_bb->clear();
 	m_vertices.clear();
 	m_vertexNormals.clear();
@@ -52,7 +60,13 @@ void TriangleMesh::clear()
 	m_triangles.clear();
 }
 
-void TriangleMesh::open() { m_openForEdition = true; }
+void TriangleMesh::open()
+{
+	m_cornerNormals.clear();
+	m_curvature.clear();
+	m_worldToMaterial = m_transform.inverse();
+	m_openForEdition = true;
+}
 
 namespace
 {
@@ -102,9 +116,19 @@ bool bvhCacheStamp(const std::string &ply, const Matrix44 &transform,
 
 } // namespace
 
-void TriangleMesh::close()
+void TriangleMesh::close(Use use)
 {
+	// Grid conversion consumes the triangles once and never casts a ray at
+	// this temporary mesh. Avoid building or caching a tree for each copy.
+	if (use == Use::Voxelization)
+	{
+		m_bb->close();
+		m_openForEdition = false;
+		return;
+	}
 	auto triangleID = 0ul;
+	if (m_smoothAngle > 0 && !m_triangles.empty())
+		prepareNormals();
 
 	updateAccelerationStuctures();
 
@@ -142,6 +166,211 @@ void TriangleMesh::close()
 
 	m_grid.finalize();
 	m_openForEdition = false;
+}
+
+std::vector<std::size_t> TriangleMesh::positionGroups() const
+{
+	// PLYs with per-face normals or UV seams may duplicate every corner.
+	// Group exactly coincident positions for this calculation alone.
+	std::vector<std::size_t> group(m_vertices.size());
+	{
+		std::vector<std::size_t> order(m_vertices.size());
+		std::iota(order.begin(), order.end(), std::size_t{0});
+		const auto key = [&](std::size_t i) {
+			const auto &p = m_vertices[i];
+			return std::make_tuple(p.x(), p.y(), p.z(), i);
+		};
+		std::sort(order.begin(), order.end(), [&](std::size_t i, std::size_t j) {
+			return key(i) < key(j);
+		});
+		std::size_t first = order.front();
+		for (auto i : order)
+		{
+			if (m_vertices[i] != m_vertices[first])
+				first = i;
+			group[i] = first;
+		}
+	}
+
+	return group;
+}
+
+void TriangleMesh::prepareNormals()
+{
+	// Each connected fan at a vertex gets its own angle-weighted normal.
+	// A point contact, boundary or non-manifold edge cannot merge two fans.
+	const auto group = positionGroups();
+	const std::size_t count = 3 * m_triangles.size();
+	std::vector<std::size_t> parent(count);
+	std::iota(parent.begin(), parent.end(), std::size_t{0});
+	const auto root = [&](std::size_t c) {
+		while (parent[c] != c)
+		{
+			parent[c] = parent[parent[c]];
+			c = parent[c];
+		}
+		return c;
+	};
+	const auto next = [](std::size_t i) { return i % 3 == 2 ? i - 2 : i + 1; };
+	struct Edge { std::size_t low, high, start; };
+	std::vector<Edge> edges;
+	edges.reserve(count);
+	const auto corners = [](const TriRef &t) {
+		return std::array<const v3s *, 3>{&t.p1, &t.p2, &t.p3};
+	};
+	for (std::size_t f = 0; f < m_triangles.size(); ++f)
+	{
+		const auto &t = m_triangles[f];
+		if (!(t.n1.dot(t.n1) > 0))
+			continue;
+		const auto p = corners(t);
+		for (int i = 0; i < 3; ++i)
+		{
+			const auto a = group[p[i] - m_vertices.data()];
+			const auto b = group[p[(i + 1) % 3] - m_vertices.data()];
+			edges.push_back({std::min(a, b), std::max(a, b), 3 * f + i});
+		}
+	}
+	std::sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) {
+		return std::tie(a.low, a.high, a.start) < std::tie(b.low, b.high, b.start);
+	});
+	// Include equality even when cos(90 degrees) rounds just above zero.
+	const scalar threshold = std::cos(m_smoothAngle * MU::PI / 180)
+							 - 4 * std::numeric_limits<scalar>::epsilon();
+	for (std::size_t i = 0; i < edges.size();)
+	{
+		std::size_t end = i + 1;
+		while (end < edges.size() && edges[i].low == edges[end].low && edges[i].high == edges[end].high)
+			++end;
+		if (end - i == 2)
+		{
+			const auto a = edges[i].start, b = edges[i + 1].start;
+			const auto &ta = m_triangles[a / 3], &tb = m_triangles[b / 3];
+			if (*corners(ta)[a % 3] == *corners(tb)[next(b) % 3] && ta.n1.dot(tb.n1) >= threshold)
+			{
+				parent[root(a)] = root(next(b));
+				parent[root(next(a))] = root(b);
+			}
+		}
+		i = end;
+	}
+	m_cornerNormals.assign(count, v3s::zero);
+	for (std::size_t f = 0; f < m_triangles.size(); ++f)
+	{
+		const auto &t = m_triangles[f];
+		const auto p = corners(t);
+		for (int i = 0; i < 3; ++i)
+		{
+			const auto u = *p[(i + 1) % 3] - *p[i], v = *p[(i + 2) % 3] - *p[i];
+			const scalar angle = std::atan2(u.cross(v).length(), u.dot(v));
+			m_cornerNormals[root(3 * f + i)] += t.n1 * angle;
+		}
+	}
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		auto &n = m_cornerNormals[i];
+		if (parent[i] == i && n.dot(n) > 0)
+			n.setUnit();
+	}
+	for (std::size_t i = 0; i < count; ++i)
+		m_cornerNormals[i] = m_cornerNormals[root(i)];
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		auto &n = m_cornerNormals[i];
+		const auto &face = m_triangles[i / 3].n1;
+		if (!(n.dot(face) > 0))
+			n = face;
+	}
+}
+
+const v3s *TriangleMesh::geometricNormal(const Collision &hit) const
+{
+	return !m_cornerNormals.empty() && hit.m_primitiveId < m_triangles.size()
+		? &m_triangles[hit.m_primitiveId].n1 : nullptr;
+}
+
+void TriangleMesh::prepareCurvature()
+{
+	if (!m_curvature.empty() || m_triangles.empty() || m_vertices.empty())
+		return;
+	const auto group = positionGroups();
+	// Area-weighted geometric normals keep bumps and authored shading
+	// normals out of the measurement. Use authored normals for orientation
+	// only, e.g. if the import transform reversed the winding.
+	struct Vertex
+	{
+		v3s normal = v3s::zero;
+		CompensatedSum bending, area;
+	};
+	std::vector<Vertex> vertices(m_vertices.size());
+	const auto vertex = [&](const v3s &p) -> Vertex & {
+		return vertices[group[&p - m_vertices.data()]];
+	};
+	for (const auto &t : m_triangles)
+	{
+		const auto n = (t.p2 - t.p1).cross(t.p3 - t.p1);
+		vertex(t.p1).normal += n;
+		vertex(t.p2).normal += n;
+		vertex(t.p3).normal += n;
+	}
+	for (std::size_t i = 0; i < vertices.size(); ++i)
+	{
+		auto &n = vertices[i].normal;
+		const scalar length = n.length();
+		n = length > 0 ? n / length : v3s::zero;
+		if (i < m_vertexNormals.size() && n.dot(m_vertexNormals[i]) < 0)
+			n.invert();
+	}
+
+	// H = half the surface divergence of the linearly interpolated normal.
+	// Multiplying by twice the triangle area cancels the denominator of
+	// the barycentric gradients. Average over each vertex's incident faces.
+	for (const auto &t : m_triangles)
+	{
+		const v3s u = t.p2 - t.p1, v = t.p3 - t.p1;
+		const v3s cross = u.cross(v);
+		const scalar area2 = cross.length();
+		if (!(area2 > 0))
+			continue;
+		const v3s n = cross / area2;
+		auto &a = vertex(t.p1), &b = vertex(t.p2), &c = vertex(t.p3);
+		const scalar bending = 0.5 * ((b.normal - a.normal).dot(v.cross(n)) +
+									  (c.normal - a.normal).dot(n.cross(u)));
+		for (auto *corner : {&a, &b, &c})
+		{
+			corner->bending.add(bending);
+			corner->area.add(area2);
+		}
+	}
+	m_curvature.resize(vertices.size());
+	for (std::size_t i = 0; i < vertices.size(); ++i)
+	{
+		const auto &a = vertices[group[i]];
+		const scalar area = a.area.value();
+		m_curvature[i] = area > 0 ? a.bending.value() / area : 0;
+	}
+}
+
+static v3s barycentrics(const TriRef &t, const v3s &point)
+{
+	const v3s u = t.p2 - t.p1, v = t.p3 - t.p1, p = point - t.p1;
+	const v3s n = u.cross(v);
+	const scalar det = n.dot(n);
+	if (!(det > 0))
+		return v3s::constX;
+	const scalar b = p.cross(v).dot(n) / det;
+	const scalar c = u.cross(p).dot(n) / det;
+	return {1 - b - c, b, c};
+}
+
+scalar TriangleMesh::curvatureMask(const Collision &hit, scalar scale) const
+{
+	if (m_curvature.empty() || hit.m_primitiveId >= m_triangles.size() || !(scale > 0))
+		return 0;
+	const auto &t = m_triangles[hit.m_primitiveId];
+	const v3s w = barycentrics(t, hit.position());
+	const auto h = [&](const v3s &q) { return m_curvature[&q - m_vertices.data()]; };
+	return Curvature::smooth(w.x() * h(t.p1) + w.y() * h(t.p2) + w.z() * h(t.p3), scale);
 }
 
 void TriangleMesh::updateAccelerationStuctures()
@@ -219,7 +448,7 @@ TriRef &TriangleMesh::addTriangle(unsigned long a, unsigned long b,
 	const auto &vc = m_vertices[c];
 	// TriRef keeps the normals by reference. The referent has to be a member
 	// that outlives the triangle, not a local copy.
-	if (a < m_vertexNormals.size() && b < m_vertexNormals.size() &&
+	if (!(m_smoothAngle > 0) && a < m_vertexNormals.size() && b < m_vertexNormals.size() &&
 		c < m_vertexNormals.size())
 	{
 		m_triangles.emplace_back(va, vb, vc, m_vertexNormals[a],
@@ -228,7 +457,12 @@ TriRef &TriangleMesh::addTriangle(unsigned long a, unsigned long b,
 	}
 	else
 	{
-		m_faceNormals.push_back((vb - va).cross(vc - va).unit());
+		auto face = (vb - va).cross(vc - va);
+		if (face.dot(face) > 0)
+			face.setUnit();
+		if (m_smoothAngle > 0 && a < m_vertexNormals.size() && face.dot(m_vertexNormals[a]) < 0)
+			face.invert();
+		m_faceNormals.push_back(face);
 		const auto &n = m_faceNormals.back();
 		m_triangles.emplace_back(va, vb, vc, n, n, n, uvRefA, uvRefB, uvRefC);
 	}
@@ -261,15 +495,19 @@ int TriangleMesh::throwRay(const Ray &ray, Collision &col) const
 	return 1;
 #else
 	PERF_COUNT(kMeshCast);
-	if (GeoGrid::backend() == MeshBackend::kRef)
+	const auto mode = GeoGrid::backend();
+	const int hit = mode == MeshBackend::kRef ? throwRayRef(ray, col) :
+					mode == MeshBackend::kBvh ? throwRayBvh(ray, col) : throwRayCsr(ray, col);
+	if (hit && !m_cornerNormals.empty())
 	{
-		return throwRayRef(ray, col);
+		const auto &t = m_triangles[col.m_primitiveId];
+		const auto *n = m_cornerNormals.data() + 3 * col.m_primitiveId;
+		const v3s w = barycentrics(t, col.position());
+		const v3s smooth = n[0] * w.x() + n[1] * w.y() + n[2] * w.z();
+		// Avoid flipping a shading normal across the horizon at silhouettes.
+		col.setNormal(smooth.follows(ray.direction()) ? smooth.unit() : t.n1);
 	}
-	if (GeoGrid::backend() == MeshBackend::kBvh)
-	{
-		return throwRayBvh(ray, col);
-	}
-	return throwRayCsr(ray, col);
+	return hit;
 #endif
 }
 
@@ -299,6 +537,7 @@ int TriangleMesh::throwRayRef(const Ray &ray, Collision &col) const
 			{
 				if (!ray.direction().follows((col.position() - ray.origin()).unit()))
 				{
+					col.m_primitiveId = id;
 					cols.emplace_back(col);
 				}
 			}
@@ -358,6 +597,7 @@ int TriangleMesh::throwRayCsr(const Ray &ray, Collision &col) const
 			{
 				if (!ray.direction().follows((col.position() - ray.origin()).unit()))
 				{
+					col.m_primitiveId = ids[i];
 					cols.emplace_back(col);
 				}
 			}
@@ -506,6 +746,8 @@ void TriangleMesh::updateBoundingBox()
 
 void TriangleMesh::translate(const v3s &delta)
 {
+	// Translate the input of the inverse transform when seating a mesh on a grid.
+	m_worldToMaterial.setOrigin(m_worldToMaterial.transformPoint(delta.inverted()));
 	for (auto &v : m_vertices)
 	{
 		v += delta;

@@ -2,8 +2,8 @@
 #define VXRENDERPROCESS_H
 
 #include <atomic>
-#include <chrono>
 #include <cstdint>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,10 +37,6 @@ private:
 	///
 	Scene *m_scene = nullptr;
 	///
-	/// \brief m_finished
-	///
-	std::atomic_bool m_finished;
-	///
 	/// \brief m_nThreads
 	///
 	unsigned int m_nThreads;
@@ -49,10 +45,7 @@ private:
 	/// \brief m_giMultiplier
 	///
 	scalar m_giMultiplier = 1.0;
-	///
-	/// \brief m_progress
-	///
-	std::atomic<scalar> m_progress{0.0};
+	std::atomic<unsigned> m_completedPixels{0};
 	///
 	/// \brief m_imageData
 	///
@@ -65,13 +58,12 @@ private:
 	/// Empty unless denoising is on.
 	std::vector<Color> m_albedo;
 	std::vector<v3s> m_normal;
+	/// Temporary OIDN output used only for display and compatibility exports.
+	/// The sampled ContactBuffer always retains the original binary64 values.
+	std::vector<float> m_filteredRgb;
 	bool m_denoise{true};
 	///
 	unsigned int m_samples = 1u;
-	///
-	/// \brief m_c_invSamples
-	///
-	scalar m_c_invSamples = scalar(1.0) / scalar(m_samples);
 	///
 	/// \brief m_rayDepth
 	///
@@ -85,17 +77,15 @@ private:
 	std::uint64_t m_seed = 0u;
 	/// Balance-heuristic MIS for the dome sun and sky. On by default.
 	bool m_mis = true;
-	///
-	/// \brief m_renderBegin
-	/// Wall clock of the render and the moment (ns since m_renderBegin)
-	/// the last thread finished.
-	std::chrono::steady_clock::time_point m_renderBegin;
-	std::atomic<std::int64_t> m_renderEndNs{0};
+	std::atomic<std::int64_t> m_renderNs{0};
+
+	/// One worker owns all samples for each pixel in [begin, end).
+	void renderSpan(unsigned begin, unsigned end, const Camera &camera, Sampler &sampler);
 
 	///
 	/// \brief applyDenoise
 	/// \return
-	/// Replaces the linear plate with the denoised one.
+	/// Filter an export copy, leaving the original radiance untouched.
 	bool applyDenoise();
 
 public:
@@ -107,22 +97,17 @@ public:
 
 	virtual Status::code execute();
 
-	///
-	/// \brief render
-	/// \param by
-	/// \param offset
-	/// \return
-	///
-	Status::code render(unsigned int by = 1u, unsigned int offset = 0u);
-
 	// void createBucketList(unsigned int samples);
 	const unsigned char *generateImage();
+	/// Unfiltered, scene-linear RGB master (height, width, 3), binary64.
+	bool writeLinearNpy(std::ostream &out) const;
+	bool writeLinearNpy(const std::string &path) const;
 	///
 	/// \brief writeLinearExr
 	/// \param path
 	/// \return
-	/// Writes the sample buffer as linear float OpenEXR, before the display grade.
-	bool writeLinearExr(const std::string &path) const;
+	/// Linear float OpenEXR, filtered when denoising is enabled.
+	bool writeLinearExr(const std::string &path);
 	///
 	/// \brief setDenoise
 	/// \param denoise
@@ -132,9 +117,8 @@ public:
 	///
 	/// \brief setMis
 	/// \param mis
-	/// When set, dome sun and sky are shared by a cosine BRDF sample, a sun-disk
-	/// shadow ray, and a sky shadow ray. Off keeps the unweighted
-	/// GI ray and the E*N·L sun.
+	/// When set, dome sun and sky are shared by a BRDF sample, a sun-disk
+	/// shadow ray, and a sky shadow ray. GGX uses only its BRDF sample when off.
 	void setMis(bool mis);
 	///
 	/// \brief mis
@@ -183,13 +167,11 @@ public:
 	void setSeed(std::uint64_t seed);
 	///
 	/// \brief renderSeconds
-	/// Seconds from the start of execute() to the end of the last render
-	/// thread. Unlike execute() it does not include the progress polling sleep.
+	/// Wall time from dispatch through completion of the last render worker.
 	double renderSeconds() const;
 	///
 	/// \brief activeThreads
-	/// Threads execute() really starts: nMaxThreads(), or 1 in the Debug
-	/// build where the render runs on the calling thread.
+	/// Render workers, limited by the number of pixels.
 	unsigned activeThreads() const;
 	///
 	/// \brief nMaxThreads
@@ -255,10 +237,13 @@ public:
 	/// \brief computeEnergyAndColor
 	/// \param ray
 	/// \param col
+	/// \param shadingNormal Optional first-hit normal for the denoiser.
+	/// \param shadingAlbedo Optional first-hit linear base color for the denoiser.
 	/// \return
 	///
 	Color computeEnergyAndColor(const Ray &ray, Collision &col,
-								unsigned int bounces);
+								unsigned int bounces, v3s *shadingNormal = nullptr,
+								Color *shadingAlbedo = nullptr);
 	///
 	/// \brief computeReflection
 	/// \param iter
@@ -303,6 +288,10 @@ public:
 
 private:
 	void applyMisFlag();
+	Color shadeHit(const Ray &ray, const Collision &col, unsigned int bounces,
+				   v3s *shadingNormal = nullptr, Color *shadingAlbedo = nullptr);
+	Color shadeGgx(const Ray &ray, const Collision &col, const Shader &shader,
+				   unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo);
 	/// One sun-disk sample and, when a BRDF sample is also drawn, one
 	/// sky sample. Returns the estimator before albedo.
 	Color domeNextEvent(const Ray &ray, const Collision &col,

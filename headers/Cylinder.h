@@ -2,6 +2,7 @@
 #define CYLINDER_H
 
 #include "ConvexGeometry.h"
+#include <algorithm>
 
 namespace vxCore {
 
@@ -14,9 +15,12 @@ class Cylinder final : public ConvexGeometry
 {
 	scalar m_radius = 0.50;
 	scalar m_height = 0.50;
+	scalar m_bevelRadius = 0;
 	
 public:
 	Cylinder() = default;
+	void setBevelRadius(scalar radius) { m_bevelRadius = std::max(0.0, radius); }
+	scalar curvatureMask(const Collision &hit, scalar scale) const override;
 
 	///
 	/// \brief radius
@@ -56,7 +60,7 @@ public:
 	/// \param ray
 	/// \param collide
 	/// \return
-	/// Side hit, rejected when it falls outside the finite height.
+	/// Nearest hit on the finite side or either end cap.
 	virtual int throwRay(const Ray &ray, Collision &collide) const override;
 	///
 	/// \brief hasCollision
@@ -77,7 +81,7 @@ public:
 	/// Nearest hit on the side or the top cap. The bottom cap is open so it
 	/// does not fight the face the cylinder stands on. 1 on a hit.
 	static int intersectStanding(const Ray &ray, const v3s &baseCenter,
-								 scalar radius, scalar height, Collision &col);
+								 scalar radius, scalar height, Collision &col, scalar bevelRadius = 0);
 };
 
 using CylinderHandle = std::shared_ptr<Cylinder>;

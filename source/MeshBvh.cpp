@@ -560,6 +560,7 @@ int MeshBvh::throwRay(const std::vector<TriRef> &tris, const Ray &ray,
 		{
 			bestDist = d;
 			best = temp;
+			best.m_primitiveId = id;
 			have = true;
 			limit = bestDist;
 			limitSlack = slackOf(limit);

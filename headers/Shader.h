@@ -4,10 +4,12 @@
 #include "stdlib.h"
 #include "time.h"
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "CirclesMap.h"
 #include "Collision.h"
+#include "Ggx.h"
 #include "Light.h"
 #include "Vector.h"
 
@@ -32,6 +34,7 @@ protected:
 	///
 	Scene *m_scene = nullptr;
 
+	std::optional<GgxMaterial> m_ggx;
 	Color m_diffuseColor{1.0, 1.0, 1.0, 1.0};
 	scalar m_diffuseCoeficent = 1.0;
 
@@ -61,6 +64,10 @@ public:
 	/// \brief vxShader
 	///
 	Shader();
+	const std::optional<GgxMaterial> &ggx() const { return m_ggx; }
+	void setGgx(const GgxMaterial &material) { m_ggx = material; }
+	Color getLightLoop(const Ray &ray, const Collision &collision,
+					   const GgxBrdf *brdf) const;
 	virtual Color getColor(const Ray &ray, const Collision &collide) const = 0;
 	///
 	/// \brief getIlluminatedColor

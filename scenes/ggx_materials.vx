@@ -1,0 +1,295 @@
+#vxR scene
+#format ascii 1.0
+# From left to right, roughness 0.14, 0.32, 0.50, 0.74.
+# Back row is blue ceramic. Front row is copper.
+# Uses the image bundled with the repository.
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0.0
+    end = 1.0
+    step = 1.0
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 900 500
+    pixelSamples = 128
+    rayDepth = 2
+    giMultiplier = 1.0
+    numThreads = -1
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.70710678 -0.40557979 0.57922797 0 0 0.81915204 0.57357644 0 -0.70710678 -0.40557979 0.57922797 0 0 9.14 -12.287 1]
+    focusDistance = 15.0
+    lensSize = 0.0
+    horizontalAperture = 1.22
+    verticalAperture = 1.80
+    focalLength = 3.9
+    pixelRadius = 1.0
+}
+
+node
+{
+name = "ceramic_1"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.14
+    metallic = 0
+    ior = 1.5
+}
+
+node
+{
+name = "ceramic_1_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3 0.8 1.7 1]
+    shader = "ceramic_1"
+    color = 4 53 96
+    radius = 0.8
+}
+
+node
+{
+name = "ceramic_2"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.32
+    metallic = 0
+    ior = 1.5
+}
+
+node
+{
+name = "ceramic_2_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1 0.8 1.7 1]
+    shader = "ceramic_2"
+    color = 4 53 96
+    radius = 0.8
+}
+
+node
+{
+name = "ceramic_3"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.5
+    metallic = 0
+    ior = 1.5
+}
+
+node
+{
+name = "ceramic_3_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1 0.8 1.7 1]
+    shader = "ceramic_3"
+    color = 4 53 96
+    radius = 0.8
+}
+
+node
+{
+name = "ceramic_4"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.74
+    metallic = 0
+    ior = 1.5
+}
+
+node
+{
+name = "ceramic_4_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3 0.8 1.7 1]
+    shader = "ceramic_4"
+    color = 4 53 96
+    radius = 0.8
+}
+
+node
+{
+name = "copper_1"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.14
+    metallic = 1
+    ior = 1.5
+}
+
+node
+{
+name = "copper_1_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3 0.8 -1.7 1]
+    shader = "copper_1"
+    color = 236 106 54
+    radius = 0.8
+}
+
+node
+{
+name = "copper_2"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.32
+    metallic = 1
+    ior = 1.5
+}
+
+node
+{
+name = "copper_2_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1 0.8 -1.7 1]
+    shader = "copper_2"
+    color = 236 106 54
+    radius = 0.8
+}
+
+node
+{
+name = "copper_3"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.5
+    metallic = 1
+    ior = 1.5
+}
+
+node
+{
+name = "copper_3_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1 0.8 -1.7 1]
+    shader = "copper_3"
+    color = 236 106 54
+    radius = 0.8
+}
+
+node
+{
+name = "copper_4"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.74
+    metallic = 1
+    ior = 1.5
+}
+
+node
+{
+name = "copper_4_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3 0.8 -1.7 1]
+    shader = "copper_4"
+    color = 236 106 54
+    radius = 0.8
+}
+
+node
+{
+name = "slate"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.49
+    metallic = 0
+    ior = 1.44
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0.0
+    y = 0.0
+    z = 0.0
+    pointA = 0.0 0.0 0.0
+    pointB = 1.0 0.0 0.0
+    pointC = 0.0 0.0 1.0
+    shader = "slate"
+    color = 5 9 14
+}
+
+node
+{
+name = "key"
+type = "vxAreaLight"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.5 6 -3 1]
+    intensity = 2.65
+    color = 255 241 222
+    minX = -2.5
+    maxX = 2.5
+    minY = -1.5
+    maxY = 1.5
+    samples = 1
+}
+
+node
+{
+name = "rim"
+type = "vxAreaLight"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3 4 6 1]
+    intensity = 2.0
+    color = 202 225 255
+    minX = -3.0
+    maxX = 3.0
+    minY = -0.75
+    maxY = 0.75
+    samples = 1
+}
+
+node
+{
+name = "environment"
+type = "vxImage"
+active = "true"
+    imagePath = "../images/image.0001403.0000.jpg"
+    gain = 0.0
+    gamma = 2.2
+}
+
+node
+{
+name = "studio"
+type = "vxDome"
+active = "true"
+    imageNode = "environment"
+    lightImageNode = "environment"
+    radius = 1000.0
+    intensity = 0.65
+}

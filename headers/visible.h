@@ -65,6 +65,21 @@ public:
 	/// \param transform
 	///
 	void setTransform(const Matrix44 &transform);
+
+	/// Procedural textures follow the same transforms as intersections.
+	/// Analytic primitives use only the translation.
+	virtual v3s materialPosition(const v3s &world) const
+	{
+		return world - m_transform.origin();
+	}
+	/// Transform normal directions between the same spaces, before normalization.
+	virtual v3s materialNormal(const v3s &world) const { return world; }
+	virtual v3s worldNormal(const v3s &local) const { return local; }
+	/// A separate face normal when the hit carries an interpolated normal.
+	virtual const v3s *geometricNormal(const Collision &) const { return nullptr; }
+	/// Signed coverage in [-1, 1], positive for exposed edges and negative
+	/// for recesses. Called only at shaded hits, before perturbing normals.
+	virtual scalar curvatureMask(const Collision &, scalar) const { return 0; }
 	///
 	/// \brief boundingBox
 	/// \return

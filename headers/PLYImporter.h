@@ -34,7 +34,7 @@ public:
 	/// \brief processPLYFile
 	/// \param fileName
 	///
-	bool processPLYFile(const std::string &fileName);
+	bool processPLYFile(const std::string &fileName, TriangleMesh::Use use = TriangleMesh::Use::Surface);
 	///
 	/// \brief getGeometry
 	/// \return 

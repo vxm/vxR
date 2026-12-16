@@ -5,7 +5,6 @@
 #include "Object.h"
 #include <cstdlib>
 #include <math.h>
-#include <vector>
 
 namespace vxCore
 {
@@ -16,19 +15,14 @@ namespace vxCore
 ///
 class Sampler
 {
-	std::vector<scalar> m_x = {0.5};
-	std::vector<scalar> m_y = {0.5};
-
 	unsigned int m_iter{0};
 	unsigned int m_nSamples{1};
 
 	bool m_random{true};
 	unsigned int m_k{0u};
-	void populateFreeSamples();
 
 public:
 	Sampler(unsigned int nSamples);
-	~Sampler();
 	///
 	/// \brief next
 	/// Advances to the next sample. Wraps after the last one.

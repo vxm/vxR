@@ -1,0 +1,297 @@
+#vxR scene
+#format ascii 1.0
+# Cast and voxelized rabbits in daylight.
+# For sunlight use a linear EXR dome and set gamma to 1.
+# Use --accel bvh --seed 12345. For the baseline set smoothAngle and bevelRadius to zero.
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 1
+    step = 1
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 700 420
+    pixelSamples = 80
+    rayDepth = 3
+    giMultiplier = 1
+    numThreads = -1
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.7630445437 -0.175570324 0.6220434757 0 0.0212142901 0.9686847385 0.2473859964 0 -0.6459976611 -0.175570324 0.7428742041 0 -0.62 2.64 -7.23 1]
+    focusDistance = 7.4911214114
+    lensSize = 0.009
+    horizontalAperture = 1.2947809322
+    verticalAperture = 1.8
+    focalLength = 3.62
+    pixelRadius = 1
+}
+
+node
+{
+name = "cast"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.365
+    metallic = 0.97
+    roughnessVariation = 0.12
+    roughnessScale = 0.0111
+    roughnessSeed = 19
+    bumpStrength = 0.037
+    bumpScale = 0.00481
+    bumpSeed = 74
+    albedoVariation = 0.32
+    albedoScale = 0.037
+    albedoSeed = 81
+    albedoColor = 9 45 34
+    curvatureStrength = 0.57
+    curvatureVariation = 0.83
+    curvatureScale = 0.021
+    edgeColor = 245 154 73
+    cavityColor = 8 35 22
+    curvatureRoughness = 0.16
+    curvatureMetallic = 0.8
+}
+
+node
+{
+name = "glaze"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.223
+    metallic = 0
+    roughnessVariation = 0.06
+    roughnessScale = 0.0036
+    roughnessSeed = 19
+    bumpStrength = 0.014
+    bumpScale = 0.00156
+    bumpSeed = 74
+    albedoVariation = 0.23
+    albedoScale = 0.012
+    albedoSeed = 81
+    curvatureStrength = 0.46
+    curvatureVariation = 0.83
+    curvatureScale = 0.022
+    edgeColor = 49 115 111
+    cavityColor = 2 13 21
+    curvatureRoughness = 0.08
+}
+
+node
+{
+name = "ivory"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.345
+    metallic = 0
+    roughnessVariation = 0.08
+    roughnessScale = 0.0141
+    roughnessSeed = 19
+    bumpStrength = 0.011
+    bumpScale = 0.00611
+    bumpSeed = 74
+    albedoVariation = 0.14
+    albedoScale = 0.047
+    albedoSeed = 81
+    curvatureStrength = 0.33
+    curvatureVariation = 0.83
+    curvatureScale = 0.033
+    edgeColor = 231 212 172
+    cavityColor = 58 38 18
+    curvatureRoughness = 0.15
+}
+
+node
+{
+name = "rock"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.62
+    metallic = 0
+    roughnessVariation = 0.16
+    roughnessScale = 0.0246
+    roughnessSeed = 19
+    bumpStrength = 0.06
+    bumpScale = 0.01066
+    bumpSeed = 74
+    albedoVariation = 0.29
+    albedoScale = 0.082
+    albedoSeed = 81
+    curvatureStrength = 0.42
+    curvatureVariation = 0.83
+    curvatureScale = 0.022
+    edgeColor = 133 124 94
+    cavityColor = 8 12 11
+    curvatureRoughness = 0.13
+}
+
+node
+{
+name = "foot"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0.09 0 1]
+    radius = 0.842
+    height = 0.18
+    color = 8 23 32
+    shader = "glaze"
+    bevelRadius = 0.032
+}
+
+node
+{
+name = "rabbit"
+type = "vxGeometry"
+active = "true"
+    transform = [-10.56216417 0 2.6334432982 0 0 10.885510349 0 0 -2.6334432982 0 -10.56216417 0 -0.1778668446 -0.1790846841 0.0443471851 1]
+    filePath = "bun_zipper.ply"
+    color = 205 118 51
+    shader = "cast"
+    smoothAngle = 58
+}
+
+node
+{
+name = "clay"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.655 0.8070642202 0.04 1]
+    size = 1.3541284404
+    resolution = 18
+    fill = "mesh"
+    color = 8 78 75
+    shader = "glaze"
+    bevelRadius = 0.0112844037
+    studs = 1
+}
+
+node
+{
+name = "clay_source"
+type = "vxGridGeometry"
+active = "true"
+    grid = "clay"
+    transform = [-5.5362526091 0 5.7329574015 0 0 7.9697486484 0 0 -5.7329574015 0 -5.5362526091 0 1.5617695061 -0.1291398187 0.1365430026 1]
+    filePath = "bun_zipper.ply"
+}
+
+node
+{
+name = "china"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.668 0.8021453287 0.07 1]
+    size = 1.3442906574
+    resolution = 45
+    fill = "mesh"
+    color = 199 178 143
+    shader = "ivory"
+    bevelRadius = 0.0044809689
+    studs = 0
+}
+
+node
+{
+name = "china_source"
+type = "vxGridGeometry"
+active = "true"
+    grid = "china"
+    transform = [-7.7238772712 0 -3.2785913851 0 0 8.3909142274 0 0 3.2785913851 0 -7.7238772712 0 -1.7980700932 -0.1453007877 0.0147885211 1]
+    filePath = "bun_zipper.ply"
+}
+
+node
+{
+name = "base1"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.655 0.065 0.04 1]
+    radius = 0.72
+    height = 0.13
+    color = 137 80 39
+    shader = "cast"
+    bevelRadius = 0.0286
+}
+
+node
+{
+name = "base2"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.668 0.065 0.07 1]
+    radius = 0.72
+    height = 0.13
+    color = 137 80 39
+    shader = "cast"
+    bevelRadius = 0.0286
+}
+
+node
+{
+name = "slate"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.425
+    metallic = 0
+    ior = 1.48
+    albedoVariation = 0.32
+    albedoScale = 0.23
+    albedoOctaves = 5
+    albedoSeed = 31
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0
+    y = 0
+    z = 0
+    pointA = 0 0 0
+    pointB = 1 0 0
+    pointC = 0 0 1
+    shader = "slate"
+    color = 23 29 32
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../images/image.0001403.0000.jpg"
+    gain = 0
+    gamma = 2.2
+}
+
+node
+{
+name = "dome"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    radius = 1000
+    intensity = 0.75
+    lightClamp = 0
+}

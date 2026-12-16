@@ -2,6 +2,7 @@
 #define VXGRIDMC
 #include <memory>
 
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <climits>
@@ -17,7 +18,6 @@
 
 #include "MathUtils.h"
 #include "Ray.h"
-#include "ThreadPool.h"
 #include "TriangleMesh.h"
 
 namespace vxCore
@@ -108,11 +108,11 @@ protected:
 
 	v3s m_position;
 	scalar m_size = {5.0};
+	scalar m_bevelRadius = 0;
+	bool m_studs = true;
 	long m_resolution = {5u};
 
 	scalar m_c_invRes = {1 / (scalar)5.0};
-	scalar m_c_resDivTres = {m_size / (scalar)3.0};
-	scalar m_c_midSize = {m_size / scalar(2.0)};
 
 	/// cache objects
 	scalar m_c_voxelSize = {1.0};
@@ -135,11 +135,15 @@ protected:
 	long m_occCells2 = 0;
 	bool m_occValid = false;
 
+	bool intersectVoxel(const Ray &ray, Collision &col, long x, long y, long z) const;
+
 public:
 	///
 	/// \brief vxGrid
 	///
 	Grid();
+	void setBevelRadius(scalar radius) { m_bevelRadius = std::max(0.0, radius); }
+	void setStuds(bool enabled) { m_studs = enabled; m_occValid = false; }
 	///
 	/// \brief vxGrid
 	/// \param position
@@ -188,6 +192,8 @@ public:
 	/// \return
 	///
 	v3s position() const;
+	v3s materialPosition(const v3s &world) const override { return world - m_position; }
+	scalar curvatureMask(const Collision &hit, scalar scale) const override;
 	///
 	/// \brief resolution
 	/// \return
@@ -219,7 +225,7 @@ public:
 	long occupancyCells2() const { return m_occCells2; }
 	///
 	/// \brief throwRayReference
-	/// The original traversal, kept to compare the hierarchical one against.
+	/// Walk every voxel along the ray without using occupancy caches.
 	int throwRayReference(const Ray &ray, Collision &col) const;
 	/// Which traversal throwRay uses. kAuto takes the occupancy grids when they
 	/// are valid. The environment variable VXR_GRID=ref selects kReference at
@@ -473,10 +479,7 @@ public:
 	///
 	v3s getVoxelPosition(long long idx) const;
 	///
-	/// \brief indexAtPosition
-	/// \param pos
-	/// \return
-	///
+	/// World-space position clamped to the nearest voxel on each axis.
 	long long indexAtPosition(const v3s &pos) const;
 	///
 	/// \brief vxAt

@@ -34,7 +34,7 @@ void testSky()
 	{
 		// A constant dome must have the same density at the pole and
 		// equator, even though their texels have different areas.
-		std::vector<float> rgba(7 * 5 * 4, 1);
+		std::vector<scalar> rgba(7 * 5 * 4, 1);
 		SkyDistribution sky(rgba.data(), 7, 5, 1, 0, 1, 0);
 		if (sky.empty() || !near(sky.pdf(up, up), uniform) ||
 			!near(sky.pdf(v3s(-1, 0.001, 0), up), uniform) ||
@@ -42,7 +42,7 @@ void testSky()
 		{
 			fail("constant sky is not uniform in solid angle");
 		}
-		const float dark[] = {0, -1, 0, 1, 0, 0, std::numeric_limits<float>::infinity(), 1};
+		const scalar dark[] = {0, -1, 0, 1, 0, 0, std::numeric_limits<scalar>::infinity(), 1};
 		SkyDistribution fallback(dark, 2, 1, 1, 0, 1, 0);
 		if (!fallback.empty() || !near(fallback.pdf(fallback.sample(up), up), uniform))
 		{
@@ -52,7 +52,7 @@ void testSky()
 	{
 		// Gamma 2 and intensity 2 turn the three lit texels into 8, 2
 		// and 2. The first is capped at 4. The last folds onto the first.
-		float rgba[4 * 2 * 4] = {};
+		scalar rgba[4 * 2 * 4] = {};
 		for (int c = 0; c < 3; ++c)
 		{
 			rgba[c] = 2;
@@ -96,7 +96,7 @@ void testSky()
 		// Both dimensions need downsampling. The only bright texel lies
 		// between stride samples, in the partial last column near the pole.
 		constexpr unsigned w = 1025, h = 513;
-		std::vector<float> rgba(w * h * 4);
+		std::vector<scalar> rgba(w * h * 4);
 		rgba[4 * (w + w - 1)] = 30;
 		SkyDistribution sky(rgba.data(), w, h, 1, 0, 1, 0);
 		const scalar area = (2 * MU::PI / w) * (1 - std::cos(2 * MU::PI / h));

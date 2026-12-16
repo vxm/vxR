@@ -20,6 +20,7 @@ void Collision::setAlphaValue(const scalar a) { m_color.setA(a); }
 
 void Collision::reset()
 {
+	m_primitiveId = noPrimitive;
 	setValid(false);
 	m_position.set(0, 0, 0);
 	m_color.set(0, 0, 0);

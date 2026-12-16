@@ -152,6 +152,9 @@ void Color::get(scalar &ri, scalar &gi, scalar &bi, scalar &ai) const
 
 void Color::applyCurve(scalar gamma, scalar gain)
 {
+	// Avoid cancellation when the curve is exactly the identity.
+	if (gamma == 1)
+		return;
 	m_r = pow(m_r + gain, gamma) - gain;
 	m_g = pow(m_g + gain, gamma) - gain;
 	m_b = pow(m_b + gain, gamma) - gain;
@@ -225,7 +228,7 @@ void Color::saturate(scalar sat)
 
 Color Color::dimm(scalar factor) const
 {
-	return (*this) * ((scalar)1.0 / factor);
+	return *this / factor;
 }
 
 Color &Color::operator*=(const Color &inputColor)
@@ -296,8 +299,8 @@ Color Color::operator/(scalar factor) const
 
 Color Color::operator/(const Color &inputColor) const
 {
-	return {inputColor.m_r / m_r, inputColor.m_g / m_g, inputColor.m_b / m_b,
-			inputColor.m_a / m_a};
+	return {m_r / inputColor.m_r, m_g / inputColor.m_g, m_b / inputColor.m_b,
+			m_a / inputColor.m_a};
 }
 
 Color Color::operator*(const Color &inputColor) const
@@ -329,8 +332,7 @@ Color Color::operator+(scalar factor) const
 
 Color Color::operator+(const Color &other) const
 {
-	return {fabs(other.m_r + m_r), fabs(other.m_g + m_g), other.m_b + m_b,
-			other.m_a + m_a};
+	return {m_r + other.m_r, m_g + other.m_g, m_b + other.m_b, m_a + other.m_a};
 }
 
 void Color::toRGBA8888(std::array<unsigned char, 4> &tbuff) const

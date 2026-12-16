@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <iostream>
 #include <limits>
 #include <unordered_set>
@@ -27,15 +26,6 @@ constexpr unsigned kSahDepthLimit = 40;
 /// never rejects a ray the legacy test accepts.
 constexpr scalar kBoxPad = 1e-9;
 
-/// isfinite() cannot be trusted under -ffast-math (it may be folded to true),
-/// so look at the exponent bits.
-bool finiteBits(scalar v)
-{
-	std::uint64_t bits;
-	std::memcpy(&bits, &v, sizeof(bits));
-	return ((bits >> 52) & 0x7ffu) != 0x7ffu;
-}
-
 /// A box the tree can store: not empty, all numbers finite and sane.
 bool usableBox(const BoundingBox &bb)
 {
@@ -43,7 +33,7 @@ bool usableBox(const BoundingBox &bb)
 						 bb.maxX(), bb.maxY(), bb.maxZ()};
 	for (const auto x : v)
 	{
-		if (!finiteBits(x) || x > 1e15 || x < -1e15)
+		if (!std::isfinite(x) || x > 1e15 || x < -1e15)
 		{
 			return false;
 		}

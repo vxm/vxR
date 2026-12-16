@@ -5,18 +5,16 @@
 #include "TriRef.h"
 #include "Vector.h"
 
-#define USE_STORE_RAND 0
-
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <random>
 
-thread_local std::random_device rd;  // Will be used to obtain a seed for the
-									 // random number engine
-thread_local std::mt19937 gen(rd()); // Standard mersenne_twister_engine seeded
-									 // with rd()
-thread_local std::uniform_real_distribution<> dis(0.0, 1.0);
+namespace
+{
+thread_local std::mt19937 gen(std::random_device{}());
+thread_local std::uniform_real_distribution<vxCore::scalar> dis(0.0, 1.0);
+}
 
 using namespace vxCore;
 
@@ -32,36 +30,9 @@ void MathUtils::seedRand(std::uint64_t seed, std::uint64_t stream)
 {
 	const auto h = splitMix64(seed ^ splitMix64(stream));
 	gen.seed(static_cast<std::uint32_t>(h ^ (h >> 32)));
+	dis.reset();
 }
 
-//////////////////////////////////////
-///////////////  RANDOM CACHES ///////
-unsigned long MathUtils::m_k = 0u;
-constexpr const auto cached_random = 12000u;
-
-void MathUtils::fillRand()
-{
-#if USE_STORE_RAND
-	rand_scalar.reserve(cached_random);
-	rand_v2s.reserve(cached_random);
-	rand_v3s.reserve(cached_random);
-	for (auto i = 0u; i < cached_random; i++)
-	{
-		rand_scalar.push_back((rand() / (scalar)RAND_MAX));
-		rand_v2s.emplace_back((rand() / (scalar)RAND_MAX),
-							  (rand() / (scalar)RAND_MAX));
-		rand_v3s.emplace_back((rand() / (scalar)RAND_MAX),
-							  (rand() / (scalar)RAND_MAX),
-							  (rand() / (scalar)RAND_MAX));
-	}
-#endif
-}
-///////////////  RANDOM CACHES ///////
-//////////////////////////////////////
-
-///
-/// \brief MathUtils::MathUtils
-///
 scalar MathUtils::equalWithEpsilon(const scalar a, const scalar b)
 {
 	return scalar(fabs(a - b) < MathUtils::epsilon);
@@ -257,21 +228,17 @@ v3s MathUtils::rayAndZPlane(const Ray &ray, scalar z)
 
 scalar MathUtils::getRand(const scalar range)
 {
-#if USE_STORE_RAND
-	return range * rand_scalar[(m_k++) % cached_random];
-#else
 	return dis(gen) * range;
-#endif
 }
 
 v2s MathUtils::getRand2d(const scalar range)
 {
-	return rand_v2s[(m_k++) % cached_random] * range;
+	return {getRand(range), getRand(range)};
 }
 
 v3s MathUtils::getRand3d(const scalar range)
 {
-	return rand_v3s[(m_k++) % cached_random] * range;
+	return {getRand(range), getRand(range), getRand(range)};
 }
 
 bool MathUtils::getBoolRand(const scalar ratio) { return getRand(1.0) < ratio; }
@@ -350,12 +317,14 @@ unsigned int MathUtils::clamp(unsigned int val, unsigned int min,
 	return std::max(std::min(max, val), min);
 }
 
-scalar MathUtils::noise3(scalar x, scalar y, scalar z)
+scalar MathUtils::noise3(scalar x, scalar y, scalar z, std::uint32_t seed,
+						  v3s *gradient)
 {
-	auto lattice = [](int ix, int iy, int iz) {
+	auto lattice = [seed](int ix, int iy, int iz) {
 		std::uint32_t h = static_cast<std::uint32_t>(ix) * 374761393u +
 						  static_cast<std::uint32_t>(iy) * 668265263u +
 						  static_cast<std::uint32_t>(iz) * 2146121005u;
+		h ^= seed;
 		h = (h ^ (h >> 13)) * 1274126177u;
 		return (h ^ (h >> 16)) / scalar(4294967295.0);
 	};
@@ -364,16 +333,24 @@ scalar MathUtils::noise3(scalar x, scalar y, scalar z)
 	const int x0 = static_cast<int>(std::floor(x));
 	const int y0 = static_cast<int>(std::floor(y));
 	const int z0 = static_cast<int>(std::floor(z));
-	const scalar tx = fade(x - static_cast<scalar>(x0));
-	const scalar ty = fade(y - static_cast<scalar>(y0));
-	const scalar tz = fade(z - static_cast<scalar>(z0));
-
-	const scalar c00 = lerp(lattice(x0, y0, z0), lattice(x0 + 1, y0, z0), tx);
-	const scalar c10 = lerp(lattice(x0, y0 + 1, z0), lattice(x0 + 1, y0 + 1, z0), tx);
-	const scalar c01 = lerp(lattice(x0, y0, z0 + 1), lattice(x0 + 1, y0, z0 + 1), tx);
-	const scalar c11 =
-		lerp(lattice(x0, y0 + 1, z0 + 1), lattice(x0 + 1, y0 + 1, z0 + 1), tx);
-	return lerp(lerp(c00, c10, ty), lerp(c01, c11, ty), tz);
+	const scalar u = x - x0, v = y - y0, w = z - z0;
+	const scalar tx = fade(u), ty = fade(v), tz = fade(w);
+	const scalar a = lattice(x0, y0, z0), b = lattice(x0 + 1, y0, z0);
+	const scalar c = lattice(x0, y0 + 1, z0), d = lattice(x0 + 1, y0 + 1, z0);
+	const scalar e = lattice(x0, y0, z0 + 1), f = lattice(x0 + 1, y0, z0 + 1);
+	const scalar g = lattice(x0, y0 + 1, z0 + 1), h = lattice(x0 + 1, y0 + 1, z0 + 1);
+	const scalar c00 = lerp(a, b, tx), c10 = lerp(c, d, tx);
+	const scalar c01 = lerp(e, f, tx), c11 = lerp(g, h, tx);
+	const scalar c0 = lerp(c00, c10, ty), c1 = lerp(c01, c11, ty);
+	if (gradient)
+	{
+		// Differentiate the same interpolant, reusing all eight corner hashes.
+		auto slope = [](scalar t) { return 6 * t * (1 - t); };
+		gradient->set(slope(u) * lerp(lerp(b - a, d - c, ty), lerp(f - e, h - g, ty), tz),
+					  slope(v) * lerp(c10 - c00, c11 - c01, tz),
+					  slope(w) * (c1 - c0));
+	}
+	return lerp(c0, c1, tz);
 }
 
 scalar MathUtils::lerp(scalar a, scalar b, scalar r)

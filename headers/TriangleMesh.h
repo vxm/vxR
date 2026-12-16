@@ -1,6 +1,7 @@
 #ifndef VXTRIANGLEMESH_H
 #define VXTRIANGLEMESH_H
 
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <vector>
@@ -33,6 +34,14 @@ class TriangleMesh final : public Geometry
 	/// \brief m_vertices
 	///
 	std::vector<v3s> m_vertices;
+	/// Signed mean curvature in inverse world units, only for shaders that use it.
+	std::vector<scalar> m_curvature;
+	scalar m_smoothAngle = 0;
+	std::vector<v3s> m_cornerNormals;
+	std::vector<std::size_t> positionGroups() const;
+	void prepareNormals();
+	/// Undo the transform baked into the imported positions for solid textures.
+	Matrix44 m_worldToMaterial;
 	///
 	/// \brief m_vertexNormals
 	///
@@ -62,6 +71,23 @@ public:
 	/// \brief vxTriangleMesh
 	///
 	TriangleMesh();
+	/// Set before importing the mesh. Zero preserves authored normals.
+	void setSmoothAngle(scalar degrees) { m_smoothAngle = std::clamp(degrees, 0.0, 180.0); }
+	const v3s *geometricNormal(const Collision &hit) const override;
+	void prepareCurvature();
+	scalar curvatureMask(const Collision &hit, scalar scale) const override;
+	v3s materialPosition(const v3s &world) const override
+	{
+		return m_worldToMaterial.transformPoint(world);
+	}
+	v3s materialNormal(const v3s &world) const override
+	{
+		return m_transform.transpose().transformVector(world);
+	}
+	v3s worldNormal(const v3s &local) const override
+	{
+		return m_worldToMaterial.transpose().transformVector(local);
+	}
 	///
 	/// \brief updateAccelerationStuctures
 	///
@@ -77,7 +103,8 @@ public:
 	///
 	/// \brief close
 	///
-	void close();
+	enum class Use { Surface, Voxelization };
+	void close(Use use = Use::Surface);
 	///
 	/// \brief addVertexTransformed
 	/// \param v3s

@@ -64,12 +64,6 @@ public:
 	///
 	scalar ah{0.0};
 	///
-	/// \brief m_c_h1
-	///caches the first height
-	scalar m_c_h1 = 0.0;
-	///caches a second height
-	scalar m_c_h2 = 0.0;
-	///
 	/// \brief computeArea
 	/// \return 
 	/// computes the area of this triangle

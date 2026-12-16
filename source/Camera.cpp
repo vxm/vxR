@@ -27,7 +27,6 @@ void Camera::setProperties(
 	const std::shared_ptr<const ImageProperties> &properties)
 {
 	m_properties = properties;
-	srand(time(nullptr));
 	m_rx = (scalar)m_properties->rx();
 	m_ry = (scalar)m_properties->ry();
 }
@@ -78,7 +77,6 @@ void Camera::setFocalLength(const scalar &focalLength)
 Camera::Camera(const std::shared_ptr<const ImageProperties> &&prop)
 	: m_properties{prop}
 {
-	srand(time(nullptr));
 	m_rx = (scalar)m_properties->rx();
 	m_ry = (scalar)m_properties->ry();
 }
@@ -94,8 +92,6 @@ Camera::Camera(const v3s &position, const v3s &orientation, scalar focusD,
 
 	m_hApTan = tan(-m_horizontalAperture / scalar(2.0));
 	m_vApTan = tan(-m_verticalAperture / scalar(2.0));
-
-	srand(time(nullptr));
 }
 
 void Camera::set(const v3s &position, const v3s &orientation, scalar focusD,
@@ -173,11 +169,11 @@ Ray Camera::givemeRandRay(const v2s &coord)
 {
 	scalar compX = m_hApTan * ((coord.x() * scalar(2.0)) - 1.0) -
 				   1.0 / (scalar)(scalar(2.0) * m_properties->rx()) +
-				   ((rand() / (scalar)RAND_MAX)) / (scalar)(m_properties->rx());
+				   MU::getRand() / (scalar)(m_properties->rx());
 
 	scalar compY = m_vApTan * ((coord.y() * scalar(2.0)) - 1.0) -
 				   1.0 / (scalar)(scalar(2.0) * m_properties->ry()) +
-				   ((rand() / (scalar)RAND_MAX)) / (scalar)(m_properties->ry());
+				   MU::getRand() / (scalar)(m_properties->ry());
 
 	auto ret = Ray(compY, compX, m_focusDistance);
 	ret.direction().rotateY(0.333);
@@ -200,8 +196,8 @@ Ray Camera::givemeNextRay(const ContactBuffer &imagen, scalar ang)
 Ray Camera::givemeRandomRay(const v2s &coord)
 {
 	scalar yrv, xrv;
-	xrv = ((rand() / scalar(RAND_MAX))) / m_properties->rx();
-	yrv = ((rand() / scalar(RAND_MAX))) / m_properties->ry();
+	xrv = MU::getRand() / m_properties->rx();
+	yrv = MU::getRand() / m_properties->ry();
 	return v3s{m_hApTan * (((coord.y() + yrv) * scalar(2.0)) - (scalar)1.0),
 			   m_vApTan * (((coord.x() + xrv) * scalar(2.0)) - (scalar)1.0),
 			   m_focusDistance};

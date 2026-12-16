@@ -94,7 +94,7 @@ Color Dome::sunDiskRadiance() const
 	{
 		return Color::zero;
 	}
-	return m_sunIrradiance * (scalar(1.0) / m_sunSolidAngle);
+	return m_sunIrradiance / m_sunSolidAngle;
 }
 
 scalar Dome::sunPdf(const v3s &dir, const v3s &normal) const

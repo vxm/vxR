@@ -1,4 +1,6 @@
 #include "Light.h"
+#include "CompensatedSum.h"
+#include "Ggx.h"
 #include "LightShader.h"
 #include "PerfStats.h"
 #include "Scene.h"
@@ -42,13 +44,32 @@ bool Light::reachesLightSource(const Ray &ray) const
 	return m_scene->throwRay(ray, col) != 1;
 }
 
+Color Light::directSample(const Collision &hit, const GgxBrdf &brdf,
+						  const v3s &toLight, bool directional) const
+{
+	const auto &n = brdf.normal();
+	if (!(n.dot(toLight) > 0 && brdf.surfaceNormal().dot(toLight) > 0))
+		return Color::zero;
+	const auto dir = toLight.unit();
+	if (m_castShadows)
+	{
+		const Ray shadow(brdf.rayOrigin(hit.position()), dir, VisionType::kOpaque);
+		Collision blocker;
+		PERF_COUNT(kRayShadow);
+		if (m_scene->throwRay(shadow, blocker) &&
+			(directional || (blocker.position() - hit.position()).dot(dir) < toLight.length()))
+			return Color::zero;
+	}
+	return m_color * brdf.evaluate(dir).projected * m_intensity;
+}
+
 scalar Light::radius() const { return m_radius; }
 
 void Light::setRadius(scalar radius) { m_radius = radius; }
 
 unsigned int Light::samples() const { return m_samples; }
 
-void Light::setSamples(int samples) { m_samples = samples; }
+void Light::setSamples(int samples) { m_samples = std::max(1, samples); }
 
 void Light::setScene(Scene *scene) { m_scene = scene; }
 
@@ -164,11 +185,13 @@ bool PointLight::hasCollision(const Ray &ray) const
 	return throwRay(ray, col) == 1;
 }
 
-Color PointLight::acummulationLight(const Ray &,
-									const Collision &collision) const
+Color PointLight::acummulationLight(const Ray &, const Collision &collision,
+									 const GgxBrdf *brdf) const
 {
 	const auto &&pp = collision.position();
 	const auto &&p = pp - (m_position + m_transform.origin());
+	if (brdf)
+		return directSample(collision, *brdf, p.inverted());
 
 	auto f = collision.nextRay();
 
@@ -241,8 +264,8 @@ bool SphereLight::hasCollision(const Ray &ray) const
 	return throwRay(ray, col) == 1;
 }
 
-Color SphereLight::acummulationLight(const Ray &,
-									 const Collision &collision) const
+Color SphereLight::acummulationLight(const Ray &, const Collision &collision,
+									 const GgxBrdf *brdf) const
 {
 	auto sphr = MU::getHollowSphereRand(m_radius);
 
@@ -252,6 +275,8 @@ Color SphereLight::acummulationLight(const Ray &,
 
 	const auto &cp = collision.position();
 	const auto &p = pointLightPosition - cp;
+	if (brdf)
+		return directSample(collision, *brdf, p);
 
 	auto f = collision.nextRay();
 
@@ -306,7 +331,8 @@ int SunLight::throwRay(const Ray &, Collision &) const
 	return 0;
 }
 
-Color SunLight::acummulationLight(const Ray &, const Collision &col) const
+Color SunLight::acummulationLight(const Ray &, const Collision &col,
+									 const GgxBrdf *brdf) const
 {
 	auto sphr = MU::getSolidSphereRand(m_sunRadius * m_radiusMultiplier);
 
@@ -316,6 +342,8 @@ Color SunLight::acummulationLight(const Ray &, const Collision &col) const
 
 	const auto &cp = col.position();
 	const auto &p = pointLightPosition - cp;
+	if (brdf)
+		return directSample(col, *brdf, p);
 
 	auto f = col.nextRay();
 
@@ -401,9 +429,11 @@ Color Light::acummulationLight(const Ray &, const Collision &collision) const
 }
 */
 
-Color DirectLight::acummulationLight(const Ray &,
-									 const Collision &collision) const
+Color DirectLight::acummulationLight(const Ray &, const Collision &collision,
+									 const GgxBrdf *brdf) const
 {
+	if (brdf)
+		return directSample(collision, *brdf, m_orientation.inverted(), true);
 	const auto cPnt = collision.position();
 
 	Ray f(cPnt, collision.normal());
@@ -434,15 +464,36 @@ Color DirectLight::acummulationLight(const Ray &,
 	return ret;
 }
 
-Color IBLight::acummulationLight(const Ray &, const Collision &collision) const
+Color IBLight::acummulationLight(const Ray &, const Collision &collision,
+									 const GgxBrdf *brdf) const
 {
-	Color acumColor;
+	RadianceSum sum;
 	// compute all sort of shadows.
 	Collision environment;
 	const auto n = samples();
-	const auto colorRatio = 1.0 / (scalar)n;
 	for (auto i = 0u; i < n; i++)
 	{
+		if (brdf)
+		{
+			const auto dir = brdf->sample().direction;
+			const auto e = brdf->evaluate(dir);
+			if (!(e.pdf > 0))
+				continue;
+			environment.setUV(MU::normalToCartesian(dir));
+			const auto le = m_map.compute(environment);
+			const scalar luma = le.lumma();
+			if (luma > m_lowThreshold)
+			{
+				const Ray shadow(brdf->rayOrigin(collision.position()),
+								 dir, VisionType::kOpaque);
+				Collision blocker;
+				PERF_COUNT(kRayEnvLight);
+				if (!m_scene->throwRay(shadow, blocker))
+					sum.add(le * e.projected *
+						(m_intensity * (m_gain + std::pow(luma, m_gamma)) / e.pdf));
+			}
+			continue;
+		}
 		const auto &&cPnt = collision.position();
 		const auto &&r = MU::getHollowSphereRand(radius());
 		const Ray f(cPnt, r);
@@ -459,18 +510,18 @@ Color IBLight::acummulationLight(const Ray &, const Collision &collision) const
 			m_scene->throwRay(f, col);
 			if (col.isValid())
 			{
-				acumColor.mixSumm(col.color().gained(.01), colorRatio);
+				sum.add(col.color().gained(.01));
 			}
 			else
 			{
 				environmentColor =
 					environmentColor * (scalar)(m_gain + pow(luma, m_gamma));
-				acumColor.mixSumm(environmentColor.gained(lumm), colorRatio);
+				sum.add(environmentColor.gained(lumm));
 			}
 		}
 	}
 
-	return acumColor;
+	return sum.mean(n);
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -481,8 +532,15 @@ v3s AmbientLight::getLightRay(const v3s &position) const
 	return position.inverted();
 }
 
-Color AmbientLight::acummulationLight(const Ray &, const Collision &) const
+Color AmbientLight::acummulationLight(const Ray &, const Collision &,
+									 const GgxBrdf *brdf) const
 {
+	if (brdf)
+	{
+		// Ambient is constant incident radiance, with no visibility test.
+		const auto e = brdf->evaluate(brdf->sample().direction);
+		return e.pdf > 0 ? m_color * e.projected * (m_intensity / e.pdf) : Color::zero;
+	}
 	return m_color * m_intensity;
 }
 
@@ -504,22 +562,26 @@ void AreaLight::setNormal(const v3s &normal) { m_normal = normal; }
 
 AreaLight::AreaLight() : m_sampler(8) {}
 
-Color AreaLight::acummulationLight(const Ray &,
-								   const Collision &collision) const
+Color AreaLight::acummulationLight(const Ray &, const Collision &collision,
+									 const GgxBrdf *brdf) const
 {
-	Color ret{Color::zero};
+	RadianceSum sum;
 	Ray f(collision.position(), collision.normal());
 	const auto &&cPnt = collision.position();
 
 	const auto littleNormal = collision.normal().small();
-	const auto finalIntensity = m_intensity / (scalar)m_samples;
 
 	for (auto x = 0u; x < m_samples; x++)
 	{
-		auto u = MU::getRand(m_maxX) + m_minX;
-		auto v = MU::getRand(m_maxY) + m_minY;
+		auto u = MU::getRand(brdf ? m_maxX - m_minX : m_maxX) + m_minX;
+		auto v = MU::getRand(brdf ? m_maxY - m_minY : m_maxY) + m_minY;
 
 		const auto &&orientation = m_transform.origin() - cPnt + v3s(u, 0.0, v);
+		if (brdf)
+		{
+			sum.add(directSample(collision, *brdf, orientation));
+			continue;
+		}
 		if (collision.normal().follows(orientation.inverted()))
 		{
 			const Ray ff(cPnt + littleNormal, orientation);
@@ -530,12 +592,12 @@ Color AreaLight::acummulationLight(const Ray &,
 			if (!blocked)
 			{
 				auto ratio = lightRatio(f, orientation);
-				ret += color().gained(finalIntensity * (ratio * ratio * ratio));
+				sum.add(color().gained(m_intensity * (ratio * ratio * ratio)));
 			}
 		}
 	}
 
-	return ret;
+	return sum.mean(m_samples);
 }
 
 scalar AreaLight::minX() const { return m_minX; }
@@ -549,7 +611,8 @@ scalar vxCore::SpotLight::lightRatio(const Ray &, const v3s &) const
 	return 0.0;
 }
 
-Color vxCore::SpotLight::acummulationLight(const Ray &, const Collision &) const
+Color vxCore::SpotLight::acummulationLight(const Ray &, const Collision &,
+									 const GgxBrdf *) const
 {
 	return Color::zero;
 }

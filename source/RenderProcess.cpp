@@ -1,6 +1,7 @@
-#include <cassert>
-#include <climits>
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <fstream>
 #include <future>
 #include <iostream>
 #include <string>
@@ -10,6 +11,7 @@
 #include "tinyexr.h"
 
 #include "Camera.h"
+#include "CompensatedSum.h"
 #include "Denoise.h"
 #include "Grid.h"
 #include "ImageProperties.h"
@@ -18,23 +20,7 @@
 #include "Pixel.h"
 #include "RenderProcess.h"
 #include "Sampler.h"
-#include "ThreadPool.h"
 #include "TimeUtils.h"
-
-#define SINGLERAY 0
-#if SINGLERAY
-#define PIXEL_X 929
-#define PIXEL_Y 520
-#endif
-
-#ifdef _DEBUG
-#define USE_THREADS 0
-#else
-#define USE_THREADS 1
-#endif
-
-using timePoint = std::chrono::time_point<std::chrono::system_clock>;
-using render = vxCompute::RenderProcess;
 
 namespace vxCompute
 {
@@ -84,24 +70,19 @@ void RenderProcess::setSeed(std::uint64_t seed)
 
 unsigned RenderProcess::activeThreads() const
 {
-#if USE_THREADS
-	return m_nThreads;
-#else
-	return 1u;
-#endif
+	return std::min(m_nThreads, m_properties->numPixels());
 }
 
 double RenderProcess::renderSeconds() const
 {
-	return double(m_renderEndNs.load()) * 1e-9;
+	return double(m_renderNs.load()) * 1e-9;
 }
 
 unsigned int RenderProcess::visSamples() const { return m_samples; }
 
 void RenderProcess::setVisSamples(unsigned int visSamples)
 {
-	m_samples = visSamples;
-	m_c_invSamples = 1.0 / (scalar)m_samples;
+	setSamples(visSamples);
 }
 
 unsigned int RenderProcess::rayDepth() const { return m_rayDepth; }
@@ -125,85 +106,87 @@ Status RenderProcess::setDatabase(std::shared_ptr<SceneParser>)
 
 Status::code RenderProcess::execute()
 {
-	auto start = std::chrono::system_clock::now();
-	ScopedPhase executePhase(Phase::kRenderExecute);
-	if (m_mis && m_scene && m_scene->dome())
+	m_completedPixels = 0;
+	m_renderNs = 0;
+	const auto camera = m_scene ? m_scene->camera() : nullptr;
+	const unsigned count = m_properties ? m_properties->numPixels() : 0;
+	if (!camera || !count || !m_samples)
 	{
-		m_scene->dome()->prepareSky();
-	}
-	m_renderBegin = std::chrono::steady_clock::now();
-	m_renderEndNs = 0;
-	m_finished = false;
-	m_contactBuffer.reserve(m_properties->numPixels());
-	if (m_denoise)
-	{
-		m_albedo.assign(m_properties->numPixels(), Color::zero);
-		m_normal.assign(m_properties->numPixels(), v3s(0, 0, 0));
-	}
-
-#if USE_THREADS
-	const auto &minUpdateInterval = 1; // seconds
-	unsigned int customUpdateInterval = minUpdateInterval;
-
-	std::cout << "Using " << m_nThreads << " threads" << std::endl;
-	std::vector<std::thread> threads;
-
-	for (unsigned int i = 0; i < m_nThreads; i++)
-	{
-		auto &&th = std::thread([this, i] { (this->render(m_nThreads, i)); });
-		ThreadPool::threadInfo(std::this_thread::get_id());
-		threads.emplace_back(std::move(th));
-	}
-
-	scalar accelerationRatio{1.0};
-	scalar prevProgress{-1};
-	while (!m_finished)
-	{
-		scalar dProgress = progress();
-		if ((dProgress - prevProgress) < accelerationRatio)
-		{
-			customUpdateInterval += 1;
-		}
-
-		std::this_thread::sleep_for(
-			std::chrono::seconds((int)customUpdateInterval));
-		auto remaining = (100.0 - dProgress) * customUpdateInterval;
-		auto remainingMinutes = int(remaining / 60);
-		auto remainingSeconds = int(remaining - (remainingMinutes * 60));
-
-		std::cout << "\t\t(" << customUpdateInterval
-				  << ") progress update: " << std::setprecision(2) << dProgress
-				  << "%,   expected: " << remainingMinutes << " minutes "
-				  << remainingSeconds << " seconds " << std::endl;
-
-		prevProgress = dProgress;
-	}
-
-	for (auto &&th : threads)
-	{
-		if (th.joinable())
-		{
-			th.join();
-		}
-	}
-
-#else
-	render(1, 0);
-#endif
-
-	if (m_denoise && !applyDenoise())
-	{
+		std::cerr << "A render needs a camera, a nonempty image and at least one sample per pixel\n";
 		return Status::code::kError;
 	}
+	const auto start = std::chrono::system_clock::now();
+	ScopedPhase executePhase(Phase::kRenderExecute);
+	if (m_mis && m_scene->dome())
+		m_scene->dome()->prepareSky();
 
-	std::cout << "Render Process done, took: "
-			  << TimeUtils::decorateTime(start, 2);
+	m_filteredRgb.clear();
+	m_contactBuffer.reserve(count);
+	if (m_denoise)
+	{
+		m_albedo.assign(count, Color::zero);
+		m_normal.assign(count, v3s(0, 0, 0));
+	}
+
+	// Assign contiguous spans for locality. Leave enough spans to balance
+	// uneven path lengths, including images narrower than the worker count.
+	const unsigned workers = activeThreads();
+	const unsigned span = std::clamp(count / workers / 8, 1u, 64u);
+	std::atomic<std::size_t> next{0};
+	auto work = [&](unsigned worker) {
+		Sampler sampler(m_samples);
+		for (;;)
+		{
+			const auto index = next.fetch_add(span, std::memory_order_relaxed);
+			if (index >= count)
+				break;
+			const auto begin = static_cast<unsigned>(index);
+			const auto length = std::min(span, count - begin);
+			renderSpan(begin, begin + length, *camera, sampler);
+			m_completedPixels.fetch_add(length, std::memory_order_relaxed);
+		}
+		if (PerfStats::enabled())
+			PerfStats::flushThread(worker);
+	};
+
+	std::cout << "Using " << workers << (workers == 1 ? " thread" : " threads") << std::endl;
+	const auto begin = std::chrono::steady_clock::now();
+	try
+	{
+		if (workers == 1)
+			work(0);
+		else
+		{
+			// The counters assign work and report progress only. Joining every
+			// future publishes the pixel and guide buffers before export.
+			std::vector<std::future<void>> tasks;
+			tasks.reserve(workers);
+			for (unsigned i = 0; i < workers; ++i)
+				tasks.emplace_back(std::async(std::launch::async, work, i));
+
+			for (auto &task : tasks)
+			{
+				while (task.wait_for(std::chrono::seconds(1)) == std::future_status::timeout)
+					std::cout << "\t\tRender progress " << progress() << "%\n" << std::flush;
+				task.get();
+			}
+		}
+	}
+	catch (const std::exception &error)
+	{
+		std::cerr << "Render failed: " << error.what() << '\n';
+		return Status::code::kError;
+	}
+	m_renderNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+					 std::chrono::steady_clock::now() - begin).count();
+	std::cout << "Render Process done, took: " << TimeUtils::decorateTime(start, 2);
 	return Status::code::kSuccess;
 }
 
 scalar RenderProcess::progress() const
 {
-	return 100.0 * m_progress.load() / (m_properties->ry() * m_nThreads);
+	const unsigned count = m_properties ? m_properties->numPixels() : 0;
+	return count ? 100.0 * m_completedPixels.load(std::memory_order_relaxed) / count : 0.0;
 }
 
 Shader *RenderProcess::getShader(const Collision &col)
@@ -410,7 +393,8 @@ Color RenderProcess::computeSubsurface(const Ray &ray, const Collision &col,
 }
 
 Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
-										   unsigned int bounces)
+										   unsigned int bounces, v3s *shadingNormal,
+										   Color *shadingAlbedo)
 {
 	m_scene->throwRay(ray, col);
 
@@ -429,46 +413,56 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 		return Color::zero;
 	}
 
+	return shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo);
+}
+
+Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
+							  unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo)
+{
+	auto sh = getShader(col);
+	if (shadingNormal)
+		*shadingNormal = col.normal();
+	if (sh->ggx())
+		return shadeGgx(ray, col, *sh, bounces, shadingNormal, shadingAlbedo);
+
 	Collision ref = col;
 	Collision ref2 = col;
-
 	auto baseColor = col.color();
-
-	auto sh = getShader(col);
-
-	Color retColor = Color::zero;
+	if (shadingAlbedo)
+		*shadingAlbedo = baseColor;
+	RadianceSum retColor;
 
 	if (!m_mis)
 	{
 		if (MU::getBoolRand(sh->getDiffuseCoeficent()) || bounces == 0)
 		{
-			retColor += baseColor * sh->getLumminance(ray, ref);
+			retColor.add(baseColor * sh->getLumminance(ray, ref));
 		}
 
 		if (bounces > 0)
 		{
 			if (MU::getBoolRand(sh->getReflectionCoefficent()))
 			{
-				retColor += baseColor * computeReflection(ray, ref, bounces);
+				retColor.add(baseColor * computeReflection(ray, ref, bounces));
 			}
 
 			if (MU::getBoolRand(sh->getRefractionCoefficent()))
 			{
-				retColor += baseColor * computeRefraction(ray, ref, bounces);
+				retColor.add(baseColor * computeRefraction(ray, ref, bounces));
 			}
 
 			if (MU::getBoolRand(sh->getSscCoefficent()))
 			{
-				retColor += baseColor * computeSubsurface(ray, ref2, bounces);
+				retColor.add(baseColor * computeSubsurface(ray, ref2, bounces));
 			}
 
 			if (MU::getBoolRand(sh->getGiCoeficent()))
 			{
-				retColor += baseColor * computeGI(ray, ref2, bounces, false);
+				retColor.add(baseColor * computeGI(ray, ref2, bounces, false));
 			}
 		}
 
-		return retColor;
+		return retColor.value();
 	}
 
 	// Draw every lobe coin before tracing so the sun sample knows whether a
@@ -492,30 +486,112 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 	{
 		auto lum = sh->getLumminance(ray, ref);
 		lum += domeNextEvent(ray, ref, doGI, sh->getGiColorMultiplier());
-		retColor += baseColor * lum;
+		retColor.add(baseColor * lum);
 	}
 
 	if (doReflect)
 	{
-		retColor += baseColor * computeReflection(ray, ref, bounces);
+		retColor.add(baseColor * computeReflection(ray, ref, bounces));
 	}
 
 	if (doRefract)
 	{
-		retColor += baseColor * computeRefraction(ray, ref, bounces);
+		retColor.add(baseColor * computeRefraction(ray, ref, bounces));
 	}
 
 	if (doSss)
 	{
-		retColor += baseColor * computeSubsurface(ray, ref2, bounces);
+		retColor.add(baseColor * computeSubsurface(ray, ref2, bounces));
 	}
 
 	if (doGI)
 	{
-		retColor += baseColor * computeGI(ray, ref2, bounces, doDiffuse);
+		retColor.add(baseColor * computeGI(ray, ref2, bounces, doDiffuse));
 	}
 
-	return retColor;
+	return retColor.value();
+}
+
+static v3s sampleDome(const Dome &dome, const v3s &normal, bool sun)
+{
+	if (!sun)
+		return dome.sky().sample(normal);
+	scalar pdf;
+	return Mis::sampleSunDisk(dome.sunDirection(), dome.sunSolidAngle(), pdf);
+}
+
+Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
+							  const Shader &shader, unsigned int bounces,
+							  v3s *shadingNormal, Color *shadingAlbedo)
+{
+	const auto &material = *shader.ggx();
+	// All light proposals and first-hit guides share the same material sample.
+	const scalar curvature = material.hasCurvature() && col.m_geo
+		? col.m_geo->curvatureMask(col, material.curvatureScale) : 0;
+	const auto *face = col.m_geo ? col.m_geo->geometricNormal(col) : nullptr;
+	const GgxBrdf brdf(material, col.color(), col.normal(), ray.direction().inverted(),
+					   col.position(), col.m_geo, curvature, face);
+	if (shadingAlbedo)
+		*shadingAlbedo = brdf.albedo();
+	if (!brdf.valid())
+		return Color::zero;
+	if (shadingNormal && (material.hasBump() || face))
+		*shadingNormal = brdf.normal();
+
+	RadianceSum result;
+	result.add(shader.getLightLoop(ray, col, &brdf));
+	const auto dome = m_scene->dome();
+	if (!dome && !bounces)
+		return result.value();
+
+	const auto &n = brdf.normal();
+	const auto origin = brdf.rayOrigin(col.position());
+	// Only a BRDF sample can continue to another surface. At the depth
+	// limit it still samples direct environment light, including sharp glints.
+	enum class Path { shadow, diffuse, specular };
+	auto trace = [&](const v3s &dir, Path path = Path::shadow) -> Color {
+		const auto e = brdf.evaluate(dir);
+		if (!(e.pdf > 0))
+			return Color::zero;
+
+		const bool continuation = bounces > 0 && path != Path::shadow;
+		if (!continuation)
+			PERF_COUNT(kRayShadow);
+		else if (path == Path::specular)
+			PERF_COUNT(kRayReflection);
+		else
+			PERF_COUNT(kRayGI);
+
+		// Explicit lights have their own samples in getLightLoop.
+		const Ray next(origin, dir, VisionType::kOpaque);
+		Collision hit;
+		if (m_scene->throwRay(next, hit))
+		{
+			if (!continuation)
+				return Color::zero;
+			return shadeHit(next, hit, bounces - 1) * e.projected / e.pdf;
+		}
+		if (!dome)
+			return Color::zero;
+
+		// All proposals see the same radiance and the same mixture density.
+		// Balance weight / proposal pdf simplifies to 1 / sum(active pdfs).
+		PERF_COUNT(kDomeLookup);
+		const scalar sunPdf = dome->sunPdf(dir, n);
+		const scalar lightPdf = m_mis ? sunPdf + dome->sky().pdf(dir, n) : 0;
+		const Color le = sunPdf > 0 ? dome->sunDiskRadiance() : dome->lightRadiance(dir);
+		return le * e.projected / (e.pdf + lightPdf);
+	};
+
+	if (m_mis && dome)
+	{
+		if (dome->hasSun() && n.dot(dome->sunDirection()) > 0)
+			result.add(trace(sampleDome(*dome, n, true)));
+		result.add(trace(sampleDome(*dome, n, false)));
+	}
+	const auto sample = brdf.sample();
+	result.add(trace(sample.direction, sample.specular ? Path::specular : Path::diffuse));
+	return result.value();
 }
 
 Color RenderProcess::domeNextEvent(const Ray &ray, const Collision &col,
@@ -559,17 +635,7 @@ Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
 		return Color::zero;
 	}
 
-	v3s dir;
-	if (sunStrategy)
-	{
-		scalar drawn = 0.0;
-		dir = Mis::sampleSunDisk(dome->sunDirection(), dome->sunSolidAngle(), drawn);
-	}
-	else
-	{
-		dir = dome->sky().sample(normal);
-	}
-
+	const v3s dir = sampleDome(*dome, normal, sunStrategy);
 	const scalar cosTheta = normal.dot(dir);
 	if (!(cosTheta > scalar(0.0)))
 	{
@@ -632,59 +698,18 @@ Color RenderProcess::weightDomeSample(const v3s &normal, const v3s &dir,
 	return radiance * w;
 }
 
-Status::code RenderProcess::render(unsigned int by, unsigned int offset)
+void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camera,
+							   Sampler &sampler)
 {
-	assert(offset < this->imageProperties()->rx());
-	thread_local const auto &rCamera = scene()->camera();
-	thread_local Sampler sampler(m_samples);
-
-#if SINGLERAY
-	(void)by;
-	(void)offset;
-	// moving to start point.
-	unsigned int itH = PIXEL_X;
-	unsigned int itV = PIXEL_Y;
-
-	// TODO: return this to smart pointer.
-	Collision col;
-	const v2s hitCoordinates(itV / (scalar)m_properties->ry(),
-							 itH / (scalar)m_properties->rx());
-
-	const auto ray = rCamera->ray(hitCoordinates, sampler);
-	//	computeEnergyAndColor(ray, col, 0);
-
-	// Ray ray({-10.0, 0.001, 0.001}, {1, 0.001, 0});
-	computeEnergyAndColor(ray, col, 0);
-	// m_scene->throwRay(ray, col);
-	col.color();
-
-	const auto id = itH + (itV * m_properties->rx());
-
-	if (m_properties->numPixels() <= id)
+	const unsigned width = m_properties->rx();
+	const unsigned height = m_properties->ry();
+	for (unsigned id = begin; id < end; ++id)
 	{
-		std::cerr << "Error: trying to write a pixel which doesnt exist"
-				  << std::endl;
-	}
-	else
-	{
-		m_contactBuffer.pixel(id) = Color::white;
-	}
-
-#else
-
-	// moving to start point.
-	unsigned int itH{offset};
-	unsigned int itV{0u};
-
-	// on eachpixel.
-	while (!(itV >= (m_properties->ry())))
-	{
-		Color firstHitColor(Color::zero);
+		RadianceSum radiance;
+		CompensatedSum alpha;
 		Color albedoSum(Color::zero);
 		v3s normalSum(0, 0, 0);
-		const v2s hitCoordinates(itV / (scalar)m_properties->ry(),
-								 itH / (scalar)m_properties->rx());
-		const auto id = itH + (itV * m_properties->rx());
+		const v2s hitCoordinates((id / width) / scalar(height), (id % width) / scalar(width));
 
 		if (m_seeded)
 		{
@@ -693,110 +718,75 @@ Status::code RenderProcess::render(unsigned int by, unsigned int offset)
 
 		for (auto s = 0u; s < m_samples; s++)
 		{
-			const auto ray = rCamera->ray(hitCoordinates, sampler);
+			const auto ray = camera.ray(hitCoordinates, sampler);
 			// What this pixel sees: the traced color, or the visible dome
 			// when the ray misses. The dome sample stays unclamped.
-			auto seen = [&](const Ray &in, Collision *feature) {
+			auto seen = [&](const Ray &in, bool guides) {
 				Collision seenCol;
-				Color energy = computeEnergyAndColor(in, seenCol, m_rayDepth);
+				v3s n;
+				Color raw;
+				const Color energy = computeEnergyAndColor(in, seenCol, m_rayDepth,
+														   guides ? &n : nullptr,
+														   guides ? &raw : nullptr);
 				if (!seenCol.isValid())
 				{
 					m_scene->domeThrowRay(in, seenCol);
-					energy = seenCol.color();
+					return seenCol.color();
 				}
-				else if (feature != nullptr)
+				if (guides)
 				{
-					*feature = seenCol;
+					albedoSum += Color(std::max(raw.r(), scalar(0.0)),
+									   std::max(raw.g(), scalar(0.0)),
+									   std::max(raw.b(), scalar(0.0)), scalar(1.0));
+					if (n.length() > scalar(1e-8))
+					{
+						n = n.unit();
+						if (n.dot(in.direction()) > 0.0)
+							n = n.inverted();
+						normalSum = normalSum + n;
+					}
 				}
 				return energy;
 			};
 
 			PERF_COUNT(kRayPrimary);
-			Collision feature;
-			Color localColor = seen(ray, m_denoise ? &feature : nullptr);
-			if (m_denoise && feature.isValid())
-			{
-				const Color raw = feature.color();
-				albedoSum += Color(std::max(raw.r(), scalar(0.0)),
-								   std::max(raw.g(), scalar(0.0)),
-								   std::max(raw.b(), scalar(0.0)), scalar(1.0));
-				v3s n = feature.normal();
-				if (n.length() > scalar(1e-8))
-				{
-					n = n.unit();
-					if (n.dot(ray.direction()) > 0.0)
-					{
-						n = n.inverted();
-					}
-					normalSum = normalSum + n;
-				}
-			}
+			Color localColor = seen(ray, m_denoise);
 			// Lens scatter. A second ray leaves the same point on the lens
 			// in a nearby direction. Its radiance is the real scene energy,
 			// so a sun disk blooms and a dim wall does not.
-			if (rCamera->glow() > scalar(0.0))
+			if (camera.glow() > scalar(0.0))
 			{
 				PERF_COUNT(kRayGlow);
-				localColor += seen(rCamera->glowRay(ray), nullptr) * rCamera->glow();
+				localColor += seen(camera.glowRay(ray), false) * camera.glow();
 			}
 
-			firstHitColor += localColor;
+			radiance.add(localColor);
+			alpha.add(localColor.alpha());
 			sampler.next();
 		}
 
 		sampler.resetIterator();
-		firstHitColor *= m_c_invSamples;
+		Color firstHitColor = radiance.mean(m_samples);
+		firstHitColor.setA(alpha.value() / m_samples);
 		if (m_denoise)
 		{
-			auto alb = albedoSum * m_c_invSamples;
+			auto alb = albedoSum / scalar(m_samples);
 			m_albedo[id] = Color(std::min(alb.r(), scalar(1.0)),
 								 std::min(alb.g(), scalar(1.0)),
 								 std::min(alb.b(), scalar(1.0)), scalar(1.0));
-			m_normal[id] = normalSum * m_c_invSamples;
+			m_normal[id] = normalSum / scalar(m_samples);
 		}
 
 		m_contactBuffer.pixel(id) = firstHitColor;
-
-		itH += by;
-
-		if (itH >= m_properties->rx())
-		{
-			itV++;
-			itH %= m_properties->rx();
-
-			m_progress.store(m_progress.load() + 1);
-		}
 	}
-#endif
-
-	// The render ends when its last thread does, execute() sleeps in between.
-	const auto endNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-						   std::chrono::steady_clock::now() - m_renderBegin)
-						   .count();
-	auto prevEnd = m_renderEndNs.load();
-	while (prevEnd < endNs && !m_renderEndNs.compare_exchange_weak(prevEnd, endNs))
-	{
-	}
-
-	auto thInfo = ThreadPool::threadInfo(std::this_thread::get_id());
-
-	std::cout << "Finished task on thread ::" << thInfo.id << "::" << std::endl;
-
-	// Each thread merges its counters once, before it goes away.
-	if (PerfStats::enabled())
-	{
-		PerfStats::flushThread();
-	}
-
-	m_finished = true;
-
-	return Status::code::kSuccess;
 }
 
 void RenderProcess::setDenoise(bool denoise) { m_denoise = denoise; }
 
 bool RenderProcess::applyDenoise()
 {
+	if (!m_denoise || !m_filteredRgb.empty())
+		return true;
 	if (!m_properties)
 	{
 		return false;
@@ -848,20 +838,14 @@ bool RenderProcess::applyDenoise()
 		return false;
 	}
 
-	for (size_t i = 0; i < count; ++i)
-	{
-		auto &px = m_contactBuffer.m_pxs[i].m_color;
-		const scalar alpha = px.alpha();
-		px = Color(color[i * 3 + 0], color[i * 3 + 1], color[i * 3 + 2], alpha);
-	}
+	m_filteredRgb = std::move(color);
 	return true;
 }
 
 const unsigned char *RenderProcess::generateImage()
 {
-	static_assert(sizeof(float) == 4, "scalar is no 32bits");
-	static_assert(sizeof(double) == 8, "scalar is no 64bits");
-	static_assert(sizeof(unsigned char) == 1, "unsigned char is no 8bits");
+	if (!applyDenoise())
+		return nullptr;
 
 	auto buff = m_imageData.initialise();
 
@@ -886,22 +870,42 @@ const unsigned char *RenderProcess::generateImage()
 		return static_cast<unsigned char>(q);
 	};
 
-	for (const auto &px : m_contactBuffer.m_pxs)
+	for (size_t i = 0; i < m_contactBuffer.m_pxs.size(); ++i)
 	{
-		const Color shown = MU::displayColor(px.m_color);
+		Color color = m_contactBuffer.m_pxs[i].m_color;
+		if (m_denoise)
+			color.set(m_filteredRgb[3 * i], m_filteredRgb[3 * i + 1],
+					  m_filteredRgb[3 * i + 2], color.alpha());
+		const Color shown = MU::displayColor(color);
 		*pixel++ = byteOf(shown.r(), salt++);
 		*pixel++ = byteOf(shown.g(), salt++);
 		*pixel++ = byteOf(shown.b(), salt++);
-		*pixel++ = byteOf(MU::remap(px.m_color.alpha(), scalar(255.0)) / scalar(255.0),
+		*pixel++ = byteOf(MU::remap(color.alpha(), scalar(255.0)) / scalar(255.0),
 						  salt++);
 	}
 
 	return buff;
 }
 
-bool RenderProcess::writeLinearExr(const std::string &path) const
+bool RenderProcess::writeLinearNpy(std::ostream &out) const
+{
+	return m_properties && m_contactBuffer.writeNpy(out, m_properties->rx(), m_properties->ry());
+}
+
+bool RenderProcess::writeLinearNpy(const std::string &path) const
 {
 	if (!m_properties)
+		return false;
+	std::ofstream out(path, std::ios::binary);
+	if (!out || !writeLinearNpy(out))
+		return false;
+	out.close();
+	return out.good();
+}
+
+bool RenderProcess::writeLinearExr(const std::string &path)
+{
+	if (!m_properties || !applyDenoise())
 	{
 		return false;
 	}
@@ -914,23 +918,30 @@ bool RenderProcess::writeLinearExr(const std::string &path) const
 		return false;
 	}
 
-	std::vector<float> rgb(count * 3);
-	for (size_t i = 0; i < count; ++i)
+	// TinyEXR takes packed float RGB. Narrow only at this export boundary.
+	std::vector<float> rgb;
+	if (!m_denoise)
 	{
-		const Color &c = m_contactBuffer.m_pxs[i].m_color;
-		rgb[i * 3 + 0] = static_cast<float>(c.r());
-		rgb[i * 3 + 1] = static_cast<float>(c.g());
-		rgb[i * 3 + 2] = static_cast<float>(c.b());
+		rgb.resize(count * 3);
+		for (size_t i = 0; i < count; ++i)
+		{
+			const auto &c = m_contactBuffer.m_pxs[i].m_color;
+			rgb[3 * i] = static_cast<float>(c.r());
+			rgb[3 * i + 1] = static_cast<float>(c.g());
+			rgb[3 * i + 2] = static_cast<float>(c.b());
+		}
 	}
 
 	const char *error = nullptr;
-	const int status = SaveEXR(rgb.data(), width, height, 3, 0, path.c_str(), &error);
+	const auto &output = m_denoise ? m_filteredRgb : rgb;
+	const int status = SaveEXR(output.data(), width, height, 3, 0, path.c_str(), &error);
 	if (status != 0)
 	{
 		std::cerr << "Could not write " << path;
 		if (error != nullptr)
 		{
 			std::cerr << " (" << error << ")";
+			FreeEXRErrorMessage(error);
 		}
 		std::cerr << std::endl;
 		return false;

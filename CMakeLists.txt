@@ -15,6 +15,8 @@ set(VXR_SOURCES
 	source/TimeUtils.cpp
 	source/FileUtils.cpp
 	source/MathUtils.cpp
+	source/Ggx.cpp
+	source/Conductor.cpp
 	source/Mis.cpp
 	source/MisUnitTest.cpp
 	source/SkyDistribution.cpp
@@ -79,7 +81,6 @@ set(VXR_SOURCES
 	source/UnitTest.cpp
 	source/TriRef.cpp
 	source/TriangleMesh.cpp
-	source/ThreadPool.cpp
 	source/Stopwatch.cpp
 	source/Status.cpp
 	source/StandardShader.cpp
@@ -132,30 +133,24 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i686)$")
 	list(APPEND VXR_ARCH_FLAGS -msse2 -mssse3 -mfpmath=sse)
 endif()
 
-# CMake's Release config already passes -O3. -ffast-math keeps the old
-# qmake -Ofast behavior; Apple Clang 21 deprecates -Ofast itself.
-set(VXR_RELEASE_FLAGS -fomit-frame-pointer -ffast-math -march=native -mtune=native)
-list(APPEND VXR_RELEASE_FLAGS ${VXR_ARCH_FLAGS})
-
-target_compile_options(vxR PRIVATE
-	"$<$<CONFIG:Release>:${VXR_RELEASE_FLAGS}>"
-	"$<$<CONFIG:RelWithDebInfo>:${VXR_RELEASE_FLAGS}>"
-)
-
-# The differential tests look for NaN positions and compare hits, which -ffast-math
-# turns into undefined behaviour. The engine code they test is still built with it.
-# Camera and matrix math is the precision path; keep it off -ffast-math even
-# in Release so ray directions stay stable at 1e-9.
-set_source_files_properties(
-	source/AccelUnitTest.cpp
-	source/Camera.cpp
-	source/Matrix44.cpp
-	source/Mis.cpp
-	source/MisUnitTest.cpp
-	source/SkyDistribution.cpp
-	source/TransformUnitTest.cpp
-	PROPERTIES
-	COMPILE_OPTIONS "$<$<CONFIG:Release>:-fno-fast-math>;$<$<CONFIG:RelWithDebInfo>:-fno-fast-math>")
+# Keep the same binary64 semantics across the renderer and its tests, including
+# optimized builds. Reassociation would erase the compensation in radiance sums.
+if(MSVC)
+	target_compile_options(vxR PRIVATE /fp:strict)
+else()
+	set(VXR_RELEASE_FLAGS -fomit-frame-pointer -march=native -mtune=native ${VXR_ARCH_FLAGS})
+	target_compile_options(vxR PRIVATE
+		"$<$<CONFIG:Release>:${VXR_RELEASE_FLAGS}>"
+		"$<$<CONFIG:RelWithDebInfo>:${VXR_RELEASE_FLAGS}>"
+		-fno-fast-math -ffp-contract=off
+	)
+	if(APPLE)
+		# Darwin's combined sincos can round differently from the individual
+		# libm functions. Keep sampling angles consistent across build modes.
+		target_compile_options(vxR PRIVATE -fno-builtin-sin -fno-builtin-cos)
+	endif()
+	target_link_options(vxR PRIVATE -fno-fast-math)
+endif()
 
 include(CheckIPOSupported)
 check_ipo_supported(RESULT vxr_ipo_supported OUTPUT vxr_ipo_error)

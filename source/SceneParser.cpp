@@ -1,5 +1,7 @@
 #include "SceneParser.h"
 
+#include <limits>
+
 using namespace vxCore;
 
 #define COUT_PARSING 0
@@ -26,11 +28,9 @@ decltype(auto) SceneParser::getLine(std::ifstream &f, std::string &line) const
 
 Attribute SceneParser::parseAttribute(const std::string &txt)
 {
-// TODO: "attributeName1" won't be caputred due to the number 1. fix it.
 #if COUT_PARSING
 	std::cout << "\t\tParsing attribute: " << txt << std::endl;
 #endif
-	std::string line;
 	std::smatch base_match;
 
 	Attribute ret;
@@ -45,94 +45,31 @@ Attribute SceneParser::parseAttribute(const std::string &txt)
 				  << "(" << ret.second.asString() << ")" << std::endl;
 #endif
 	}
-
-	if (std::regex_match(txt, base_match, var_int))
+	else if (std::regex_match(txt, base_match, var_number))
 	{
 		ret.first = base_match[1].str();
-		auto intValue = std::stoi(base_match[5].str());
-		ret.second.setInt(intValue);
-#if COUT_PARSING
-		std::cout << " int (" << ret.first << ")="
-				  << "(" << ret.second.asInt() << ")" << std::endl;
-#endif
+		const auto number = base_match[5].str();
+		const scalar value = std::stod(number);
+		// Keep integer tokens for count fields. Never round light or material
+		// parameters through a single-precision intermediate.
+		if (number.find_first_of(".eE") == std::string::npos &&
+			value >= std::numeric_limits<int>::min() && value <= std::numeric_limits<int>::max())
+			ret.second.setInt(static_cast<int>(value));
+		else
+			ret.second.setScalar(value);
 	}
-
-	if (std::regex_match(txt, base_match, var_float))
+	else if (std::regex_match(txt, base_match, var_vector2))
 	{
 		ret.first = base_match[1].str();
-		auto floatValue = std::stof(base_match[5].str());
-		ret.second.setFloat(floatValue);
-#if COUT_PARSING
-		std::cout << " float (" << ret.first << ")="
-				  << "(" << ret.second.asFloat() << ")" << std::endl;
-#endif
+		ret.second.setVector2d(v2s(std::stod(base_match[5]), std::stod(base_match[7])));
 	}
-
-	if (std::regex_match(txt, base_match, var_int_int))
+	else if (std::regex_match(txt, base_match, var_vector3))
 	{
 		ret.first = base_match[1].str();
-		int intValue1, intValue2;
-		std::stringstream strValue;
-		strValue << base_match[5] << ' ' << base_match[7];
-
-		strValue >> intValue1 >> intValue2;
-		ret.second.setVector2d(v2s(intValue1, intValue2));
-#if COUT_PARSING
-		auto capt = ret.second.asVector2d();
-		std::cout << " v2 (" << ret.first << ")="
-				  << "(" << capt->x() << ", " << capt->y() << ")" << std::endl;
-#endif
+		ret.second.setVector3d(v3s(std::stod(base_match[5]), std::stod(base_match[7]),
+								  std::stod(base_match[9])));
 	}
-
-	if (std::regex_match(txt, base_match, var_int_int_int))
-	{
-		ret.first = base_match[1].str();
-		int intValue1, intValue2, intValue3;
-		std::stringstream strValue;
-		strValue << base_match[5] << ' ' << base_match[7] << ' ' << base_match[9];
-
-		strValue >> intValue1 >> intValue2 >> intValue3;
-		ret.second.setVector3d(v3s(intValue1, intValue2, intValue3));
-#if COUT_PARSING
-		auto capt = ret.second.asVector3d();
-		std::cout << " v3 (" << ret.first << ")="
-				  << "(" << capt->x() << ", " << capt->y() << ", " << capt->z()
-				  << ")" << std::endl;
-#endif
-	}
-
-	if (std::regex_match(txt, base_match, var_float_float))
-	{
-		ret.first = base_match[1].str();
-		auto floatValue1 = std::stod(base_match[5]);
-		auto floatValue2 = std::stod(base_match[7]);
-
-		ret.second.setVector2d(v2s(floatValue1, floatValue2));
-#if COUT_PARSING
-		auto capt = ret.second.asVector3d();
-		std::cout << " v2 (" << ret.first << ")="
-				  << "(" << capt->x() << ", " << capt->y() << ")" << std::endl;
-#endif
-	}
-
-	if (std::regex_match(txt, base_match, var_float_float_float))
-	{
-		ret.first = base_match[1].str();
-		auto floatValue1 = std::stod(base_match[5]);
-		auto floatValue2 = std::stod(base_match[7]);
-		auto floatValue3 = std::stod(base_match[9]);
-
-		ret.second.setVector3d(v3s(floatValue1, floatValue2, floatValue3));
-
-#if COUT_PARSING
-		auto capt = ret.second.asVector3d();
-		std::cout << " v3 (" << ret.first << ")="
-				  << "--------(" << capt->x() << ", " << capt->y() << ", "
-				  << capt->z() << ")" << std::endl;
-#endif
-	}
-
-	if (std::regex_match(txt, base_match, var_brakets))
+	else if (std::regex_match(txt, base_match, var_brakets))
 	{
 		ret.first = base_match[1].str();
 

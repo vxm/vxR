@@ -8,6 +8,7 @@
 #include "Cylinder.h"
 #include "Grid.h"
 #include "Ray.h"
+#include "TriangleMesh.h"
 
 using namespace vxCore;
 
@@ -43,12 +44,159 @@ int cast(Grid &grid, const Ray &ray, Collision &col)
 	return grid.throwRay(ray, col);
 }
 
+void testBevels()
+{
+	const auto original = Grid::traversal();
+	for (const auto mode : {Grid::Traversal::kAuto, Grid::Traversal::kReference})
+		for (const long density : {4, 16, 37})
+		{
+			Grid::setTraversal(mode);
+			Grid grid({0, 0, 0}, density);
+			grid.setResolution(density);
+			grid.setStuds(false);
+			grid.activate(1, 1, 1);
+			grid.updateCaches();
+			const auto c = grid.getVoxelPosition(1, 1, 1);
+			const Ray grazing(c + v3s(0.49, 2, 0.49), v3s::constMinusY);
+			if (!grid.hasCollision(grazing))
+				fail("sharp grid lost a corner");
+			grid.setBevelRadius(0.1);
+			Collision hit;
+			if (cast(grid, grazing, hit) || grid.hasCollision(grazing))
+				fail("rounded voxel casts a shadow outside its silhouette");
+			// The edge arc has radius .1 and centre (.4, .4) in XZ.
+			for (const scalar z : {2.0, 0.49})
+				if (!cast(grid, Ray(c + v3s(0.46, 0, z), v3s::constMinusZ), hit) ||
+					(hit.position() - c - v3s(0.46, 0, 0.48)).length() > 1e-12 ||
+					(hit.normal() - v3s(0.6, 0, 0.8)).length() > 1e-12)
+					fail("voxel bevel arc position or normal");
+			const auto diagonal = v3s(1, 1, 1).unit();
+			if (!cast(grid, Ray(c + diagonal * 2, diagonal.inverted()), hit) ||
+				(hit.position() - c - v3s(0.4, 0.4, 0.4) - diagonal * 0.1).length() > 1e-12 ||
+				(hit.normal() - diagonal).length() > 1e-12)
+				fail("rounded voxel corner did not meet the three edge arcs");
+			grid.setBevelRadius(10);
+			if (!cast(grid, Ray(c + diagonal * 2, diagonal.inverted()), hit) ||
+				(hit.position() - c - diagonal * 0.5).length() > 1e-12)
+				fail("maximum bevel should reduce one plain voxel to an inscribed sphere");
+			grid.setStuds(true);
+			grid.updateCaches();
+			const auto seat = Grid::kStudRadiusScale;
+			const auto edge = seat + std::sqrt((0.5 - seat) * (0.5 - seat) - (0.49 - seat) * (0.49 - seat));
+			if (!cast(grid, Ray(c + v3s(2, 0.49, 0), v3s::constMinusX), hit) ||
+				!near(hit.position().x() - c.x(), edge, 1e-12))
+				fail("an oversized bevel undercut the open base of a stud");
+			grid.setStuds(false);
+			grid.setBevelRadius(0.1);
+			grid.activate(2, 1, 1);
+			grid.updateCaches();
+			if (!cast(grid, Ray(c + v3s(0.49, 0, 2), v3s::constMinusZ), hit) ||
+				!near(hit.position().z() - c.z(), 0.5, 1e-12) || hit.normal() != v3s::constZ)
+				fail("bevel opened a gap between coplanar neighbours");
+		}
+	Grid::setTraversal(original);
+
+	Cylinder cylinder;
+	cylinder.setRadius(0.5);
+	cylinder.setHeight(1);
+	cylinder.setBevelRadius(0.1);
+	cylinder.updateBoundingBox();
+	Collision hit;
+	for (const auto &ray : {Ray({0.46, 2, 0}, v3s::constMinusY), Ray({0.46, 0, 0}, v3s::constY)})
+		if (!cylinder.throwRay(ray, hit) || (hit.position() - v3s(0.46, 0.48, 0)).length() > 1e-12 ||
+			(hit.normal() - v3s(0.6, 0.8, 0)).length() > 1e-12)
+			fail("rounded cylinder rim on entry or exit");
+	if (cylinder.hasCollision(Ray({0.49, 0.49, 2}, v3s::constMinusZ)))
+		fail("rounded cylinder kept a sharp shadow");
+	if (!Cylinder::intersectStanding(Ray({0.46, -1, 0}, v3s::constY), v3s::zero, 0.5, 1, hit, 0.1) ||
+		!near(hit.position().y(), 0.98, 1e-12))
+		fail("rounded stud lost its open bottom");
+}
+
+void testVoxelization()
+{
+	auto mesh = std::make_shared<TriangleMesh>();
+	mesh->open();
+	mesh->addVertexTransformed({0.1, 0.1, 4.5});
+	mesh->addVertexTransformed({9.8, 0.1, 4.5});
+	mesh->addVertexTransformed({0.1, 9.8, 4.5});
+	mesh->addTriangle(0, 1, 2).computeArea();
+	mesh->close();
+	Grid grid({5, 5, 5}, 10);
+	grid.setResolution(10);
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		grid.addGeometry(mesh);
+		if (!grid.active(3, 3, 4) || (grid.vxAt(3, 3, 4).byte() & 0x7f) != 15 ||
+			grid.active(8, 8, 4) || grid.active(3, 3, 5))
+			fail("mesh voxelization missed a face interior or filled its bounds");
+	}
+}
+
 } // namespace
 
 int GridUnitTest::testGrid()
 {
-	std::cout << "== voxel stud is a cylinder of the brick color\n";
+	std::cout << "== voxel coordinates, traversal and stud shading\n";
 	g_fails = 0;
+	testBevels();
+	testVoxelization();
+
+	{
+		Grid moved(v3s(-3, 2, 7), 1.0);
+		moved.setResolution(8);
+		moved.setSize(4.0);
+		for (long long i = 0; i < moved.getNumberOfVoxels(); ++i)
+		{
+			if (moved.indexAtPosition(moved.getVoxelPosition(i)) != i)
+			{
+				fail("voxel center does not round-trip on a translated grid");
+				break;
+			}
+		}
+
+		const v3s corner(-1, 4, 9);
+		const v3s face(-1, 1.25, 6.25);
+		if (moved.indexAtPosition(corner) != moved.index(7, 7, 7) ||
+			moved.indexAtPosition(face) != moved.index(7, 2, 2))
+		{
+			fail("a point on a maximum face wrapped to another row");
+		}
+
+		const v3s center = moved.getVoxelPosition(7, 2, 2);
+		const v3s outside = face + v3s::constX;
+		if (!moved.activate(face) || !moved.active(7, 2, 2) ||
+			!moved.active(center) || !moved.activeInRange(center) ||
+			moved.active(outside) || moved.activate(outside))
+		{
+			fail("world-space activation and lookup disagree");
+		}
+		VoxelInfo start{};
+		start.x = 7;
+		start.y = 2;
+		start.z = 1;
+		start.index = moved.index(start.x, start.y, start.z);
+		const auto next = moved.neighbourVoxel(start, {0, 0, 1});
+		const auto pastEdge = moved.neighbourVoxel(start, {1, 0, 0});
+		if (next.index != moved.index(7, 2, 2) || !next.data.active() ||
+			pastEdge.index != -1 || pastEdge.data.active())
+		{
+			fail("neighbour lookup used the wrong stride or crossed a grid edge");
+		}
+		const Ray hit(outside, v3s::constMinusX);
+		const Ray miss(outside + v3s::constZ, v3s::constMinusX);
+		// Writes invalidate occupancy. Direct queries must work even without
+		// a previous bounding-box test or an explicit cache rebuild.
+		if (!moved.hasCollision(hit) || moved.hasCollision(miss))
+		{
+			fail("uncached voxel occlusion");
+		}
+		moved.updateCaches();
+		if (!moved.hasCollision(hit) || moved.hasCollision(miss))
+		{
+			fail("cached voxel occlusion");
+		}
+	}
 
 	Grid grid(v3s::zero, scalar(1.0));
 	grid.setResolution(4);
@@ -99,6 +247,58 @@ int GridUnitTest::testGrid()
 		else
 		{
 			grid.setTraversal(Grid::Traversal::kReference);
+		}
+
+		{
+			Collision col;
+			col.setUV({0.01, 0.01});
+			const Ray inside(center, v3s::constMinusY);
+			if (grid.throwRay(inside, col) != 1 || !sameColor(col.color(), brick) ||
+				!near(col.u(), 0.5) || !near(col.v(), 0.5) || grid.curvatureMask(col, vs) != 0)
+			{
+				fail("a ray starting inside inherited a previous brick seam");
+			}
+		}
+
+		// Move across a stud and onto the top of the brick. Its upper lip
+		// faces out, its foot faces in, and the center of the cap is flat.
+		const auto topMask = [&](scalar offset) {
+			Collision col;
+			const Ray down({center.x() + offset, 2, center.z()}, v3s::constMinusY);
+			if (!cast(grid, down, col))
+				fail("missing stud or brick top");
+			return grid.curvatureMask(col, vs * 0.1);
+		};
+		if (topMask(0) != 0 || topMask(radius - vs * 0.01) < 0.95 ||
+			topMask(radius + vs * 0.01) > -0.95)
+			fail("stud curvature did not distinguish lip and foot");
+
+		for (long resolution : {4, 8})
+		{
+			// Keep the same world-space distance to an edge. Increasing the
+			// grid density must not widen or narrow a resolved band.
+			Grid wall({3, -1, 2}, 2);
+			wall.setResolution(resolution);
+			wall.activate(1, 1, 1);
+			const scalar half = 1.0 / resolution;
+			const v3s p = wall.getVoxelPosition(1, 1, 1);
+			const Ray ray(p + v3s(half - 0.025, 0, -2), v3s::constZ);
+			const auto mask = [&]() {
+				if (hierarchical)
+					wall.updateCaches();
+				Collision col;
+				if (!cast(wall, ray, col))
+					fail("missing voxel side");
+				return wall.curvatureMask(col, 0.05);
+			};
+			if (!near(mask(), 0.5, 1e-12))
+				fail("exposed grid edge");
+			wall.activate(2, 1, 1);
+			if (mask() != 0)
+				fail("coplanar brick join picked up curvature");
+			wall.activate(2, 1, 0);
+			if (!near(mask(), -0.5, 1e-12))
+				fail("recessed grid edge");
 		}
 
 		{
@@ -162,14 +362,14 @@ int GridUnitTest::testGrid()
 		}
 	};
 
-	// The reference marcher drops axis-aligned rays. The render uses the
-	// hierarchy, which is what this check exercises.
-	grid.setTraversal(Grid::Traversal::kAuto);
+	const auto saved = Grid::traversal();
+	check("reference", false);
 	check("hierarchy", true);
+	Grid::setTraversal(saved);
 
 	if (g_fails == 0)
 	{
-		std::cout << "  stud cylinder OK\n";
+		std::cout << "  voxel grid OK\n";
 	}
 	return g_fails;
 }

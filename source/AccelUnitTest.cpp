@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -24,6 +23,7 @@
 #include "BroadPhase.h"
 #include "Bvh.h"
 #include "CellMarcher.h"
+#include "Conductor.h"
 #include "Cylinder.h"
 #include "FileUtils.h"
 #include "GeoGrid.h"
@@ -31,9 +31,11 @@
 #include "ImageProperties.h"
 #include "Light.h"
 #include "MathUtils.h"
+#include "RenderProcess.h"
 #include "Sampler.h"
 #include "Scene.h"
 #include "SceneParser.h"
+#include "Shader.h"
 #include "Sphere.h"
 #include "TriangleMesh.h"
 
@@ -108,29 +110,24 @@ public:
 	}
 };
 
-bool nanBits(scalar v)
-{
-	std::uint64_t bits;
-	std::memcpy(&bits, &v, sizeof(bits));
-	return ((bits >> 52) & 0x7ffu) == 0x7ffu && (bits & 0xfffffffffffffull) != 0;
-}
-
 bool closeValue(scalar a, scalar b, scalar tol)
 {
-	if (nanBits(a) || nanBits(b))
+	if (std::isnan(a) || std::isnan(b))
 	{
-		return nanBits(a) && nanBits(b);
+		return std::isnan(a) && std::isnan(b);
 	}
 	return std::abs(a - b) <= tol;
 }
 
-/// v3s accessors return doubles from code built with -ffast-math, which tells
-/// the optimizer they are never NaN, so look at them through get().
 struct Comps
 {
 	scalar v[3];
 	explicit Comps(const v3s &p) { p.get(v[0], v[1], v[2]); }
-	bool anyNan() const { return nanBits(v[0]) || nanBits(v[1]) || nanBits(v[2]); }
+	bool finite() const
+	{
+		return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+	}
+	bool anyNan() const { return std::isnan(v[0]) || std::isnan(v[1]) || std::isnan(v[2]); }
 };
 
 bool closeVec(const v3s &a, const v3s &b, scalar tol)
@@ -154,7 +151,7 @@ struct Diff
 	std::size_t hits{0};
 	std::size_t hardMismatches{0}; // valid, geometry pointer or position
 	std::size_t softMismatches{0}; // normal, uv or color
-	std::size_t nanSkipped{0};     // hit with a NaN position, see compareHits
+	std::size_t invalidHits{0};    // non-finite positions or normals
 	std::size_t printed{0};
 	std::size_t softPrinted{0};
 };
@@ -167,8 +164,7 @@ const char *visionName(VisionType v)
 /// Compares two results of the same ray. Returns true when they agree on the
 /// things the renderer and the spec care about (valid, geometry, position).
 bool compareHits(const char *label, const RaySpec &spec, VisionType vision,
-				 const Collision &a, int ra, const Collision &b, int rb, Diff &diff,
-				 bool compareColor = true)
+				 const Collision &a, int ra, const Collision &b, int rb, Diff &diff)
 {
 	diff.casts++;
 	if (ra)
@@ -176,17 +172,16 @@ bool compareHits(const char *label, const RaySpec &spec, VisionType vision,
 		diff.hits++;
 	}
 
-	// A hit with a NaN position is garbage in, garbage out: Sphere::throwRay
-	// divides by the z component of the direction, so a ray with dz == 0
-	// gets NaN, and the comparison "closer than" has no meaning. Not compared.
-	if (ra && rb && (Comps(a.position()).anyNan() || Comps(b.position()).anyNan()))
-	{
-		diff.nanSkipped++;
-		return true;
-	}
-
+	const auto finiteHit = [](const Collision &c) {
+		return Comps(c.position()).finite() && Comps(c.normal()).finite();
+	};
 	std::string why;
-	if (ra != rb)
+	if ((ra && !finiteHit(a)) || (rb && !finiteHit(b)))
+	{
+		++diff.invalidHits;
+		why = "non-finite hit";
+	}
+	else if (ra != rb)
 	{
 		why = "return value differs";
 	}
@@ -215,10 +210,9 @@ bool compareHits(const char *label, const RaySpec &spec, VisionType vision,
 				soft += " normal";
 			if (!closeValue(a.u(), b.u(), 1e-9) || !closeValue(a.v(), b.v(), 1e-9))
 				soft += " uv";
-			if (compareColor &&
-				(!closeValue(a.color().r(), b.color().r(), 1e-9) ||
-				 !closeValue(a.color().g(), b.color().g(), 1e-9) ||
-				 !closeValue(a.color().b(), b.color().b(), 1e-9)))
+			if (!closeValue(a.color().r(), b.color().r(), 1e-9) ||
+				!closeValue(a.color().g(), b.color().g(), 1e-9) ||
+				!closeValue(a.color().b(), b.color().b(), 1e-9))
 				soft += " color";
 			if (!soft.empty())
 			{
@@ -261,7 +255,7 @@ void printDiffLine(const std::string &name, const Diff &d, double msA, double ms
 	std::cout << "  " << std::left << std::setw(30) << name << std::right
 			  << std::setw(8) << d.casts << " casts " << std::setw(8) << d.hits
 			  << " hits  mismatches " << d.hardMismatches << " (soft "
-			  << d.softMismatches << ", nan " << d.nanSkipped << ")   " << nameA
+			  << d.softMismatches << ", invalid " << d.invalidHits << ")   " << nameA
 			  << " " << std::fixed << std::setprecision(1) << msA << " ms, " << nameB
 			  << " " << msB << " ms" << std::defaultfloat << std::setprecision(6)
 			  << std::endl;
@@ -503,6 +497,55 @@ SyntheticScene makeSynthetic(Rng &rng)
 	return s;
 }
 
+int testAnalyticHits()
+{
+	std::cout << "== analytic hits on axis-parallel and inside rays\n";
+	int failures = 0;
+	Matrix44 transform;
+	const v3s center(3, -2, 5);
+	transform.setOrigin(center);
+	const Color tint(0.1, 0.7, 0.2, 1);
+	Sphere sphere;
+	Cylinder cylinder;
+	cylinder.setHeight(4);
+	for (ConvexGeometry *shape : std::array<ConvexGeometry *, 2>{&sphere, &cylinder})
+	{
+		shape->setTransform(transform);
+		shape->setColor(tint);
+		shape->updateBoundingBox();
+		const auto check = [&](v3s start, v3s direction, v3s point, v3s normal) {
+			const Ray ray(center + start, direction);
+			Collision hit;
+			if (!shape->throwRay(ray, hit) || !hit.isValid() ||
+				!closeVec(hit.position(), center + point, 1e-9) ||
+				!closeVec(hit.normal(), normal, 1e-9) ||
+				!closeValue(hit.color().g(), tint.g(), 1e-9) ||
+				!shape->hasCollision(ray) || !shape->throwRay(ray))
+			{
+				std::cout << "  FAIL analytic " << (shape == &sphere ? "sphere" : "cylinder")
+						  << " ray " << ray << " hit " << hit.position() << std::endl;
+				++failures;
+			}
+		};
+		const scalar halfHeight = shape == &sphere ? 0.5 : 2.0;
+		check({-3, 0, 0}, v3s::constX, {-0.5, 0, 0}, v3s::constMinusX);
+		check({0, 0, 0}, v3s::constX, {0.5, 0, 0}, v3s::constX);
+		check({0, 3, 0}, v3s::constMinusY, {0, halfHeight, 0}, v3s::constY);
+		check({0, -3, 0}, v3s::constY, {0, -halfHeight, 0}, v3s::constMinusY);
+		check({-3, 0, 0.5}, v3s::constX, {0, 0, 0.5}, v3s::constZ);
+		// Inside the bounding box in X and Z, outside the actual radius.
+		const Ray miss(center + v3s(0.45, -3, 0.45), v3s::constY);
+		Collision hit;
+		if (shape->throwRay(miss, hit) || hit.isValid() || shape->hasCollision(miss) ||
+			shape->throwRay(miss))
+		{
+			std::cout << "  FAIL analytic bounding-box corner treated as a hit\n";
+			++failures;
+		}
+	}
+	return failures;
+}
+
 int testSynthetic(std::size_t rayCount)
 {
 	std::cout << "== synthetic scene (spheres, ties, cylinders, grid, lights)\n";
@@ -701,26 +744,107 @@ struct SceneResult
 	Visible *geo;
 };
 
+int testGridLighting(Scene &scene, ImagePropertiesHandle &props,
+					 const std::vector<long> &expected, bool hdr)
+{
+	std::vector<long> actual;
+	for (const auto &grid : scene.grids())
+	{
+		actual.push_back(grid->resolution());
+		if (grid->numActiveVoxels() == 0)
+		{
+			std::cout << "  FAIL empty grid at resolution " << grid->resolution() << "\n";
+			return 1;
+		}
+		if (grid->resolution() == 88)
+		{
+			// The 6.4-unit roof has ten openings along each axis. One
+			// ray crosses a bar, the other passes through the opening.
+			const auto above = grid->position() + v3s(0.01, 4, 0.32);
+			if (!grid->hasCollision(Ray(above, v3s::constMinusY)) ||
+				grid->hasCollision(Ray(above + v3s(0.31, 0, 0), v3s::constMinusY)))
+			{
+				std::cout << "  FAIL voxelized canopy lost a bar or blocked an opening\n";
+				return 1;
+			}
+		}
+	}
+	std::sort(actual.begin(), actual.end());
+	if (hdr && scene.dome())
+		scene.dome()->prepareSky();
+	if (actual != expected || !scene.dome() || (hdr && scene.dome()->sky().empty()))
+	{
+		std::cout << "  FAIL grid densities or dome distribution missing\n";
+		return 1;
+	}
+
+	vxCompute::RenderProcess renderer(props, 4);
+	renderer.setScene(&scene);
+	renderer.setRayDepth(3);
+	renderer.setSeed(6191);
+	renderer.setDenoise(false);
+	std::string reference;
+	for (unsigned workers : {1u, 6u})
+	{
+		renderer.setNMaxThreads(workers);
+		std::ostringstream out;
+		if (renderer.execute() != Status::code::kSuccess || !renderer.writeLinearNpy(out) ||
+			(workers > 1 && reference != out.str()))
+		{
+			std::cout << "  FAIL mixed-density dome render or worker comparison\n";
+			return 1;
+		}
+		reference = out.str();
+	}
+	std::cout << "  mixed-density dome RGB64 matches with 1 and 6 workers\n";
+	return 0;
+}
+
 int testSceneFile(const std::string &file, std::size_t rayCount)
 {
 	const std::string path = std::string(VXR_SOURCE_DIR) + "/scenes/" + file;
+	const bool mixed = file == "ggx_bevel.vx" || file == "ggx_lattice.vx" ||
+					   file == "ggx_conductors.vx";
 	std::cout << "== scene " << file << "\n";
 	if (!std::ifstream(path).good())
 	{
-		std::cout << "  SKIPPED: scene file not found\n";
-		return 0;
+		std::cout << (mixed ? "  FAIL" : "  SKIPPED:") << " scene file not found\n";
+		return mixed ? 1 : 0;
 	}
 	const auto missing = missingInputs(path);
 	if (!missing.empty())
 	{
-		std::cout << "  SKIPPED: missing input " << missing.front() << "\n";
-		return 0;
+		std::cout << (mixed ? "  FAIL" : "  SKIPPED:") << " missing input " << missing.front() << "\n";
+		return mixed ? 1 : 0;
 	}
 
 	std::string scenePath = path;
 	FileUtils::path = FileUtils::removeLastFileOnRoute(scenePath);
 	auto parser = std::make_shared<SceneParser>(path);
 	parser->procesScene();
+	// The optional linear panorama replaces the bundled JPEG for both
+	// the visible background and the importance-sampled lighting map.
+	const auto *hdr = std::getenv("VXR_AT_HDR");
+	if (mixed && hdr && *hdr)
+	{
+		if (!std::filesystem::is_regular_file(hdr))
+		{
+			std::cout << "  FAIL missing VXR_AT_HDR file " << hdr << "\n";
+			return 1;
+		}
+		for (const auto &image : parser->getNodesByType("vxImage"))
+		{
+			auto attrs = image->attributes();
+			for (auto &[key, value] : attrs)
+			{
+				if (key == "imagePath")
+					value.setString(std::filesystem::absolute(hdr).string());
+				else if (key == "gamma")
+					value.setScalar(1);
+			}
+			image->setAttributes(attrs);
+		}
+	}
 
 	auto props = std::make_shared<ImageProperties>(64, 36);
 	// The scene build draws random numbers (Grid::createRandom).
@@ -729,6 +853,34 @@ int testSceneFile(const std::string &file, std::size_t rayCount)
 	scene.build(parser);
 
 	int failures = 0;
+	if (mixed)
+	{
+		std::vector<long> densities{18, 45};
+		if (file == "ggx_lattice.vx")
+			densities.push_back(88);
+		if (file == "ggx_conductors.vx")
+		{
+			densities = {8, 16, 32};
+			for (const auto *name : {"copper", "bronze", "gold"})
+			{
+				bool found = false;
+				for (const auto &node : parser->getNodesByType("vxShader"))
+				{
+					if (node->name() != std::string("sample_") + name)
+						continue;
+					const auto shader = std::static_pointer_cast<Shader>(node->node());
+					found = shader && shader->ggx() && shader->ggx()->metallic == 1 &&
+							shader->ggx()->conductor == Conductor::find(name);
+				}
+				if (!found)
+				{
+					std::cout << "  FAIL loading conductor " << name << "\n";
+					++failures;
+				}
+			}
+		}
+		failures += testGridLighting(scene, props, densities, hdr && *hdr);
+	}
 
 	// accel level, on the scene's own visibles
 	Bvh bvh;
@@ -1016,22 +1168,18 @@ int testGridCase(const GridCase &gc, std::size_t rayCount)
 	Diff diff;
 	double msRef = 0.0;
 	double msNew = 0.0;
-	std::size_t gated = 0;
-	std::size_t oracleNewRight = 0, oracleNewWrong = 0, oracleBothWrong = 0;
+	std::size_t oracleFailures = 0;
 	std::vector<long long> sortedActive;
 	const scalar voxelSize = box.xLength() / scalar(gc.res);
 	for (const auto &spec : rays)
 	{
 		const Ray ray(spec.origin, spec.dir, VisionType::kAll);
-		// What the scene does first: the legacy bounding box test leaves the
-		// entry point in the collision the grid starts from.
+		// Apply the same bounding box gate as the scene.
 		Collision seed;
 		if (!grid.testBoundingBox(ray, seed))
 		{
 			continue;
 		}
-		gated++;
-
 		Collision a = seed;
 		Collision b = seed;
 
@@ -1042,14 +1190,13 @@ int testGridCase(const GridCase &gc, std::size_t rayCount)
 		const int rb = grid.throwRay(ray, b);
 		msNew += msSince(s0);
 
-		// The color of a hit that starts inside a voxel depends on leftovers of
-		// the previous test on the thread (see Grid.cpp), so only compare it
-		// for rays from outside the grid.
-		if (!compareHits(name.c_str(), spec, VisionType::kAll, a, ra, b, rb, diff,
-						 !box.contains(spec.origin)))
+		const bool same = compareHits(name.c_str(), spec, VisionType::kAll,
+									  a, ra, b, rb, diff);
+		// Both paths share the brick/stud intersection. Check a sample
+		// independently even if the two walks agree, and diagnose the first
+		// few mismatches without scanning the entire grid for every failure.
+		if ((gc.res == 28 && diff.casts <= 64) || (!same && diff.hardMismatches <= 5))
 		{
-			// The reference marches with its own stepping rules and is known to
-			// lose a few rays: ask the brute force who is right.
 			if (sortedActive.empty())
 			{
 				sortedActive = active;
@@ -1065,13 +1212,7 @@ int testGridCase(const GridCase &gc, std::size_t rayCount)
 			};
 			const bool newOk = agrees(rb, b);
 			const bool refOk = agrees(ra, a);
-			if (newOk && !refOk)
-				oracleNewRight++;
-			else if (refOk && !newOk)
-				oracleNewWrong++;
-			else
-				oracleBothWrong++;
-			if (!newOk)
+			if ((!newOk || !refOk) && ++oracleFailures <= 5)
 			{
 				std::cout << "      oracle: nearest " << truth << ", hierarchy "
 						  << (newOk ? "agrees" : "DISAGREES") << ", reference "
@@ -1081,20 +1222,15 @@ int testGridCase(const GridCase &gc, std::size_t rayCount)
 	}
 	printDiffLine(name + " ref vs hier", diff, msRef, msNew, "reference",
 				  "hierarchy");
-	if (diff.hardMismatches)
-	{
-		std::cout << "    brute force verdict on the " << diff.hardMismatches
-				  << " differing rays: hierarchy right and reference wrong "
-				  << oracleNewRight << ", reference right and hierarchy wrong "
-				  << oracleNewWrong << ", both wrong " << oracleBothWrong << std::endl;
-	}
-	return (oracleNewWrong + oracleBothWrong) ? 1 : 0;
+	return (diff.hardMismatches || diff.softMismatches || oracleFailures) ? 1 : 0;
 }
 
 int testGrids(std::size_t rayCount)
 {
 	std::cout << "== voxel grid traversal, reference against hierarchy\n";
 	int failures = 0;
+	const auto saved = Grid::traversal();
+	Grid::setTraversal(Grid::Traversal::kAuto);
 	const GridCase cases[] = {
 		{28, 2, 60, 6},
 		{100, 2, 400, 10},
@@ -1105,6 +1241,7 @@ int testGrids(std::size_t rayCount)
 	{
 		failures += testGridCase(gc, rayCount);
 	}
+	Grid::setTraversal(saved);
 	return failures;
 }
 
@@ -1362,6 +1499,36 @@ int testMeshBvh()
 
 	const v3s n(-1, 0, 0);
 	const v2s uv(0.5, 0.5);
+
+	{
+		// A tilted shading normal can pass the front-face filter even when
+		// the ray is parallel to the triangle's geometric plane.
+		const v3s a(0, 0, 0), b(1, 0, 0), c(0, 1, 0);
+		const v3s tilted = v3s(-1, 0, 1).unit();
+		const v2s ta(0, 0), tb(1, 0), tc(0, 1);
+		TriRef triangle(a, b, c, tilted, tilted, tilted, ta, tb, tc);
+		triangle.computeArea();
+		const Ray parallel({-1, 0.2, 1.5}, v3s::constX);
+		const Ray behind({0.2, 0.3, -1}, v3s::constMinusZ);
+		const Ray through({0.2, 0.3, 1}, v3s::constMinusZ);
+		Collision hit;
+		if (triangle.throwRay(parallel, hit) || triangle.hasCollision(parallel) ||
+			triangle.throwRay(behind, hit) || triangle.hasCollision(behind))
+		{
+			fail("triangle accepted a parallel ray or a hit behind the origin");
+		}
+		if (!triangle.throwRay(through, hit) || !hit.isValid() ||
+			!triangle.hasCollision(through) || !closeVec(hit.position(), {0.2, 0.3, 0}, 1e-12) ||
+			!closeValue(hit.u(), 0.2, 1e-12) || !closeValue(hit.v(), 0.3, 1e-12))
+		{
+			fail("triangle hit and barycentric coordinates disagree");
+		}
+		TriRef degenerate(a, a, c, tilted, tilted, tilted, ta, tb, tc);
+		if (degenerate.computeArea() != 0 || degenerate.throwRay(through, hit))
+		{
+			fail("collapsed triangle must have zero area and no hit");
+		}
+	}
 
 	{
 		const char *env = std::getenv("VXR_MESH");
@@ -1774,6 +1941,7 @@ int AccelUnitTest::run()
 
 	const auto start = SteadyClock::now();
 	failures += testSlab(rayCount);
+	failures += testAnalyticHits();
 	failures += testSynthetic(rayCount);
 	failures += testDegenerateTrees(rayCount);
 	if (envInt("VXR_AT_SKIP_GRIDS", 0) == 0)
@@ -1786,7 +1954,8 @@ int AccelUnitTest::run()
 	if (envInt("VXR_AT_SKIP_SCENES", 0) == 0)
 	{
 		for (const auto *file : {"ab_grid.vx", "ab_prims.vx", "bg_statue.vx",
-								 "juan_kloofendal.vx"})
+								 "juan_kloofendal.vx", "ggx_bevel.vx", "ggx_lattice.vx",
+								 "ggx_conductors.vx"})
 		{
 			failures += testSceneFile(file, rayCount);
 		}

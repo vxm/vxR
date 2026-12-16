@@ -108,19 +108,18 @@ v2s Node::getVector2d(const std::string &attrName)
 	return v2s::zero;
 }
 
-// It will retrieve the matching vector3d attribute and will cast
-// it's values to a color to be returned.
 scalar Node::getScalar(const std::string &attrName)
 {
 	for (const auto &nodeAttr : m_attributes)
 	{
 		if (nodeAttr.first == attrName)
 		{
-			return nodeAttr.second.asScalar();
+			const auto &value = nodeAttr.second;
+			return value.valueType == ValueType::kInt ? scalar(value.asInt()) : value.asScalar();
 		}
 	}
 
-	std::cerr << "Node: Float attribute '" << attrName << "' not found in node"
+	std::cerr << "Node: Scalar attribute '" << attrName << "' not found in node"
 			  << std::endl;
 	return scalar(0.0);
 }

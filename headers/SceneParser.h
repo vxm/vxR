@@ -13,28 +13,15 @@
 using namespace std::string_literals;
 
 const std::string attributeNameEqSp = "((?:[a-z][A-z0-9]*))(\\s+)(=)(\\s+)"s;
-// rule descriptions
-const std::string floatReg{"([+-]?\\d*\\.\\d+)(?![-+0-9\\.])"s};
+// One numeric grammar for scalars and vectors, including scientific notation.
+const std::string numberReg{R"(([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?))"};
 const std::string spaceReg{"(\\s+)"s};
-const std::string intReg{"(\\d+)"s};
-
-// simple
 const std::regex var_string{attributeNameEqSp + "(\".*?\")"s};
-const std::regex var_int{attributeNameEqSp + "(\\d+)"s};
-const std::regex var_float{attributeNameEqSp + floatReg};
+const std::regex var_number{attributeNameEqSp + numberReg};
 const std::regex var_brakets{attributeNameEqSp + "(\\[.*?\\])"s};
-
-// complex numbers
-const std::regex var_float_float{attributeNameEqSp + floatReg + spaceReg +
-								 floatReg};
-
-const std::regex var_float_float_float{attributeNameEqSp + floatReg + spaceReg +
-									   floatReg + spaceReg + floatReg};
-
-const std::regex var_int_int{attributeNameEqSp + intReg + spaceReg + intReg};
-
-const std::regex var_int_int_int{attributeNameEqSp + intReg + spaceReg +
-								 intReg + spaceReg + intReg};
+const std::regex var_vector2{attributeNameEqSp + numberReg + spaceReg + numberReg};
+const std::regex var_vector3{attributeNameEqSp + numberReg + spaceReg + numberReg +
+							 spaceReg + numberReg};
 
 namespace vxCore
 {

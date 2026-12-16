@@ -1,16 +1,29 @@
 #include "ShaderUnitTest.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <iostream>
+#include <sstream>
 
 #include "Camera.h"
 #include "Collision.h"
 #include "Color.h"
+#include "CompensatedSum.h"
+#include "Conductor.h"
+#include "ContactBuffer.h"
+#include "Cylinder.h"
 #include "Denoise.h"
+#include "Ggx.h"
 #include "Light.h"
 #include "MathUtils.h"
 #include "Matrix44.h"
 #include "Ray.h"
+#include "RenderProcess.h"
+#include "SceneParser.h"
+#include "Sphere.h"
+#include "TriangleMesh.h"
 
 #include <string>
 #include <vector>
@@ -42,12 +55,804 @@ Collision hitAt(const v3s &pos, const v3s &n)
 	return col;
 }
 
+void testRadiancePrecision()
+{
+	// The next representable double after 1.0 rounds to 1.0 in binary32.
+	const scalar fine = std::nextafter(1.0, 2.0);
+	SceneParser parser("");
+	Node light;
+	light.addAttribute(parser.parseAttribute("intensity = 1.0000000000000002"));
+	light.addAttribute(parser.parseAttribute("color = 256 1.0000000000000002 1e-60"));
+	light.addAttribute(parser.parseAttribute("gain = 3"));
+	const Color tint = light.getColor("color");
+	if (light.getScalar("intensity") != fine || light.getScalar("gain") != 3 ||
+		tint.r() != 1 || tint.g() != fine / 256 || tint.b() != 1e-60 / 256)
+		fail("scene input lost binary64 light or color precision");
+
+	const auto signedRgb = (Color(-3, -5, 9, 1) + Color(1.0)) / Color(2, 4, 5, 2);
+	if (signedRgb.r() != -1 || signedRgb.g() != -1 || signedRgb.b() != 2)
+		fail("linear RGB addition or channel division changed sign or operand order");
+
+	// Three additions of 1 are each too small to change 2^54 on their own.
+	constexpr scalar bright = 0x1p54;
+	RadianceSum sum;
+	sum.add(Color(bright, 0, bright, 1));
+	for (int i = 0; i < 3; ++i)
+		sum.add(Color(1, fine, 1, 1));
+	sum.add(Color(0, 0, -bright, 1));
+	const auto result = sum.value();
+	if (result.r() != bright + 4 || result.g() != 3 * fine || result.b() != 3)
+		fail("radiance summation discarded low-order light contributions");
+
+	ContactBuffer buffer(2);
+	buffer.pixel(0) = Color(fine, 1e-60, 1e60, 1);
+	buffer.pixel(1) = Color(-0.25, bright, 0, 1);
+	std::ostringstream out;
+	if (!buffer.writeNpy(out, 2, 1))
+	{
+		fail("could not write RGB64 master");
+		return;
+	}
+	const auto file = out.str();
+	const scalar rgb[] = {fine, 1e-60, 1e60, -0.25, bright, 0};
+	if (file.size() < 10 || file.compare(0, 8, "\x93NUMPY\x01\x00", 8) != 0)
+	{
+		fail("invalid NPY prefix");
+		return;
+	}
+	const size_t offset = 10 + static_cast<unsigned char>(file[8]) +
+						  256 * static_cast<unsigned char>(file[9]);
+	if (file.size() != offset + sizeof(rgb) || file[offset - 1] != '\n' ||
+		file.find("f8") >= offset || file.find("(1, 2, 3)") >= offset ||
+		std::memcmp(file.data() + offset, rgb, sizeof(rgb)) != 0)
+		fail("RGB64 master changed channel values, order or array shape");
+}
+
+void testRenderWorkers(unsigned width, unsigned height)
+{
+	// With no geometry or lighting map, every primary ray visits the visible
+	// dome exactly once. A repeated pixel can have the right RGB but extra rays.
+	struct Sky : Image
+	{
+		mutable std::atomic<unsigned> visits{0};
+		Sky() : Image("") {}
+		Color compute(const Collision &hit) const override
+		{
+			visits.fetch_add(1, std::memory_order_relaxed);
+			return Color(1 + hit.u(), 1 + hit.v(), 1, 1);
+		}
+	};
+	struct TestScene : Scene
+	{
+		TestScene(const ImagePropertiesHandle &props, const ImageHandle &sky) : Scene(props)
+		{
+			setCamera(std::make_shared<Camera>(props));
+			m_domes.push_back(std::make_shared<Dome>(sky));
+		}
+	};
+
+	auto props = std::make_shared<ImageProperties>(width, height);
+	auto sky = std::make_shared<Sky>();
+	TestScene scene(props, sky);
+	vxCompute::RenderProcess renderer(props, 8);
+	renderer.setScene(&scene);
+	renderer.setSeed(6191);
+	std::string reference;
+	for (unsigned workers : {1u, 6u, 3u})
+	{
+		sky->visits = 0;
+		renderer.setNMaxThreads(workers);
+		renderer.setDenoise(workers > 1);
+		std::ostringstream out;
+		if (renderer.execute() != Status::code::kSuccess || !renderer.writeLinearNpy(out))
+		{
+			fail("worker test could not render the linear master");
+			return;
+		}
+		if (sky->visits != width * height * renderer.samples() || renderer.progress() != 100)
+			fail("workers skipped or duplicated samples or miscounted progress");
+		if (workers == 1)
+			reference = out.str();
+		else if (out.str() != reference)
+			fail("worker count changed a seeded binary64 render");
+	}
+}
+
+void testGgx()
+{
+	const v3s n = v3s::constY;
+	const Color base(0.8, 0.3, 0.1, 1);
+	const GgxBrdf glass({0.5, 0, 1.5}, Color(0.0), n, n);
+	const GgxBrdf metal({0.5, 1, 1.5}, base, n, n);
+	const auto spec = glass.evaluate(n);
+	const auto copper = metal.evaluate(n);
+	// alpha = 0.25, D(N) / 4 = 4/pi. Dielectric F0 is 4%, independent
+	// of the base pigment. A conductor has no diffuse term.
+	if (!near(spec.projected.r(), 0.04 * 4 / MU::PI) ||
+		!near(copper.projected.r(), 0.8 * 4 / MU::PI) ||
+		!near(copper.projected.b(), 0.1 * 4 / MU::PI) ||
+		!near(copper.pdf, 4 / MU::PI))
+		fail("GGX normal incidence reflectance or PDF");
+
+	const GgxBrdf smooth({0.15, 1, 1.5}, base, n, n);
+	const auto side = v3s(0.6, 0.8, 0);
+	if (!(smooth.evaluate(n).projected.r() > copper.projected.r() &&
+		  smooth.evaluate(side).projected.r() < metal.evaluate(side).projected.r()))
+		fail("lower GGX roughness did not narrow the highlight");
+
+	const GgxBrdf matched({0.5, 0, 1}, base, n, n);
+	if (!near(matched.evaluate(n).projected.r(), base.r() / MU::PI) ||
+		metal.evaluate(n.inverted()).pdf != 0 ||
+		metal.evaluate(v3s::constX).projected.r() != 0 ||
+		GgxBrdf({}, base, v3s::zero, n).valid())
+		fail("GGX matched IOR, invalid normal or hemisphere rejection");
+
+	const auto v = v3s(0.8, 0.6, 0);
+	const auto l = v3s(0, 0.8, -0.6);
+	const GgxMaterial mixed{0.65, 0.35, 1.46};
+	const GgxBrdf brdf(mixed, base, n, v);
+	const auto reverse = GgxBrdf(mixed, base, n.inverted(), l);
+	if (!near(brdf.evaluate(l).projected.r() / l.y(),
+			  reverse.evaluate(v).projected.r() / v.y()))
+		fail("GGX BRDF reciprocity or back face orientation");
+
+	for (scalar roughness : {0.0, 0.3, 1.0})
+	{
+		const auto grazing = v3s(1, 1e-9, 0).unit();
+		const GgxBrdf edge({roughness, 1, 1.5}, base, n, grazing);
+		const auto e = edge.evaluate(v3s(-1, 1e-9, 0).unit());
+		if (!(e.pdf > 0 && std::isfinite(e.pdf) && e.projected.r() > 0 &&
+			  std::isfinite(e.projected.r()) && e.projected.r() / e.pdf <= 1.000001))
+			fail("GGX grazing reflection is unbounded");
+	}
+
+	// Integrate PDF mass and reflected energy independently over equal
+	// solid angles. Visible facets can reflect below the horizon. Their
+	// probability must stay in the sample count as zero contributions.
+	scalar mass = 0, energy = 0, moment = 0;
+	constexpr int rows = 128, cols = 256;
+	for (int y = 0; y < rows; ++y)
+	{
+		const scalar c = (y + 0.5) / rows;
+		const scalar s = std::sqrt(1 - c * c);
+		for (int x = 0; x < cols; ++x)
+		{
+			const scalar phi = 2 * MU::PI * (x + 0.5) / cols;
+			const v3s dir(s * std::cos(phi), c, s * std::sin(phi));
+			const auto e = brdf.evaluate(dir);
+			mass += e.pdf;
+			moment += dir.x() * e.pdf;
+			energy += e.projected.r();
+		}
+	}
+	const scalar area = 2 * MU::PI / (rows * cols);
+	MU::seedRand(654, 812);
+	constexpr int count = 65536;
+	scalar accepted = 0, reflected = 0, offset = 0;
+	for (int i = 0; i < count; ++i)
+	{
+		const auto dir = brdf.sample().direction;
+		if (!near(dir.length(), 1))
+		{
+			fail("GGX sample is not a unit vector");
+			break;
+		}
+		if (dir.y() <= 0)
+			continue;
+		const auto e = brdf.evaluate(dir);
+		accepted += 1;
+		offset += dir.x();
+		reflected += e.projected.r() / e.pdf;
+	}
+	if (!(std::abs(accepted / count - mass * area) < 0.01 &&
+		  std::abs(offset / count - moment * area) < 0.01 &&
+		  std::abs(reflected / count - energy * area) < 0.01 &&
+		  energy * area > 0 && energy * area <= 1))
+		fail("GGX sampling disagrees with hemisphere integration");
+}
+
+void testGgxRoughness()
+{
+	const v3s p(0.03, -0.41, 0.77);
+	GgxMaterial mat{0.43, 1, 1.5};
+	if (mat.roughnessAt(p) != mat.roughness)
+		fail("roughness variation must be opt-in");
+
+	mat.roughnessScale = 0.08;
+	mat.roughnessVariation = 0.25;
+	mat.roughnessSeed = 11;
+	MU::seedRand(206, 31);
+	const scalar expectedDraw = MU::getRand();
+	MU::seedRand(206, 31);
+	const scalar local = mat.roughnessAt(p);
+	if (MU::getRand() != expectedDraw || mat.roughnessAt(p) != local)
+		fail("roughness field consumed a path sample or changed at a fixed point");
+
+	scalar low = 1, high = 0, sum = 0;
+	for (int i = -256; i < 256; ++i)
+	{
+		const scalar r = mat.roughnessAt(p + v3s(0.051, -0.039, 0.013) * i);
+		low = std::min(low, r);
+		high = std::max(high, r);
+		sum += r;
+	}
+	if (!(low >= mat.roughness - mat.roughnessVariation &&
+		  high <= mat.roughness + mat.roughnessVariation &&
+		  high - low > 0.1 && std::abs(sum / 512 - mat.roughness) < 0.025))
+		fail("roughness field lost its range or shifted the base finish");
+
+	auto endpoint = mat;
+	endpoint.roughness = local < mat.roughness ? 0 : 1;
+	if (endpoint.roughnessAt(p) != endpoint.roughness)
+		fail("roughness variation exceeded the physical range");
+
+	const v3s edge(-mat.roughnessScale, 0, 0);
+	const v3s dx(1e-9, 0, 0);
+	if (!near(mat.roughnessAt(edge - dx), mat.roughnessAt(edge + dx)))
+		fail("roughness discontinuity at a negative lattice boundary");
+
+	auto other = mat;
+	other.roughnessScale *= 2;
+	if (other.roughnessAt(p * 2) != local)
+		fail("roughness scale does not follow material units");
+	other = mat;
+	++other.roughnessSeed;
+	if (near(other.roughnessAt(p), local))
+		fail("roughness seed did not change the pattern");
+	other = mat;
+	other.roughnessOctaves = 1;
+	if (near(other.roughnessAt(p), local))
+		fail("roughness detail ignored the octave count");
+	other.roughnessScale = 0;
+	if (other.roughnessAt(p) != mat.roughness ||
+		mat.roughnessAt(v3s(1e30, 0, 0)) != mat.roughness)
+		fail("invalid roughness scale or oversized lattice coordinate");
+
+	// The same local alpha must govern evaluation, density and sampling.
+	const auto n = v3s::constY;
+	const GgxBrdf varied(mat, Color(1.0), n, n, p);
+	const GgxBrdf uniform({local, 1, 1.5}, Color(1.0), n, n);
+	MU::seedRand(8, 25);
+	const auto sample = varied.sample();
+	MU::seedRand(8, 25);
+	if (sample.direction != uniform.sample().direction ||
+		!near(varied.evaluate(n).pdf, uniform.evaluate(n).pdf) ||
+		!near(varied.evaluate(n).projected.r(), uniform.evaluate(n).projected.r()))
+		fail("GGX strategies used different local roughness values");
+
+	// Mesh import bakes vertex positions. The finish must follow the mesh
+	// through its import transform and any subsequent seating translation.
+	const Matrix44 transform{0, 0, -2, 0, 0, 3, 0, 0, 4, 0, 0, 0, 1, -2, 3, 1};
+	TriangleMesh mesh;
+	mesh.setTransform(transform);
+	mesh.open();
+	mesh.addVertexTransformed(p);
+	const v3s shift(0, 0.75, 0);
+	mesh.translate(shift);
+	if (!near(mat.roughnessAt(mesh.materialPosition(mesh.vertices().front())), local))
+		fail("roughness pattern moved relative to a transformed mesh");
+}
+
+void testGgxAlbedo()
+{
+	const v3s p(0.037, -0.415, 0.779);
+	const Color base(0.375, 0.25, 0.125, 1);
+	GgxMaterial mat;
+	if (mat.albedoAt(p, base).r() != base.r())
+		fail("albedo variation must be opt-in");
+
+	mat.albedoVariation = 0.75;
+	mat.albedoScale = 0.125;
+	mat.albedoSeed = 19;
+	MU::seedRand(11, 63);
+	const scalar draw = MU::getRand();
+	MU::seedRand(11, 63);
+	const Color local = mat.albedoAt(p, base);
+	if (MU::getRand() != draw || mat.albedoAt(p, base).r() != local.r() ||
+		local.r() == base.r())
+		fail("procedural albedo changed the sample stream or lost its pattern");
+
+	auto other = mat;
+	other.albedoScale *= 2;
+	if (other.albedoAt(p * 2, base).r() != local.r())
+		fail("albedo scale did not follow material coordinates");
+	other.albedoScale = 0;
+	if (other.albedoAt(p, base).r() != base.r() ||
+		mat.albedoAt(v3s(1e30, 0, 0), base).r() != base.r())
+		fail("invalid albedo coordinates must retain the surface color");
+	other = mat;
+	++other.albedoSeed;
+	if (other.albedoAt(p, base).r() == local.r())
+		fail("albedo seed did not select another pattern");
+
+	// A second pigment uses one linear mixing fraction across RGB. Check
+	// both the untouched regions and the patches across many noise cells.
+	other = mat;
+	other.albedoColor = Color(0.125, 0.75, 0.125, 1);
+	scalar low = 1, high = 0;
+	for (int i = -128; i < 128; ++i)
+	{
+		const auto q = p + v3s(0.051, -0.039, 0.013) * i;
+		const Color c = mat.albedoAt(q, Color(1, 0.5, 0.25, 1));
+		if (!(c.r() >= 0.25 && c.r() <= 1 && c.g() == c.r() * 0.5 && c.b() == c.r() * 0.25))
+			fail("albedo gain clipped a channel or shifted hue");
+		const auto pigment = other.albedoAt(q, base);
+		const scalar mix = (base.r() - pigment.r()) / 0.25;
+		if (!(mix >= 0 && mix <= mat.albedoVariation &&
+			  std::abs(pigment.g() - (base.g() + 0.5 * mix)) < 1e-15 && pigment.b() == base.b()))
+			fail("albedo pigment exceeded its range or mixed outside linear RGB");
+		low = std::min(low, mix);
+		high = std::max(high, mix);
+	}
+	if (low != 0 || high < 0.25)
+		fail("second pigment is missing or replaced the entire base");
+
+	other.albedoVariation = 1;
+	other.albedoOctaves = 1;
+	other.albedoColor = Color(1e-60, -0.25, 2, 1);
+	bool covered = false;
+	for (int i = 0; i < 256 && !covered; ++i)
+	{
+		const auto c = other.albedoAt(p + v3s(0.17, 0.23, 0.31) * i, base);
+		covered = c.r() == 1e-60 && c.g() == 0 && c.b() == 1;
+	}
+	if (!covered)
+		fail("full pigment coverage lost binary64 precision or reflectance bounds");
+
+	// Texturing a transformed mesh must be equivalent to setting the local
+	// color explicitly, for both dielectric diffuse and metal reflectance.
+	const Matrix44 transform{0, 0, -2, 0, 0, 3, 0, 0, 4, 0, 0, 0, 1, -2, 3, 1};
+	TriangleMesh mesh;
+	mesh.setTransform(transform);
+	mesh.open();
+	const auto n = v3s::constY;
+	for (scalar metal : {0.0, 1.0})
+	{
+		mat.metallic = metal;
+		const GgxBrdf varied(mat, base, n, n, transform.transformPoint(p), &mesh);
+		const GgxBrdf uniform({mat.roughness, metal, mat.ior}, local, n, n);
+		const auto a = varied.evaluate(n), b = uniform.evaluate(n);
+		if (std::abs(a.pdf - b.pdf) > 1e-12 ||
+			std::abs(a.projected.r() - b.projected.r()) > 1e-12 ||
+			std::abs(varied.albedo().g() - local.g()) > 1e-12 || varied.normal() != n)
+			fail("GGX evaluation or sampling density ignored the local albedo");
+	}
+}
+
+void testCurvature()
+{
+	const v3s n = v3s::constY;
+	const Color base(0.25, 0.5, 0.75, 1);
+	GgxMaterial mat{0.5, 0.5, 1.5};
+	mat.edgeColor = Color(0.75, 0.5, 0.25, 1);
+	mat.cavityColor = Color(0, 0.5, 1, 1);
+	mat.curvatureRoughness = 0.25;
+	mat.curvatureMetallic = 0.5;
+	if (mat.hasCurvature() || GgxBrdf(mat, base, n, n, {}, nullptr, 1).albedo().r() != 0.25)
+		fail("curvature must be opt-in");
+	mat.curvatureStrength = 0.5;
+	for (scalar sign : {-1.0, 0.0, 1.0})
+	{
+		const GgxBrdf varied(mat, base, n, n, {}, nullptr, sign);
+		const scalar red = sign > 0 ? 0.5 : sign < 0 ? 0.125 : 0.25;
+		const GgxBrdf uniform({0.5 - sign * 0.125, 0.5 + sign * 0.25, 1.5},
+							  Color(red, 0.5, 1 - red, 1), n, n);
+		const auto a = varied.evaluate(n), b = uniform.evaluate(n);
+		if (varied.albedo().r() != red || varied.albedo().b() != 1 - red ||
+			varied.normal() != n || a.pdf != b.pdf || a.projected.r() != b.projected.r())
+			fail("curvature tint, roughness, metallic or mixture PDF");
+	}
+	mat.curvatureVariation = 1;
+	MU::seedRand(11, 63);
+	const scalar draw = MU::getRand();
+	MU::seedRand(11, 63);
+	scalar low = 1, high = 0;
+	for (int i = 0; i < 64; ++i)
+	{
+		const v3s p(0.03 * i, 0.07, -0.13);
+		const auto a = GgxBrdf(mat, base, n, n, p, nullptr, 1).albedo().r();
+		const auto b = GgxBrdf(mat, base, n, n.inverted(), p, nullptr, 1).albedo().r();
+		if (a != b || !(a >= 0.25 && a <= 0.5))
+			fail("uneven wear changed with view or exceeded its mask");
+		low = std::min(low, a);
+		high = std::max(high, a);
+	}
+	if (MU::getRand() != draw || high - low < 0.1)
+		fail("uneven wear lost its pattern or advanced the sampler");
+	mat.curvatureScale = 0;
+	if (mat.hasCurvature() || GgxBrdf(mat, base, n, n, {}, nullptr, 1).albedo().r() != 0.25)
+		fail("nonpositive curvature scale");
+
+	Sphere ball;
+	ball.setRadius(2);
+	Cylinder cylinder;
+	cylinder.setRadius(1);
+	cylinder.setHeight(2);
+	if (ball.curvatureMask({}, 2) != 0.5 ||
+		cylinder.curvatureMask(hitAt({1, 0, 0}, v3s::constX), 0.5) != 0.2 ||
+		cylinder.curvatureMask(hitAt({0, 1, 0}, n), 0.5) != 0 ||
+		cylinder.curvatureMask(hitAt({0.75, 1, 0}, n), 0.5) != 0.5)
+		fail("sphere or cylinder curvature");
+}
+
+void testMeshCurvature()
+{
+	// Split every corner of an octahedron, as in PLYs with face normals.
+	// Its interpolated unit vertex normals give H = +/- 1 / radius.
+	for (bool reverse : {false, true})
+	{
+		auto props = std::make_shared<ImageProperties>(1, 1);
+		Scene scene(props, "bvh");
+		const auto mesh = scene.createGeometry("", Matrix44::identity44);
+		mesh->open();
+		for (int x : {-1, 1})
+			for (int y : {-1, 1})
+				for (int z : {-1, 1})
+				{
+					mesh->addVertexTransformed({2.0 * x, 0, 0});
+					const v3s b(0, 2.0 * y, 0), c(0, 0, 2.0 * z);
+					const bool swap = (x * y * z < 0) != reverse;
+					mesh->addVertexTransformed(swap ? c : b);
+					mesh->addVertexTransformed(swap ? b : c);
+				}
+		for (unsigned i = 0; i < 24; i += 3)
+			mesh->addTriangle(i, i + 1, i + 2).computeArea();
+		mesh->close();
+		mesh->setColor(Color(0.25));
+		const auto shader = scene.createShader();
+		GgxMaterial mat{0.5, 0, 1};
+		mat.curvatureStrength = 1;
+		mat.curvatureScale = 2;
+		mat.edgeColor = Color(0.75);
+		mat.cavityColor = Color(0.0);
+		shader->setGgx(mat);
+		mesh->setShader(shader);
+		scene.createAmbientLight()->setColor(Color(1.0));
+		scene.updateCache();
+		vxCompute::RenderProcess renderer(props, 1);
+		renderer.setScene(&scene);
+		const Ray ray({0.31, 0.43, 4}, v3s::constMinusZ);
+		Collision hit;
+		Color guide;
+		const auto lit = renderer.computeEnergyAndColor(ray, hit, 0, nullptr, &guide);
+		const scalar expected = reverse ? 0.125 : 0.5;
+		if (hit.m_geo != mesh.get() || std::abs(guide.r() - expected) > 1e-13 ||
+			std::abs(lit.r() - expected) > 1e-13 || hit.color().r() != 0.25)
+			fail("signed mesh curvature, GGX lighting or first-hit guide");
+	}
+}
+
+void testSmoothNormals()
+{
+	// A 90-degree fold with split vertices along the common edge. A third
+	// face touches only the origin and must never join either corner fan.
+	for (scalar angle : {0.0, 55.0, 90.0, 110.0})
+	{
+		TriangleMesh mesh;
+		mesh.setSmoothAngle(angle);
+		mesh.open();
+		for (const auto &p : {v3s::zero, v3s::constX, v3s::constY,
+							  v3s::constX, v3s::zero, v3s::constZ,
+							  v3s::zero, v3s::constMinusY, v3s::constMinusZ})
+			mesh.addVertexTransformed(p);
+		for (unsigned i = 0; i < 9; i += 3)
+			mesh.addTriangle(i, i + 1, i + 2).computeArea();
+		mesh.close();
+		const Ray ray({0.25, 0.25, 2}, v3s::constMinusZ);
+		Collision hit;
+		if (!mesh.testBoundingBox(ray, hit) || !mesh.throwRay(ray, hit))
+		{
+			fail("missed a triangle at a smooth fold");
+			continue;
+		}
+		const auto w = 0.75 / std::sqrt(2.0);
+		const auto expected = angle >= 90 ? v3s(0, w, 0.25 + w).unit() : v3s::constZ;
+		const auto *face = mesh.geometricNormal(hit);
+		if ((hit.normal() - expected).length() > 1e-12 ||
+			(angle > 0 && (!face || *face != v3s::constZ)))
+			fail("crease threshold, split edge or corner interpolation");
+		if (angle > 90)
+		{
+			const GgxBrdf brdf({0.3, 0, 1.5}, Color(0.6), hit.normal(), v3s::constZ,
+							   hit.position(), &mesh, 0, face);
+			const auto below = v3s(0, 1, -0.1).unit();
+			const auto offset = brdf.rayOrigin(hit.position()) - hit.position();
+			if (brdf.normal().dot(below) <= 0 || brdf.evaluate(below).pdf != 0 ||
+				offset.x() != 0 || offset.y() != 0 || !(offset.z() > 0 && offset.z() < 1e-6))
+				fail("smooth shading leaked through the geometric surface");
+		}
+	}
+}
+
+void testConductors()
+{
+	// Independent references from complex Snell transmission angles and
+	// 1 nm CIE/D65 integration. Retain out-of-gamut XYZ projections here.
+	struct Reference
+	{
+		const char *name;
+		Color headOn, at60, nearGrazing;
+	};
+	const Reference refs[] = {
+		{"copper", {0.931734308409580, 0.622648396089711, 0.522329695051053, 1},
+		 {0.922531771564605, 0.623040445374852, 0.532763991522600, 1},
+		 {0.959857399401766, 0.808541396090198, 0.766459693529761, 1}},
+		{"bronze", {0.946833545707287, 0.653406229502593, 0.485937416682012, 1},
+		 {0.934376723504126, 0.665551379906746, 0.519191098331037, 1},
+		 {0.962777599384502, 0.857566138873806, 0.798510419412126, 1}},
+		{"gold", {1.037587553714485, 0.728342774417231, 0.364584141680688, 1},
+		 {1.020091356424181, 0.737979197586854, 0.400923803765674, 1},
+		 {0.992208923399224, 0.892827633768900, 0.724225192649074, 1}},
+	};
+	auto close = [](const Color &a, const Color &b) {
+		return std::abs(a.r() - b.r()) < 1e-14 && std::abs(a.g() - b.g()) < 1e-14 &&
+			   std::abs(a.b() - b.b()) < 1e-14;
+	};
+	// For n = 2, k = 3, the normal-incidence power ratio is 10/18.
+	if (Conductor::find("unknown") || Conductor::fresnel(0, 2, 3) != 1 ||
+		std::abs(Conductor::fresnel(1, 2, 3) - 10.0 / 18) > 1e-15)
+		fail("conductor lookup or Fresnel limits");
+
+	const auto n = v3s::constY;
+	const v3s v(std::sqrt(0.75), 0.5, 0), l(-std::sqrt(0.75), 0.5, 0);
+	const Color base(0.1, 0.2, 0.3, 1);
+	for (const auto &ref : refs)
+	{
+		const auto *metal = Conductor::find(ref.name);
+		if (!metal || !close(metal->integrate(1), ref.headOn) ||
+			!close(metal->integrate(0.5), ref.at60) ||
+			!close(metal->integrate(0.1), ref.nearGrazing) ||
+			!close(metal->reflectance(0), Color(1)))
+		{
+			fail("measured D65 conductor reference");
+			continue;
+		}
+		for (int i = 0; i <= 1024; ++i)
+		{
+			const scalar c = i / 1024.0;
+			const auto direct = metal->integrate(c), fit = metal->reflectance(c);
+			auto valid = [](scalar value, scalar d) {
+				return value >= 0 && value <= 1 && std::abs(value - std::clamp(d, 0.0, 1.0)) < 1e-14;
+			};
+			if (!valid(fit.r(), direct.r()) || !valid(fit.g(), direct.g()) || !valid(fit.b(), direct.b()))
+			{
+				fail("angular conductor cache accuracy or energy bound");
+				break;
+			}
+		}
+
+		// A white RGB mirror supplies the common GGX D and G factors.
+		// Use a non-symmetric light to distinguish V.H from N.V.
+		GgxMaterial m{0.5, 1, 1.5};
+		const GgxBrdf white(m, Color(1), n, v);
+		m.conductor = metal;
+		const GgxBrdf bare(m, base, n, v);
+		const auto cosine = v.dot((n + v).unit());
+		if (!close(bare.evaluate(n).projected, white.evaluate(n).projected * metal->reflectance(cosine)) ||
+			!close(bare.evaluate(l).projected, white.evaluate(l).projected * metal->reflectance(0.5)) ||
+			!close(bare.albedo(), metal->reflectance(1)) ||
+			bare.evaluate(l).pdf != white.evaluate(l).pdf || !bare.sample().specular)
+			fail("measured GGX angle, albedo guide or specular sampling");
+
+		m.metallic = 0.4;
+		const auto pigment = GgxBrdf({0.5, 0, 1.5}, base, n, v).evaluate(n);
+		const auto mix = GgxBrdf(m, base, n, v).evaluate(n);
+		const auto reverse = GgxBrdf(m, base, n, n).evaluate(v);
+		if (!close(mix.projected, bare.evaluate(n).projected * 0.4 + pigment.projected * 0.6) ||
+			!close(mix.projected, reverse.projected / v.y()) || !(mix.pdf > 0))
+			fail("conductor coverage or reciprocity");
+		m.metallic = 0;
+		const auto dielectric = GgxBrdf(m, base, n, v).evaluate(n);
+		if (dielectric.pdf != pigment.pdf || !close(dielectric.projected, pigment.projected))
+			fail("zero conductor coverage changed dielectric response");
+	}
+}
+
+void testGgxBump()
+{
+	const v3s p(0.037, -0.415, 0.779);
+	const auto n = v3s::constY;
+	// Independently differentiate the scalar noise, including a negative cell.
+	v3s derivative;
+	MU::noise3(p.x(), p.y(), p.z(), 37, &derivative);
+	auto noise = [](const v3s &q) { return MU::noise3(q.x(), q.y(), q.z(), 37); };
+	for (const auto &axis : {v3s::constX, n, v3s::constZ})
+	{
+		const v3s d = axis * 1e-6;
+		if (!near(derivative.dot(axis), (noise(p + d) - noise(p - d)) / 2e-6))
+			fail("analytic noise gradient disagrees with finite differences");
+	}
+
+	GgxMaterial mat{0.43, 1, 1.5};
+	if (mat.bumpGradient(p) != v3s::zero)
+		fail("GGX bumps must be opt-in");
+	mat.bumpStrength = 0.08;
+	mat.bumpSeed = 31;
+	MU::seedRand(93, 11);
+	const auto draw = MU::getRand();
+	MU::seedRand(93, 11);
+	const v3s g = mat.bumpGradient(p);
+	if (g != mat.bumpGradient(p) || MU::getRand() != draw)
+		fail("bump pattern is unstable or consumed a path sample");
+
+	auto other = mat;
+	other.bumpScale *= 2;
+	if (other.bumpGradient(p * 2) != g)
+		fail("changing bump size changed the slope at the same material coordinate");
+	other = mat;
+	++other.bumpSeed;
+	if (other.bumpGradient(p) == g)
+		fail("bump seed did not change the pattern");
+	other = mat;
+	other.bumpOctaves = 1;
+	if (other.bumpGradient(p) == g)
+		fail("bump detail ignored the octave count");
+	other.bumpScale = 0;
+	if (other.bumpGradient(p) != v3s::zero || mat.bumpGradient(p * 1e30) != v3s::zero)
+		fail("invalid bump scale or oversized lattice coordinate");
+
+	const v3s slope(g.x(), 0, g.z());
+	const v3s expected = (n - slope).unit();
+	const GgxBrdf bumped(mat, Color(1.0), n, n, p);
+	if (!(slope.length() > 1e-4 && bumped.normal().distance(expected) < 1e-10 &&
+		  bumped.surfaceNormal() == n))
+		fail("bump projection changed the surface normal or used a nontangent gradient");
+	const GgxBrdf reference({mat.roughness, 1, 1.5}, Color(1.0), expected, n);
+	MU::seedRand(37, 92);
+	const auto sample = bumped.sample();
+	MU::seedRand(37, 92);
+	if (!near(sample.direction.distance(reference.sample().direction), 0) ||
+		!near(bumped.evaluate(n).pdf, reference.evaluate(n).pdf))
+		fail("GGX sampling and density disagree on the bumped shading normal");
+
+	// A light can be above the bump but below the supporting surface.
+	const auto below = (slope.inverted() - n * (0.5 * slope.dot(slope))).unit();
+	if (!(expected.dot(below) > 0 && bumped.evaluate(below).pdf == 0 &&
+		  bumped.evaluate(below).projected.r() == 0))
+		fail("bump admitted light through the underlying surface");
+	const auto grazing = (slope + n * 1e-9).unit();
+	const GgxBrdf edge(mat, Color(1.0), n, grazing, p);
+	if (!(edge.valid() && edge.normal().dot(grazing) > 0 && near(edge.normal().length(), 1)))
+		fail("bump normal flipped or vanished at grazing incidence");
+
+	const Matrix44 transform{0, 0, -2, 0, 0, 3, 0, 0, 4, 0, 0, 0, 1, -2, 3, 1};
+	TriangleMesh mesh;
+	mesh.setTransform(transform);
+	mesh.open();
+	const auto world = transform.transformNormal(n);
+	const GgxBrdf placed(mat, Color(1.0), world, world, transform.transformPoint(p), &mesh);
+	if (!(placed.normal().distance(transform.transformNormal(expected)) < 1e-9))
+		fail("bump tilt did not follow a rotated, nonuniformly scaled mesh");
+}
+
+void testGgxLighting()
+{
+	// A constant white dome makes the expected value independent of the
+	// scene assets. A unit conductor at alpha=1 and normal incidence has
+	// directional reflectance integral_0^1 x/(1+x) dx = 1 - log(2).
+	struct White : Image
+	{
+		White() : Image("") {}
+		Color compute(const Collision &) const override { return Color(1.0); }
+	};
+	struct TestScene : Scene
+	{
+		using Scene::Scene;
+		void addWhiteDome()
+		{
+			auto white = std::make_shared<White>();
+			m_domes.push_back(std::make_shared<Dome>(white));
+			dome()->setLightImage(white);
+		}
+	};
+	auto props = std::make_shared<ImageProperties>(1, 1);
+	TestScene scene(props);
+	const auto shader = scene.createShader();
+	shader->setGgx({1, 1, 1.5});
+	const auto floor = scene.createPlane(Plane::type::kY);
+	floor->setColor(Color(1.0));
+	floor->setShader(shader.get());
+	vxCompute::RenderProcess renderer(props, 1);
+	renderer.setScene(&scene);
+	const Ray ray(v3s(0, 0.1, 0), v3s::constMinusY);
+	Collision hit;
+	scene.addWhiteDome();
+	for (bool mis : {false, true})
+	{
+		renderer.setMis(mis);
+		MU::seedRand(11, 37);
+		scalar sum = 0;
+		constexpr int count = 32768;
+		for (int i = 0; i < count; ++i)
+			sum += renderer.computeEnergyAndColor(ray, hit, i % 2).r();
+		if (!(std::abs(sum / count - (1 - std::log(2.0))) < 0.008))
+			fail("GGX white furnace disagrees with the analytic result");
+	}
+
+	// With the sky obscured, only the point light should contribute.
+	auto ceiling = scene.createPlane(Plane::type::kY);
+	ceiling->setY(2);
+	auto light = scene.createPointLight();
+	light->setPosition(0, 1, 0);
+	light->setColor(Color(1.0));
+	light->setIntensity(4);
+	if (!near(renderer.computeEnergyAndColor(ray, hit, 0).r(), 1 / MU::PI))
+		fail("GGX direct light or blocker beyond the lamp");
+
+	// Move the camera and lamp together. Only the finish at the hit changes.
+	const GgxMaterial varied{0.43, 1, 1.5, 0.25, 0.08, 4, 11};
+	shader->setGgx(varied);
+	const v3s p(0.36, 0, -0.15);
+	const Ray offsetRay(p + v3s(0, 0.1, 0), v3s::constMinusY);
+	light->setPosition(p + v3s::constY);
+	const scalar r = varied.roughnessAt(p);
+	if (!near(renderer.computeEnergyAndColor(offsetRay, hit, 0).r(), 1 / (MU::PI * r * r * r * r)))
+		fail("GGX direct light did not use the roughness at the plane hit");
+
+	auto textured = varied;
+	textured.bumpStrength = 0.1;
+	shader->setGgx(textured);
+	const auto n = v3s::constY;
+	const GgxBrdf surface(textured, Color(1.0), n, n, p);
+	v3s guide;
+	const auto lit = renderer.computeEnergyAndColor(offsetRay, hit, 0, &guide);
+	if (!near(lit.r(), 4 * surface.evaluate(n).projected.r()) ||
+		!near(guide.distance(surface.normal()), 0) || hit.normal() != n || guide == n)
+		fail("bump direct light, denoiser guide or original hit normal");
+
+	ceiling->setY(0.5);
+	if (!near(renderer.computeEnergyAndColor(offsetRay, hit, 0).r(), 0))
+		fail("GGX point light ignored an occluder");
+
+	// Two parallel, index-matched diffuse surfaces have a deterministic
+	// bounce in constant ambient light. A dome PDF on that hit would dim it.
+	light->setIntensity(0);
+	scene.createAmbientLight()->setColor(Color(1.0));
+	shader->setGgx({0.5, 0, 1});
+	ceiling->setShader(shader.get());
+	floor->setColor(Color(0.5));
+	ceiling->setColor(Color(0.25));
+	for (bool mis : {false, true})
+	{
+		renderer.setMis(mis);
+		if (!near(renderer.computeEnergyAndColor(ray, hit, 0).r(), 0.5) ||
+			!near(renderer.computeEnergyAndColor(ray, hit, 1).r(), 0.625))
+			fail("GGX indirect light was lost or weighted against the dome");
+	}
+
+	// The guide carries unlit reflectance, even when a second bounce adds
+	// light. The original surface color and the other plane stay unchanged.
+	GgxMaterial pigment{0.5, 0, 1};
+	pigment.albedoVariation = 0.75;
+	const auto painted = scene.createShader();
+	painted->setGgx(pigment);
+	floor->setShader(painted.get());
+	const Color expected = pigment.albedoAt(p, Color(0.5));
+	Color albedo;
+	const auto bounced = renderer.computeEnergyAndColor(offsetRay, hit, 1, &guide, &albedo);
+	if (expected.r() == 0.5 || !near(albedo.r(), expected.r()) ||
+		!near(bounced.r(), 1.25 * expected.r()) || hit.color().r() != 0.5)
+		fail("GGX bounce, first-hit albedo guide or original color disagreed");
+}
+
 } // namespace
 
 int ShaderUnitTest::run()
 {
-	std::cout << "== shaders: color blend, reflection, unshadowed lights\n";
+	std::cout << "== shaders: color, reflection, GGX, white furnace, lights\n";
 	g_fails = 0;
+	testRadiancePrecision();
+	testRenderWorkers(2, 17);   // More workers than columns.
+	testRenderWorkers(67, 13);  // Partial final spans.
+	testGgx();
+	testConductors();
+	testGgxRoughness();
+	testGgxAlbedo();
+	testCurvature();
+	testMeshCurvature();
+	testSmoothNormals();
+	testGgxBump();
+	testGgxLighting();
 
 	{
 		const Color a(1, 0, 0, 0);

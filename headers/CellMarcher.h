@@ -9,11 +9,8 @@
 namespace vxCore
 {
 
-/// Amanatides–Woo DDA over a uniform axis-aligned grid whose resolution may
-/// differ per axis (GeoGrid). Grid.cpp has a cubic special case plus L1/L2
-/// occupancy skips; those stay in Grid. This is the shared step that GeoGrid
-/// uses. Do not switch Grid over to this header until that path is A/B'd on
-/// its own.
+/// Amanatides–Woo DDA for GeoGrid and Grid's uncached reference traversal.
+/// The accelerated voxel traversal in Grid.cpp also skips empty L1/L2 cells.
 struct CellMarcher
 {
 	long idx[3]{0, 0, 0};

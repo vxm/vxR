@@ -1,8 +1,13 @@
+#include <algorithm>
 #include <cerrno>
+#include <cctype>
 #include <cstdio>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <sstream>
+#include <stdexcept>
+#include <sys/wait.h>
 #include <thread>
 
 #include "AccelStructure.h"
@@ -26,11 +31,263 @@
 #include "renderPresset.h"
 #include "stb_image_write.h"
 
-static const std::string baseName("image.0000001.jpg");
 using namespace std::string_literals;
 using timePoint = std::chrono::time_point<std::chrono::system_clock>;
 using render = vxCompute::RenderProcess;
 using namespace vxCore;
+
+namespace
+{
+namespace fs = std::filesystem;
+
+std::string shellSingleQuote(const std::string &text)
+{
+	std::string quoted = "'";
+	for (char c : text)
+	{
+		if (c == '\'')
+		{
+			quoted += "'\\''";
+		}
+		else
+		{
+			quoted += c;
+		}
+	}
+	quoted += "'";
+	return quoted;
+}
+
+// Returns the command's stdout with the trailing newline removed.
+// status is the exit code, or -1 when the process could not be started.
+int runCommand(const std::string &command, std::string &output)
+{
+	output.clear();
+	FILE *pipe = popen(command.c_str(), "r");
+	if (pipe == nullptr)
+	{
+		return -1;
+	}
+	char buffer[512];
+	while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr)
+	{
+		output += buffer;
+	}
+	while (!output.empty() && (output.back() == '\n' || output.back() == '\r'))
+	{
+		output.pop_back();
+	}
+	const int status = pclose(pipe);
+	if (status == -1)
+	{
+		return -1;
+	}
+	if (WIFEXITED(status))
+	{
+		return WEXITSTATUS(status);
+	}
+	return -1;
+}
+
+std::string lastLine(std::string text)
+{
+	const auto nl = text.find_last_of('\n');
+	if (nl != std::string::npos)
+	{
+		text = text.substr(nl + 1);
+	}
+	while (!text.empty() &&
+		   (text.back() == '\r' || text.back() == ' ' || text.back() == '\t'))
+	{
+		text.pop_back();
+	}
+	return text;
+}
+
+// Absolute path of the shared git directory, from `startDir` or from the
+// process cwd when startDir is empty. Linked worktrees report the main
+// checkout's .git, not their own gitdir.
+std::string gitCommonDir(const std::string &startDir)
+{
+	const std::string prefix = startDir.empty()
+								   ? std::string("git ")
+								   : "git -C " + shellSingleQuote(startDir) + " ";
+	std::string output;
+	if (runCommand(prefix + "rev-parse --path-format=absolute --git-common-dir",
+				   output) != 0 ||
+		output.empty())
+	{
+		if (runCommand(prefix + "rev-parse --git-common-dir", output) != 0 ||
+			output.empty())
+		{
+			return {};
+		}
+		output = lastLine(output);
+		fs::path common(output);
+		if (common.is_relative())
+		{
+			std::string top;
+			if (runCommand(prefix + "rev-parse --show-toplevel", top) != 0 ||
+				top.empty())
+			{
+				return {};
+			}
+			common = fs::path(lastLine(top)) / common;
+		}
+		return common.lexically_normal().string();
+	}
+	return fs::path(lastLine(output)).lexically_normal().string();
+}
+
+std::string parentDirectory(const std::string &path)
+{
+	const auto slash = path.find_last_of('/');
+	if (slash == std::string::npos)
+	{
+		return {};
+	}
+	if (slash == 0)
+	{
+		return "/";
+	}
+	return path.substr(0, slash);
+}
+
+// Main worktree root: parent of `git rev-parse --git-common-dir`.
+// The cwd is tried first, then the scene file's directory, so a render
+// started in a linked worktree still lands in the shared checkout.
+fs::path mainWorktreeRoot(const std::string &scenePath)
+{
+	std::string common = gitCommonDir({});
+	if (common.empty())
+	{
+		const auto dir = parentDirectory(scenePath);
+		if (!dir.empty())
+		{
+			common = gitCommonDir(dir);
+		}
+	}
+	if (common.empty())
+	{
+		return {};
+	}
+	return fs::path(common).parent_path();
+}
+
+std::string sceneGroup(const std::string &scenePath)
+{
+	std::string stem = fs::path(scenePath).stem().string();
+	if (stem.empty() || stem == "." || stem == "..")
+	{
+		stem = "render";
+	}
+	return stem;
+}
+
+bool pathStaysUnder(const fs::path &path, const fs::path &root)
+{
+	const fs::path normalPath = path.lexically_normal();
+	const fs::path normalRoot = root.lexically_normal();
+	auto match = std::mismatch(normalRoot.begin(), normalRoot.end(),
+							   normalPath.begin(), normalPath.end());
+	return match.first == normalRoot.end();
+}
+
+bool outputTaken(const fs::path &display)
+{
+	return fs::exists(display) || fs::exists(fs::path(display).replace_extension(".exr")) ||
+		   fs::exists(fs::path(display).replace_extension(".npy"));
+}
+
+// images/<scene>/<scene>.jpg, then <scene>.0002.jpg, so a previous test stays.
+fs::path uniquifyOutput(const fs::path &desired)
+{
+	if (!outputTaken(desired))
+	{
+		return desired;
+	}
+	const auto parent = desired.parent_path();
+	const auto stem = desired.stem().string();
+	const auto ext = desired.extension().string();
+	for (int n = 2; n < 10000; ++n)
+	{
+		char suffix[16];
+		std::snprintf(suffix, sizeof(suffix), ".%04d", n);
+		const fs::path candidate = parent / (stem + suffix + ext);
+		if (!outputTaken(candidate))
+		{
+			return candidate;
+		}
+	}
+	const auto ticks =
+		std::chrono::system_clock::now().time_since_epoch().count();
+	return parent / (stem + "." + std::to_string(ticks) + ext);
+}
+
+bool ensureParentDir(const fs::path &file, std::string &error)
+{
+	std::error_code ec;
+	fs::create_directories(file.parent_path(), ec);
+	if (ec)
+	{
+		error = "Could not create " + file.parent_path().string() + ": " +
+				ec.message();
+		return false;
+	}
+	return true;
+}
+
+// Absolute --out is kept. A relative --out is placed under <main>/images/.
+// No --out writes images/<scene>/<scene>.jpg in the main checkout.
+std::string resolveRenderOutput(const std::string &requested,
+								const std::string &scenePath, std::string &error)
+{
+	if (!requested.empty() && requested.front() == '/')
+	{
+		const fs::path dest(requested);
+		if (!ensureParentDir(dest, error))
+		{
+			return {};
+		}
+		return dest.string();
+	}
+
+	const fs::path root = mainWorktreeRoot(scenePath);
+	if (root.empty())
+	{
+		error = "Could not resolve the main checkout "
+				"(git rev-parse --git-common-dir).";
+		return {};
+	}
+
+	const fs::path images = root / "images";
+	fs::path dest;
+	if (requested.empty())
+	{
+		const auto group = sceneGroup(scenePath);
+		dest = images / group / (group + ".jpg");
+	}
+	else
+	{
+		dest = images / requested;
+	}
+	dest = dest.lexically_normal();
+	if (!pathStaysUnder(dest, images))
+	{
+		error = "Relative output must stay under " + images.string();
+		return {};
+	}
+	if (!ensureParentDir(dest, error))
+	{
+		return {};
+	}
+	if (requested.empty())
+	{
+		dest = uniquifyOutput(dest);
+	}
+	return dest.string();
+}
+} // namespace
 
 // Options of the render mode (-r). They can go anywhere on the command line.
 struct RunOptions
@@ -290,7 +547,15 @@ int executeRenderProcess(int argc, char *argv[])
 			{
 				ScopedPhase buildPhase(Phase::kSceneBuild);
 				m_scene = std::make_shared<Scene>(renderProperties, opt.accel);
-				m_scene->build(sceneParser);
+				try
+				{
+					m_scene->build(sceneParser);
+				}
+				catch (const std::invalid_argument &error)
+				{
+					std::cerr << "Invalid scene parameter: " << error.what() << std::endl;
+					return 1;
+				}
 			}
 			else
 			{
@@ -326,7 +591,6 @@ int executeRenderProcess(int argc, char *argv[])
 			}
 			PerfStats::setPhase(Phase::kRenderWall, rp.renderSeconds());
 			{
-				// RenderProcess::execute leaves cout at precision 2.
 				char seconds[32];
 				snprintf(seconds, sizeof(seconds), "%.4f", rp.renderSeconds());
 				std::cout << "\t\tRender time, threads only: " << seconds << " s"
@@ -336,10 +600,34 @@ int executeRenderProcess(int argc, char *argv[])
 			std::cout << "\t\tFinished render : " << TimeUtils::decorateTime(start, 2)
 					  << std::endl;
 
-			// generates an image buffer and fills it
-			// with the render results. Buffer properties
-			// are based on ImageProperties stored in the
-			// render process object.
+			std::string pathError;
+			const auto fileName = resolveRenderOutput(opt.out, scenePath, pathError);
+			if (fileName.empty())
+			{
+				std::cerr << pathError << std::endl;
+				return 1;
+			}
+			auto ext = fs::path(fileName).extension().string();
+			std::transform(ext.begin(), ext.end(), ext.begin(),
+						   [](unsigned char c) { return std::tolower(c); });
+			if (ext == ".npy" || ext == ".exr")
+			{
+				std::cerr << "Use a display filename for --out (.jpg or .png). "
+							 "The .npy and .exr are written automatically.\n";
+				return 1;
+			}
+
+			// Preserve the original radiance before invoking any float-only codec or filter.
+			const auto npyName = fs::path(fileName).replace_extension(".npy").string();
+			{
+				ScopedPhase encodePhase(Phase::kImageEncode);
+				if (!rp.writeLinearNpy(npyName))
+				{
+					std::cerr << "Could not write RGB64 master " << npyName << std::endl;
+					return 1;
+				}
+				std::cout << "\t\tLinear RGB (64 bits per channel) " << npyName << std::endl;
+			}
 			const unsigned char *bff = nullptr;
 			{
 				ScopedPhase convertPhase(Phase::kImageConvert);
@@ -349,38 +637,21 @@ int executeRenderProcess(int argc, char *argv[])
 			std::cout << "\t\tEnded creation of the image: "
 					  << TimeUtils::decorateTime(start, 2) << std::endl;
 
-			// storing an image from the buffer obtained.
-			if (bff != nullptr)
+			if (!bff)
+				return 1;
 			{
-				std::string fileName =
-					opt.out.empty() ? FileUtils::makeUnique(baseName, 0.0) : opt.out;
-
-				auto swapExtension = [](const std::string &path, const char *ext) {
-					const auto slash = path.find_last_of('/');
-					const auto dot = path.find_last_of('.');
-					if (dot == std::string::npos ||
-						(slash != std::string::npos && dot < slash))
-					{
-						return path + ext;
-					}
-					return path.substr(0, dot) + ext;
-				};
-				const auto exrName = swapExtension(fileName, ".exr");
+				const auto exrName = fs::path(fileName).replace_extension(".exr").string();
 				{
 					ScopedPhase encodePhase(Phase::kImageEncode);
-					if (rp.writeLinearExr(exrName))
-					{
-						std::cout << "\t\tLinear plate :"s << exrName << std::endl;
-					}
+					if (!rp.writeLinearExr(exrName))
+						return 1;
+					std::cout << "\t\tLinear float32 EXR " << exrName << std::endl;
 				}
 
 				std::cout << "Opening file: "s << fileName << " to write."s
 						  << std::endl;
 
-				const auto lower = fileName.size() >= 4
-									   ? fileName.substr(fileName.size() - 4)
-									   : std::string();
-				const bool asPng = lower == ".png";
+				const bool asPng = ext == ".png";
 				int written = 0;
 				{
 					ScopedPhase encodePhase(Phase::kImageEncode);
@@ -494,13 +765,17 @@ int printHelp()
 			  << "\t   --threads <n>       render threads (default: min(cores, 6))" << std::endl
 			  << "\t   --res <W>x<H>       override scene resolution" << std::endl
 			  << "\t   --samples <n>       override scene pixelSamples" << std::endl
-			  << "\t   --out <file>       display image, .jpg or .png (default: image.NNNNNNN.jpg)." << std::endl
-			  << "\t                     A linear .exr is written beside it." << std::endl
+			  << "\t   --out <file>       display image, .jpg or .png." << std::endl
+			  << "\t                     An absolute path is used as given. A relative" << std::endl
+			  << "\t                     path is written under the main checkout's images/." << std::endl
+			  << "\t                     Default: images/<scene>/<scene>.jpg" << std::endl
+			  << "\t                     (.0002 suffix when that file already exists)." << std::endl
+			  << "\t                     Also writes raw float64 RGB .npy and float32 .exr." << std::endl
 			  << "\t   --stats             print counters, timings and sanity checks" << std::endl
 			  << "\t   --stats-out <file>  write them as JSON (implies --stats)" << std::endl
 			  << "\t   --quiet             skip the per ray debug print" << std::endl
-			  << "\t   --no-denoise        keep the sampled plate unfiltered" << std::endl
-			  << "\t   --no-mis            unweighted GI plus the E*N·L sun" << std::endl
+			  << "\t   --no-denoise        skip filtering EXR and display (NPY is always raw)" << std::endl
+			  << "\t   --no-mis            BRDF-only dome sampling for GGX, legacy GI and sun otherwise" << std::endl
 			  << "\t env VXR_MESH=bvh      per-mesh triangle BVH (closest-hit, default)"
 			  << std::endl
 			  << "\t env VXR_MESH=csr      CSR GeoGrid + DDA"
@@ -513,7 +788,6 @@ int printHelp()
 
 int main(int argc, char *argv[])
 {
-	MU::fillRand();
 	auto program(0u);
 	bool optionSeen{false};
 	int exitCode{0};

@@ -15,6 +15,7 @@ class Sphere final : public ConvexGeometry
 
 public:
 	Sphere() = default;
+	scalar curvatureMask(const Collision &, scalar scale) const override;
 
 	///
 	/// \brief radius
@@ -42,7 +43,7 @@ public:
 	/// \param ray
 	/// \param collide
 	/// \return
-	/// Near intersection. Returns 1 on a hit.
+	/// Nearest forward intersection, including the exit from inside.
 	virtual int throwRay(const Ray &ray, Collision &collide) const override;
 	///
 	/// \brief hasCollision

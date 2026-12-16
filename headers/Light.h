@@ -14,6 +14,7 @@ namespace vxCore
 {
 
 class Scene;
+class GgxBrdf;
 
 class Light : public Visible
 {
@@ -42,6 +43,10 @@ protected:
 	/// \brief m_scene
 	///
 	Scene *m_scene = nullptr;
+
+	/// Evaluate a sampled light direction at an opaque GGX surface.
+	Color directSample(const Collision &hit, const GgxBrdf &brdf,
+					   const v3s &toLight, bool directional = false) const;
 
 public:
 	///
@@ -124,8 +129,8 @@ public:
 	/// \param collision
 	/// \return
 	///
-	virtual Color acummulationLight(const Ray &,
-									const Collision &collision) const = 0;
+	virtual Color acummulationLight(const Ray &, const Collision &,
+							const GgxBrdf *brdf = nullptr) const = 0;
 	///
 	/// \brief radius
 	/// \return
@@ -250,8 +255,8 @@ public:
 public:
 	virtual v3s getLightRay(const v3s &) const override;
 	virtual scalar lightRatio(const Ray &, const v3s &) const override;
-	virtual Color acummulationLight(const Ray &,
-									const Collision &) const override;
+	virtual Color acummulationLight(const Ray &, const Collision &,
+							const GgxBrdf *brdf = nullptr) const override;
 };
 
 class PointLight final : public Light
@@ -282,8 +287,8 @@ public:
 	/// \param collision
 	/// \return
 	///
-	Color acummulationLight(const Ray &,
-							const Collision &collision) const override;
+	Color acummulationLight(const Ray &, const Collision &,
+							const GgxBrdf *brdf = nullptr) const override;
 	///
 	/// \brief set
 	/// \param orientation
@@ -342,8 +347,8 @@ public:
 	/// \param collision
 	/// \return
 	///
-	Color acummulationLight(const Ray &,
-							const Collision &collision) const override;
+	Color acummulationLight(const Ray &, const Collision &,
+							const GgxBrdf *brdf = nullptr) const override;
 	///
 	/// \brief set
 	/// \param orientation
@@ -406,8 +411,8 @@ public:
 	/// \param collision
 	/// \return
 	///
-	Color acummulationLight(const Ray &,
-							const Collision &collision) const override;
+	Color acummulationLight(const Ray &, const Collision &,
+							const GgxBrdf *brdf = nullptr) const override;
 	///
 	/// \brief set
 	/// \param orientation
@@ -457,8 +462,8 @@ public:
 	/// \param collision
 	/// \return
 	///
-	Color acummulationLight(const Ray &,
-							const Collision &collision) const override;
+	Color acummulationLight(const Ray &, const Collision &,
+							const GgxBrdf *brdf = nullptr) const override;
 	///
 	/// \brief set
 	/// \param orientation
@@ -526,8 +531,8 @@ public:
 	/// \param collision
 	/// \return
 	///
-	Color acummulationLight(const Ray &,
-							const Collision &collision) const override;
+	Color acummulationLight(const Ray &, const Collision &,
+							const GgxBrdf *brdf = nullptr) const override;
 	///
 	/// \brief gain
 	/// \return
@@ -588,7 +593,8 @@ public:
 	/// \brief acummulationLight
 	/// \return
 	///
-	Color acummulationLight(const Ray &, const Collision &) const override;
+	Color acummulationLight(const Ray &, const Collision &,
+							const GgxBrdf *brdf = nullptr) const override;
 
 	// renderable interface
 	virtual bool throwRay(const Ray &) const override { return false; }
@@ -622,8 +628,8 @@ public:
 	/// \param collision
 	/// \return
 	///
-	Color acummulationLight(const Ray &,
-							const Collision &collision) const override;
+	Color acummulationLight(const Ray &, const Collision &,
+							const GgxBrdf *brdf = nullptr) const override;
 	///
 	/// \brief minX
 	/// \return

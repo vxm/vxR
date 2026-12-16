@@ -6,7 +6,7 @@ ImageData::ImageData(ImagePropertiesHandle &prop) { m_prop = prop; }
 
 bool ImageData::hasData() const
 {
-	return m_pc != nullptr || m_hdr != nullptr;
+	return m_pc != nullptr || !m_hdr.empty();
 }
 
 void ImageData::setProperties(ImagePropertiesHandle &prop) { m_prop = prop; }
@@ -27,23 +27,12 @@ unsigned char *ImageData::get(const v2s &coords) const
 	return m_pc.get() + dist;
 }
 
-void ImageData::adoptFloatRGBA(float *pixels) { m_hdr.reset(pixels); }
-
-std::array<double, 4> ImageData::sample(const v2s &coords) const
+std::array<scalar, 4> ImageData::sample(const v2s &coords) const
 {
 	const unsigned int channels = m_prop->numChannels();
 	const unsigned int rx = m_prop->rx();
 	const unsigned int ry = m_prop->ry();
 	if (channels == 0 || rx == 0 || ry == 0)
-	{
-		return {0.0, 0.0, 0.0, 1.0};
-	}
-
-	// numElements() is a 32-bit product and overflows on large HDRIs.
-	const unsigned long numElements = static_cast<unsigned long>(rx) *
-									  static_cast<unsigned long>(ry) *
-									  static_cast<unsigned long>(channels);
-	if (numElements < channels)
 	{
 		return {0.0, 0.0, 0.0, 1.0};
 	}
@@ -81,11 +70,17 @@ std::array<double, 4> ImageData::sample(const v2s &coords) const
 		y = static_cast<unsigned long>(ry - 1);
 	}
 
-	unsigned long dist = (x + y * static_cast<unsigned long>(rx)) * channels;
+	return texel(x, y);
+}
 
-	if (m_hdr)
+std::array<scalar, 4> ImageData::texel(unsigned x, unsigned y) const
+{
+	const auto channels = m_prop->numChannels();
+	const size_t dist = (x + size_t(y) * m_prop->rx()) * channels;
+
+	if (!m_hdr.empty())
 	{
-		const float *px = m_hdr.get() + dist;
+		const scalar *px = m_hdr.data() + dist;
 		return {px[0], px[1], px[2], channels > 3 ? px[3] : 1.0};
 	}
 
@@ -96,10 +91,6 @@ std::array<double, 4> ImageData::sample(const v2s &coords) const
 
 unsigned char *ImageData::initialise()
 {
-	static_assert(sizeof(float) == 4, "float is no 32bits");
-	static_assert(sizeof(double) == 8, "double is no 64bits");
-	static_assert(sizeof(unsigned char) == 1, "unsigned char is no 8bits");
-
 	size_t numElements = m_prop->numElements();
 	switch (m_prop->format())
 	{

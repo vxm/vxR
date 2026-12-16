@@ -64,6 +64,9 @@ public:
 	{
 		return m_pxs[idx].m_color;
 	}
+
+	/// Write the original linear RGB samples without a precision conversion.
+	bool writeNpy(std::ostream &out, unsigned width, unsigned height) const;
 	
 	std::vector<Hit>* getHits()
 	{

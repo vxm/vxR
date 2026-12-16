@@ -109,8 +109,7 @@ public:
 ///
 /// Components of the direction smaller than 1e-12 are given a finite inverse of
 /// +-1e12 (the sign of the component, + for zero) instead of +-infinity, so the
-/// slab arithmetic never produces inf or NaN. That matters because the
-/// renderer builds with -ffast-math, where tests on inf/NaN are unreliable.
+/// slab arithmetic avoids 0 * infinity when the ray starts on a face.
 ///
 /// Copy only the numbers it needs. It does not hold a reference to the Ray.
 struct RayInv

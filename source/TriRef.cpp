@@ -1,6 +1,8 @@
 #include "TriRef.h"
-#include "MathUtils.h"
 #include "PerfStats.h"
+
+#include <cmath>
+#include <limits>
 
 using namespace vxCore;
 
@@ -15,15 +17,13 @@ vxCore::TriRef::TriRef(const v3s &a, const v3s &b, const v3s &c, const v3s &in1,
 TriRef::TriRef(TriRef &&other)
 	: p1(other.p1), p2(other.p2), p3(other.p3), n1(other.n1), n2(other.n2),
 	  n3(other.n3), uv1(other.uv1), uv2(other.uv2), uv3(other.uv3),
-	  ah(other.ah), m_c_h1(other.m_c_h1), m_c_h2(other.m_c_h2)
+	  ah(other.ah)
 {
 }
 
 scalar &TriRef::computeArea()
 {
-	m_c_h1 = fabs(MU::distanceToLine(p1, p2, p3));
-	m_c_h2 = fabs(MU::distanceToLine(p2, p3, p1));
-	ah = (p1.distance(p2) * m_c_h1) / scalar(2.0);
+	ah = (p2 - p1).cross(p3 - p1).length() * 0.5;
 	return ah;
 }
 
@@ -33,78 +33,56 @@ scalar &TriRef::area() { return ah; }
 
 v3s TriRef::normal() const { return n1; }
 
-bool TriRef::throwRay(const Ray &ray) const { return hasCollision(ray) == 1; }
+bool TriRef::throwRay(const Ray &ray) const { return hasCollision(ray); }
 
 int TriRef::throwRay(const Ray &ray, Collision &collide) const
 {
 	PERF_COUNT(kTriTest);
-	if (!n1.follows(ray.direction()))
+	collide.setValid(false);
+	const v3s d = ray.direction();
+	if (!n1.follows(d))
 	{
 		PERF_COUNT(kTriBackfaceReject);
 		return 0;
 	}
 
-	const scalar threshold = -0.0000001;
-	const auto &p = MU::rectAndPlane(ray, p1, p2, p3);
-
-	auto ta = area();
-
-	ta -= MU::area(p1, p2, p);
-
-	if (ta < threshold)
+	// Möller–Trumbore. A parallel ray has no unique intersection. Testing
+	// the determinant avoids treating the world origin as a fallback hit.
+	const v3s e1 = p2 - p1, e2 = p3 - p1;
+	const v3s p = d.cross(e2);
+	const scalar det = e1.dot(p);
+	constexpr scalar eps = 16 * std::numeric_limits<scalar>::epsilon();
+	if (std::abs(det) <= eps * 2 * area())
 	{
 		return 0;
 	}
 
-	ta -= MU::area(p1, p, p3);
-
-	if (ta < threshold)
+	const scalar inv = 1 / det;
+	const v3s offset = ray.origin() - p1;
+	const scalar u = offset.dot(p) * inv;
+	if (u < -eps || u > 1 + eps)
 	{
 		return 0;
 	}
 
-	ta -= MU::area(p, p2, p3);
-
-	if (ta < threshold)
+	const v3s q = offset.cross(e1);
+	const scalar v = d.dot(q) * inv;
+	const scalar t = e2.dot(q) * inv;
+	if (v < -eps || u + v > 1 + eps || !(t > 0))
 	{
 		return 0;
 	}
 
-	collide.setPosition(p);
-
-	auto t = MU::distanceToLine(p1, p2, p) / m_c_h1;
-	auto s = MU::distanceToLine(p2, p3, p) / m_c_h2;
-	auto u = scalar(1.0) - s - t;
-
-	collide.setNormal(n1 * s + n2 * u + n3 * t);
-
-	auto interUV = uv1 * s + uv2 * u + uv3 * t;
-	collide.setUV(interUV);
-
+	const scalar w = 1 - u - v;
+	collide.setPosition(ray.origin() + d * t);
+	collide.setNormal(n1 * w + n2 * u + n3 * v);
+	collide.setUV(uv1 * w + uv2 * u + uv3 * v);
+	collide.setValid(true);
 	return 1;
 }
 
 bool TriRef::hasCollision(const Ray &ray) const
 {
-	if (!n1.follows(ray.direction()))
-	{
-		return false;
-	}
-
-	const scalar threshold = -0.0000001;
-	const auto &p = MU::rectAndPlane(ray, p1, p2, p3);
-
-	auto ta = area();
-	// TODO:this needs a optimization.
-
-	ta -= MU::area(p1, p2, p);
-	if (ta < threshold)
-		return false;
-
-	ta -= MU::area(p1, p, p3);
-	if (ta < threshold)
-		return false;
-
-	ta -= MU::area(p, p2, p3);
-	return ta < threshold;
+	Collision hit;
+	return throwRay(ray, hit) == 1;
 }

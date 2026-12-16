@@ -4,6 +4,8 @@
 #include "Color.h"
 #include "Point.h"
 #include "Vector.h"
+#include <cstddef>
+#include <limits>
 
 namespace vxCore
 {
@@ -24,6 +26,9 @@ private:
 	scalar m_maxDistance = 10000000.0;
 
 public:
+	/// Mesh triangle or grid cell of the winning hit, local to m_geo.
+	static constexpr std::size_t noPrimitive = std::numeric_limits<std::size_t>::max();
+	std::size_t m_primitiveId = noPrimitive;
 	Visible *m_geo{nullptr};
 	/// Set by surfaces that are not visibles, such as a plane with a shader.
 	Shader *m_shader{nullptr};

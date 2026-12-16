@@ -1,8 +1,10 @@
 #include "Image.h"
+#include "CompensatedSum.h"
 #include "stb_image.h"
 #include "tinyexr.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 using namespace vxCore;
@@ -59,19 +61,22 @@ bool loadExr(const std::string &path, ImageData &data, ImagePropertiesHandle &pr
 		return false;
 	}
 
+	// TinyEXR returns float RGBA. Widen once, before any lighting math.
+	std::unique_ptr<float, decltype(&std::free)> decoded(rgba, &std::free);
 	prop = std::make_shared<ImageProperties>(width, height);
-	prop->setFormat(ImageProperties::ImgFormat::k32);
+	prop->setFormat(ImageProperties::ImgFormat::k64);
 	prop->setChannels(ImageProperties::ImgChannels::kRGBA);
 	data.setProperties(prop);
-	data.adoptFloatRGBA(rgba);
-
-	float lowest = rgba[0];
-	float highest = rgba[0];
 	const size_t sampleCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+	data.m_hdr.assign(decoded.get(), decoded.get() + sampleCount);
+	decoded.reset();
+	const auto &pixels = data.m_hdr;
+	scalar lowest = pixels[0];
+	scalar highest = pixels[0];
 	for (size_t i = 0; i < sampleCount; i += 4)
 	{
-		lowest = std::min(lowest, std::min(rgba[i], std::min(rgba[i + 1], rgba[i + 2])));
-		highest = std::max(highest, std::max(rgba[i], std::max(rgba[i + 1], rgba[i + 2])));
+		lowest = std::min({lowest, pixels[i], pixels[i + 1], pixels[i + 2]});
+		highest = std::max({highest, pixels[i], pixels[i + 1], pixels[i + 2]});
 	}
 
 	std::cout << "Loaded HDR EXR '" << path << "' " << width << "x" << height
@@ -145,11 +150,11 @@ bool Image::load()
 
 SkyDistribution Image::skyDistribution(scalar intensity, scalar lightClamp) const
 {
-	if (!m_data.m_hdr || !m_prop)
+	if (m_data.m_hdr.empty() || !m_prop)
 	{
 		return {};
 	}
-	return {m_data.m_hdr.get(), m_prop->rx(), m_prop->ry(),
+	return {m_data.m_hdr.data(), m_prop->rx(), m_prop->ry(),
 			m_gamma, m_gain, intensity, lightClamp};
 }
 
@@ -169,66 +174,57 @@ bool Image::sunIrradiance(v3s &direction, Color &irradiance,
 		return false;
 	}
 
-	unsigned stride = 1;
-	while ((static_cast<unsigned long>(rx) / stride) *
-			   (static_cast<unsigned long>(ry) / stride) >
-		   1500000ul)
-	{
-		stride *= 2;
-	}
-
-	auto luminance = [](const std::array<double, 4> &px) {
-		return 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
+	// The disk can be a single bright texel between stride samples. Use the
+	// same image curve as lightRadiance and inspect every texel at full precision.
+	auto radiance = [&](unsigned x, unsigned y) {
+		const auto px = m_data.texel(x, y);
+		Color c(px[0], px[1], px[2], 1);
+		c.applyCurve(m_gamma, m_gain);
+		return c;
+	};
+	auto luminance = [](const Color &c) {
+		return 0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b();
 	};
 
-	double maxLum = 0.0;
-	for (unsigned y = 0; y < ry; y += stride)
-	{
-		for (unsigned x = 0; x < rx; x += stride)
+	scalar maxLum = 0;
+	for (unsigned y = 0; y < ry; ++y)
+		for (unsigned x = 0; x < rx; ++x)
 		{
-			const auto px = m_data.sample(
-				v2s((y + 0.5) / static_cast<double>(ry),
-					(x + 0.5) / static_cast<double>(rx)));
-			maxLum = std::max(maxLum, luminance(px));
+			const scalar lum = luminance(radiance(x, y));
+			if (std::isfinite(lum))
+				maxLum = std::max(maxLum, lum);
 		}
-	}
-	// A dim sky has no disk worth a shadow ray.
-	if (maxLum < 1.0)
-	{
+	if (maxLum < 1)
 		return false;
-	}
 
-	const double threshold = maxLum * 0.5;
-	const double du = (2.0 * MU::PI) / static_cast<double>(rx);
-	const double dv = MU::PI / static_cast<double>(ry);
-	const double weightScale = static_cast<double>(stride) * stride;
-
-	Color sum{0.0, 0.0, 0.0, 1.0};
-	v3s dirSum{0.0, 0.0, 0.0};
-	double solid = 0.0;
-
-	for (unsigned y = 0; y < ry; y += stride)
+	const scalar threshold = maxLum * 0.5;
+	const scalar dPhi = 2 * MU::PI / rx;
+	const scalar dTheta = MU::PI / ry;
+	RadianceSum sum;
+	CompensatedSum dx, dy, dz, area;
+	for (unsigned y = 0; y < ry; ++y)
 	{
-		const double v = (y + 0.5) / static_cast<double>(ry);
-		const double lat = 1.0 - v;
-		const double belt = std::sin(lat * MU::PI);
-		for (unsigned x = 0; x < rx; x += stride)
+		// Integrate sin(theta) over this row. The sine product avoids
+		// subtracting nearly equal cosines at the poles.
+		const scalar w = dPhi * 2 * std::sin((y + 0.5) * dTheta) * std::sin(0.5 * dTheta);
+		const scalar lat = 1 - (y + 0.5) / ry;
+		for (unsigned x = 0; x < rx; ++x)
 		{
-			const auto px = m_data.sample(
-				v2s(v, (x + 0.5) / static_cast<double>(rx)));
-			if (luminance(px) < threshold)
-			{
+			const Color c = radiance(x, y);
+			const scalar lum = luminance(c);
+			if (!std::isfinite(lum) || lum < threshold)
 				continue;
-			}
-			const double lon = (x + 0.5) / static_cast<double>(rx);
-			const v3s dir = MU::directionFromDomeUv(v2s(lon, lat));
-			const double w = belt * du * dv * weightScale;
-			sum += Color(px[0], px[1], px[2], 1.0) * w;
-			dirSum += dir * (luminance(px) * w);
-			solid += w;
+			const v3s dir = MU::directionFromDomeUv(v2s((x + 0.5) / rx, lat));
+			sum.add(c * w);
+			dx.add(dir.x() * (lum * w));
+			dy.add(dir.y() * (lum * w));
+			dz.add(dir.z() * (lum * w));
+			area.add(w);
 		}
 	}
 
+	const v3s dirSum(dx.value(), dy.value(), dz.value());
+	const scalar solid = area.value();
 	// Wider than this is a bright sky, not a sun. Hemisphere sampling
 	// already lights that case, and a single shadow ray would be wrong.
 	if (solid <= 0.0 || solid > 0.25 || dirSum.length() < scalar(1e-8))
@@ -237,8 +233,8 @@ bool Image::sunIrradiance(v3s &direction, Color &irradiance,
 	}
 
 	direction = dirSum.unit();
-	irradiance = sum;
-	solidAngle = static_cast<scalar>(solid);
+	irradiance = sum.value();
+	solidAngle = solid;
 	return true;
 }
 

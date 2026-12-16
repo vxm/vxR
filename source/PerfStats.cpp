@@ -8,7 +8,6 @@
 #include <iostream>
 #include <mutex>
 #include <sstream>
-#include <thread>
 
 #include <sys/resource.h>
 #include <unistd.h>
@@ -48,7 +47,7 @@ const char *const kPhaseNames[kNumPhases] = {
 
 std::mutex g_mutex;
 StatArray g_totals{};
-std::vector<std::thread::id> g_flushed;
+std::vector<unsigned> g_flushed;
 std::array<double, kNumPhases> g_phases{};
 
 std::uint64_t at(const StatArray &a, Stat s)
@@ -355,7 +354,7 @@ bool PerfStats::compiledIn()
 #endif
 }
 
-void PerfStats::flushThread()
+void PerfStats::flushThread(unsigned worker)
 {
 	auto &mine = local();
 	std::lock_guard<std::mutex> lock(g_mutex);
@@ -364,7 +363,7 @@ void PerfStats::flushThread()
 		g_totals[i] += mine[i];
 		mine[i] = 0;
 	}
-	g_flushed.push_back(std::this_thread::get_id());
+	g_flushed.push_back(worker);
 }
 
 bool PerfStats::hasUnflushed()
@@ -420,9 +419,13 @@ std::vector<std::string> PerfStats::validate(const PerfRunInfo &info)
 	}
 	auto ids = g_flushed;
 	std::sort(ids.begin(), ids.end());
+	if (!ids.empty() && ids.back() >= info.threads)
+	{
+		fail("a worker merged counters with an invalid index");
+	}
 	if (std::adjacent_find(ids.begin(), ids.end()) != ids.end())
 	{
-		fail("a thread merged its counters more than once");
+		fail("a worker merged its counters more than once");
 	}
 	// Nothing left behind on the thread that runs the checks.
 	if (hasUnflushed())

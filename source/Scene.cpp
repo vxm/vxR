@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "BroadPhase.h"
+#include "Conductor.h"
 #include "Light.h"
 #include "PerfStats.h"
 #include "Scene.h"
@@ -269,6 +270,13 @@ void Scene::buildGrids()
 
 		grid->setResolution(resolution);
 		grid->setTransform(transform);
+		for (const auto &attr : node->attributes())
+		{
+			if (attr.first == "bevelRadius")
+				grid->setBevelRadius(node->getScalar("bevelRadius"));
+			else if (attr.first == "studs")
+				grid->setStuds(node->getScalar("studs") != 0);
+		}
 
 		grid->setColor(color);
 		m_grids.emplace_back(grid);
@@ -277,16 +285,20 @@ void Scene::buildGrids()
 
 		for (const auto &nodeGeo : m_nodeDB->getNodesByType("vxGridGeometry"))
 		{
+			std::string target;
+			for (const auto &attr : nodeGeo->attributes())
+				if (attr.first == "grid")
+					target = attr.second.asString();
+			if (!target.empty() && target != node->name())
+				continue;
 			const auto path = FileUtils::resolve(nodeGeo->getString("filePath"));
 			const auto transform = nodeGeo->getMatrix("transform");
 
 			auto grid_geo = std::make_shared<TriangleMesh>();
 			grid_geo->setTransform(transform);
-			grid_geo->setConstructionPath(path);
-
-			auto plyReader = std::make_shared<PLYImporter>(grid_geo);
-			plyReader->processPLYFile(path);
-			grid->addGeometry(grid_geo);
+			PLYImporter plyReader(grid_geo);
+			if (plyReader.processPLYFile(path, TriangleMesh::Use::Voxelization))
+				grid->addGeometry(grid_geo);
 		}
 
 		// grid->createGround(3, (unsigned char)4u);
@@ -319,7 +331,9 @@ void Scene::buildGrids()
 		};
 
 		scalar floorY = scalar(-1.0e20);
-		if (fill == "sphere")
+		if (fill == "box")
+			grid->fill(15);
+		else if (fill == "sphere")
 		{
 			grid->createSphere(transform.origin(), size * scalar(0.42), 14);
 		}
@@ -345,7 +359,7 @@ void Scene::buildGrids()
 			grid->fillCave(roomMin, roomMax, mouth, mouthRadius, skylightRadius, 15,
 						   floorY);
 		}
-		else
+		else if (fill != "mesh")
 		{
 			grid->createGround(-0.63, 2);
 			grid->createRandom(.1, -0.62);
@@ -562,6 +576,9 @@ void Scene::buildCylinders()
 
 		cylinderGeo->setRadius(radius);
 		cylinderGeo->setHeight(height);
+		for (const auto &attr : node->attributes())
+			if (attr.first == "bevelRadius")
+				cylinderGeo->setBevelRadius(node->getScalar("bevelRadius"));
 
 		cylinderGeo->boundingBox()->applyTransform(transform);
 		m_geometries.emplace_back(cylinderGeo);
@@ -616,6 +633,9 @@ void Scene::buildGeometries()
 
 		auto geo = createGeometry(path, transform);
 		geo->setColor(node->getColor("color"));
+		for (const auto &attr : node->attributes())
+			if (attr.first == "smoothAngle")
+				geo->setSmoothAngle(node->getScalar("smoothAngle"));
 
 		auto &&shaderNodeName = node->getString("shader");
 		auto shaderNode = m_nodeDB->getNodeByName(shaderNodeName);
@@ -654,11 +674,129 @@ void Scene::buildClocks()
 	}
 }
 
+// GGX nodes can be small. Do not ask Node for missing legacy coefficients.
+static std::optional<GgxMaterial> readGgx(const Node &node)
+{
+	GgxMaterial material;
+	scalar octaves = material.roughnessOctaves, seed = material.roughnessSeed;
+	scalar bumpOctaves = material.bumpOctaves, bumpSeed = material.bumpSeed;
+	scalar albedoOctaves = material.albedoOctaves, albedoSeed = material.albedoSeed;
+	bool hasParameters = false;
+	bool hasMetallic = false;
+	std::string model;
+	for (const auto &attribute : node.attributes())
+	{
+		const auto &name = attribute.first;
+		const auto &value = attribute.second;
+		auto readNumber = [&](scalar &field) {
+			hasParameters = true;
+			if (value.valueType == ValueType::kScalar)
+				field = value.asScalar();
+			else if (value.valueType == ValueType::kInt)
+				field = value.asInt();
+			else
+			{
+				std::cerr << "Expected a number for " << node.name() << "." << name
+						  << ", using its default\n";
+				return false;
+			}
+			return true;
+		};
+		if (name == "brdf" && value.valueType == ValueType::kString)
+			model = value.asString();
+		else if (name == "conductor")
+		{
+			if (value.valueType == ValueType::kString)
+				material.conductor = Conductor::find(value.asString());
+			if (!material.conductor)
+				throw std::invalid_argument(node.name() + ".conductor must be copper, bronze or gold");
+			hasParameters = true;
+		}
+		else if (name == "roughness")
+			readNumber(material.roughness);
+		else if (name == "metallic")
+			hasMetallic = readNumber(material.metallic);
+		else if (name == "ior")
+			readNumber(material.ior);
+		else if (name == "roughnessVariation")
+			readNumber(material.roughnessVariation);
+		else if (name == "roughnessScale")
+			readNumber(material.roughnessScale);
+		else if (name == "roughnessOctaves")
+			readNumber(octaves);
+		else if (name == "roughnessSeed")
+			readNumber(seed);
+		else if (name == "bumpStrength")
+			readNumber(material.bumpStrength);
+		else if (name == "bumpScale")
+			readNumber(material.bumpScale);
+		else if (name == "bumpOctaves")
+			readNumber(bumpOctaves);
+		else if (name == "bumpSeed")
+			readNumber(bumpSeed);
+		else if (name == "albedoVariation")
+			readNumber(material.albedoVariation);
+		else if (name == "albedoScale")
+			readNumber(material.albedoScale);
+		else if (name == "albedoOctaves")
+			readNumber(albedoOctaves);
+		else if (name == "albedoSeed")
+			readNumber(albedoSeed);
+		else if (name == "curvatureStrength")
+			readNumber(material.curvatureStrength);
+		else if (name == "curvatureScale")
+			readNumber(material.curvatureScale);
+		else if (name == "curvatureVariation")
+			readNumber(material.curvatureVariation);
+		else if (name == "curvatureRoughness")
+			readNumber(material.curvatureRoughness);
+		else if (name == "curvatureMetallic")
+			readNumber(material.curvatureMetallic);
+		else if (name == "albedoColor" || name == "edgeColor" || name == "cavityColor")
+		{
+			hasParameters = true;
+			if (value.valueType == ValueType::kVector3d)
+			{
+				auto &pigment = name == "edgeColor" ? material.edgeColor :
+								name == "cavityColor" ? material.cavityColor : material.albedoColor;
+				pigment = Color(value.asVector3d() / 256.0);
+			}
+			else
+				std::cerr << "Expected RGB for " << node.name() << "." << name
+						  << ", ignoring the pigment\n";
+		}
+	}
+	auto parseSeed = [](scalar x) {
+		return static_cast<std::uint32_t>(
+			std::clamp(x, 0.0, scalar(std::numeric_limits<std::uint32_t>::max())));
+	};
+	auto parseOctaves = [](scalar x) {
+		return static_cast<unsigned>(std::clamp(x, scalar(1), scalar(GgxMaterial::maxOctaves)));
+	};
+	material.roughnessOctaves = parseOctaves(octaves);
+	material.roughnessSeed = parseSeed(seed);
+	material.bumpOctaves = parseOctaves(bumpOctaves);
+	material.bumpSeed = parseSeed(bumpSeed);
+	material.albedoOctaves = parseOctaves(albedoOctaves);
+	material.albedoSeed = parseSeed(albedoSeed);
+	if (material.conductor && !hasMetallic)
+		material.metallic = 1;
+	if (model == "ggx" || model == "GGX" || (model.empty() && hasParameters))
+		return material;
+	return std::nullopt;
+}
+
 void Scene::buildShaders()
 {
 	for (const auto &node : m_nodeDB->getNodesByType("vxShader"))
 	{
 		auto shader = createShader();
+		if (const auto ggx = readGgx(*node))
+		{
+			shader->setGgx(*ggx);
+			node->bind(shader);
+			continue;
+		}
 
 		// getColor() is already 0..1; lookup256() would crush these tints.
 		shader->setDiffuseColor(node->getColor("diffuseColor"));
@@ -696,6 +834,13 @@ void Scene::updateCache()
 
 	std::for_each(m_grids.begin(), m_grids.end(),
 				  [](std::shared_ptr<Grid> g) { g->updateCaches(); });
+
+	for (const auto &mesh : m_triangleMeshes)
+	{
+		const auto shader = mesh->shader();
+		if (shader && shader->ggx() && shader->ggx()->hasCurvature())
+			mesh->prepareCurvature();
+	}
 
 	std::cout << " -- end of scene processing -- " << std::endl;
 }
@@ -994,6 +1139,7 @@ int Scene::domeComputeLight(const Ray &ray, Collision &collide) const
 int Scene::throwRay(const Ray &ray, Collision &collide) const
 {
 	collide.setValid(false);
+	collide.m_primitiveId = Collision::noPrimitive;
 	collide.m_geo = nullptr;
 	collide.m_shader = nullptr;
 

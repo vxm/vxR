@@ -9,7 +9,7 @@ vxTriangleMeshHandle PLYImporter::getGeometry() const { return m_geo; }
 
 void PLYImporter::setGeometry(const vxTriangleMeshHandle &geo) { m_geo = geo; }
 
-bool PLYImporter::processPLYFile(const std::string &fileName)
+bool PLYImporter::processPLYFile(const std::string &fileName, TriangleMesh::Use use)
 {
 	if (!FileUtils::fileExists(fileName))
 	{
@@ -220,7 +220,7 @@ bool PLYImporter::processPLYFile(const std::string &fileName)
 			  << " :: '"s << m_geo->triangleCount() << "' triangles taken"s
 			  << std::endl;
 
-	m_geo->close();
+	m_geo->close(use);
 	auto bb = m_geo->boundingBox();
 	std::cout << "final bb min " << bb->minX() << " " << bb->minY() << " "
 			  << bb->minZ() << std::endl;

@@ -1,6 +1,6 @@
 # Render quality roadmap
 
-vxR is meant to be precise more than fast: a place to try ideas that do not show up in other renderers, with double-precision sample math and scene transforms that mean what they say. Speed work is welcome when it does not change a ray.
+Correctness governs optimization. Keep fast math disabled and use IEEE 754 binary64 per RGB channel throughout light transport and in the linear master. Pursue efficient algorithms, cache locality, multithreading and SIMD while preserving per-pixel sampling order and compensated sums. Verify seeded renders against a single-worker reference and check the ray counts. Keep narrower formats at the input and export boundaries, with denoising confined to a separate copy. See [color and lighting precision](README.md#color-and-lighting-precision).
 
 Next realism improvements, ordered by leverage. They build on the existing HDR dome and sun disk, linear sample buffer, denoise pass, EXR output, and per-mesh BVH.
 
@@ -26,11 +26,27 @@ A strategy that was not drawn contributes a 0 pdf, which is the two-strategy for
 - **Sun disk.** One shadow ray into the cone `Dome::prepareSun` already finds. `pdf = 1/Ω`. `Le = sunIrradiance / Ω` (intensity and `lightClamp` already applied to that integral). The estimator is `Le * brdf * cos / pdf_sun * w_sun`. The old `domeDirectLight` term (`E * N·L`, no `1/π`, no weight) is not added while MIS is on, or the sun would be counted twice and would not match the BRDF. `--no-mis` keeps that term and the unweighted GI ray.
 - **Sky.** One luminance-weighted shadow ray. The light image is binned to at most about 1024×512, every texel is accumulated (a 16k map does not get a full-resolution table), and the pdf is that mass over the bin's solid angle. Directions below the surface are folded onto the hemisphere. An image with no positive luminance falls back to `pdf = 1/(2π)`. The ray reads the same per-sample `lightClamp` as `computeLight`. Drawn only on vertices that also draw a BRDF sample.
 
-The sun cone is the detected solid angle placed on the luminance centroid, not the exact bright-pixel mask. Its radiance stays `sunIrradiance/Ω` rather than the clamped pixel, because those two integrals are not the same. GGX is not started.
+For EXR maps, `SkyDistribution` weights each texel by luminance after the image curve, intensity and clamp, times its solid angle. It samples longitude and cosθ uniformly within each selected cell. A direction below the surface flips to its antipode, so all three strategies use `pdf_env(d) = p(d) + p(−d)`, where `p` is the density on the sphere. Sky contributions share `giColorMultiplier`. The sun retains its disk color. Eight-bit maps use uniform hemisphere sampling.
 
-### 2. A real microfacet BRDF (GGX) instead of `reflectionCoefficent` + `reflectionRadius`
+Sun detection scans every texel at full resolution. The sun cone uses the detected solid angle and luminance centroid. Its radiance stays `sunIrradiance/Ω` because clamping the disk integral and clamping individual pixels give different results.
 
-Dielectric vs conductor, roughness, Fresnel. Stone, skin, wet ground, and the snake will stop looking like Lambert plus a blurry mirror.
+### 2. GGX microfacet shading
+
+Implemented for [opaque materials](README.md#ggx-materials). `GgxBrdf` uses an isotropic GGX distribution, height-correlated Smith masking and either Schlick Fresnel or [measured conductor Fresnel](README.md#measured-conductors). The dielectric base is attenuated on entry and exit. Metals have no diffuse base. See [the material comparison](scenes/ggx_materials.vx).
+
+One continuation ray samples a mixture of cosine-weighted diffuse and [visible GGX normals](https://ggx-research.github.io/publication/2023/06/09/publication-ggx.html). The light and material strategies all evaluate both lobes. A dome hit uses `Le × f × cosθ / (pdf_material + pdf_sun + pdf_sky)` with inactive strategies omitted. A geometry hit uses only the material PDF. At the depth limit the material sample tests visibility to the dome. `--no-mis` keeps only the material strategy for GGX dome light.
+
+The shader tests check reciprocity, highlight width, the sampled PDF against numerical integration, indirect bounces and a white furnace with known reflectance. This is a single-scattering reflection model. Rough transmission, anisotropy and multiple scattering between facets remain open.
+
+[Procedural roughness](README.md#procedural-roughness) is available on GGX shaders. Seeded 3D noise varies the finish across a surface without UVs. The [copper and ceramic scene](scenes/ggx_roughness.vx) demonstrates the effect on a metal and a dielectric.
+
+[Procedural micro-bumps](README.md#procedural-micro-bump-mapping) tilt the GGX shading normal using analytic noise gradients. The [matching example](scenes/ggx_microbump.vx) adds fine relief while keeping the roughness patterns fixed. Displacement and filtering of subpixel detail remain open.
+
+[Procedural albedo variation](README.md#procedural-albedo-variation) is available for GGX metals and dielectrics. The [example scene](scenes/ggx_albedo.vx) blends a second color into the copper and varies the brightness of the glaze and slate. The denoiser sees the same local color as the lighting calculation.
+
+[Curvature-aware material variation](README.md#curvature-aware-material-variation) adjusts GGX color, roughness and metallic using signed surface curvature. The [mixed-grid scene](scenes/ggx_curvature.vx) combines three voxel densities, an imported mesh, a cylinder and a sphere. Mesh curvature depends on local tessellation. Filtering wear narrower than a pixel remains open.
+
+[Smooth mesh normals and physical bevels](README.md#smooth-mesh-normals-and-physical-bevels) are implemented. PLY meshes support crease-aware corner interpolation. Grid shells, studs and cylinders have optional rounded intersections. The [rabbit study](scenes/ggx_bevel.vx) compares two voxel resolutions with the original mesh. The [lattice scene](scenes/ggx_lattice.vx) tests daylight passing through an open voxel roof.
 
 ### 3. Next-event estimation on the dome
 
@@ -42,22 +58,33 @@ Keep path tracing in linear (you’re there). Add a named view transform (filmic
 
 ### 5. Denoise with guide buffers
 
-Albedo, normal, depth AOVs into the denoiser. Same spp looks much cleaner; you can drop 256 spp on the snake without the plastic smear.
+First-hit albedo and world normal guides are implemented. Evaluate a depth pass and check fine detail at matched sample counts against the unfiltered binary64 master.
 
 ## Next tier
 
-- **Mesh normals and tangent-frame shading.** PLY faceting is a realism killer even with a perfect BRDF.
-- **Textured roughness/albedo** on meshes that already have UVs (or vertex color as albedo).
-- **Ground that isn’t a constant plane** — slight albedo variation, roughness, contact from the GI you already have.
+- **Mesh detail.** Add tangent-space normal maps, subdivision for smooth silhouettes and topology-aware bevels for hard edges on imported PLY meshes.
+- **Material variation.** Add UV-mapped roughness and color, vertex color as albedo, and filtering for fine material detail.
+- **Ground detail.** Pair procedural roughness with subtle color variation and contact shading.
 - **Camera:** use `lensSize` / `focusDistance` for shallow DOF; a mild optical vignette.
 - **Shadow rays with a real tMax to the light** — sharper contact, fewer lights leaking through.
 - **Russian roulette + adaptive spp** — spend samples on the silhouette and sun highlights, not the empty sky.
+
+## Spectral data and transport
+
+[Measured conductors](README.md#measured-conductors) are implemented for copper, Cu90Sn10 bronze and gold. The [compiled tables and provenance](data/spectra/README.md) cover complex refractive indices, the CIE 1931 2° observer and daylight D65. GGX uses an angular cache of the integrated conductor Fresnel response. Tests check optical references, the cache against direct integration, and a [mixed-grid scene](scenes/ggx_conductors.vx) with an optional HDR dome. Light transport remains binary64 RGB.
+
+The next milestones extend the material calculation to wavelength-resolved lighting and paths.
+
+1. **External spectral assets.** Load user-supplied tables of wavelength in nanometres and reflectance, emitted spectral radiance or complex refractive index (`n`, `k`). Record units, source, license, wavelength range, spacing and normalization. Validate finite values, increasing wavelengths, reflectance bounds and nonnegative radiance. Specify interpolation and behavior outside the recorded range.
+2. **Lighting and materials.** Accept illuminant spectra and measured reflectance curves in scene nodes. Evaluate conductor Fresnel at the path wavelength under the actual illuminant. Keep existing RGB scenes reproducible. Label any spectrum reconstructed from an RGB color or HDR panorama as an approximation. Three color channels cannot identify the original spectrum.
+3. **Transport and output.** Sample wavelengths with explicit probability densities. Carry them through the path and account for wavelength selection once when estimating the integral. Combine directional light and BSDF samples using compatible MIS densities. Accumulate CIE XYZ with documented observer data, normalization and compensated binary64 sums, then transform to the chosen linear RGB space for display. Retain a full-precision master.
+4. **Validation.** Compare sampled results to deterministic numerical integration of the same tables. Test a neutral white furnace, narrow spectral lines, two materials that match under one illuminant and diverge under another, and a metal under daylight. Reuse the mixed-density lattice scene to check reflected color in shadow. Require seeded worker-count agreement and bounds on integration error.
 
 ## Later / specialized
 
 - **Subsurface** — existing `ssc*` knobs (`sscSamples`, `sscRadius`, `sscCoefficent`, `sscColorMultiplier`); a dipole or random-walk on the bust/snake would read as skin/scale, not painted plaster.
 - **Volume / aerial perspective** — cheap exponential fog toward the HDR horizon.
 - **Caustics** — glass/water; skip until MIS exists.
-- **Spectral or at least tight firefly clamp** — hue-preserving, after MIS, not instead of it.
+- **Firefly control.** Assess outlier handling against an unclamped reference and quantify any radiance bias.
 
-Suggested sequence: scene/camera matrices are in (except the cylinder, analytic sphere, and vxGrid object-matrix leftover). MIS and dome next-event (sun disk plus a binned HDR sample) are in (`mis-dome`). GGX and exposure/view transform are not. Denoiser AOVs come after those.
+Scene and camera matrices, dome MIS and opaque GGX are implemented, with the transform limits noted above. The next steps are exposure and view transforms, then the remaining denoiser guide buffers.

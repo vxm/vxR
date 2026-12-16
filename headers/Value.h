@@ -81,9 +81,7 @@ public:
 
   Value(long long ll) : valueType{ValueType::kLongLong} { llvalue = ll; }
 
-  Value(float f) : valueType{ValueType::kScalar} { scalarValue = f; }
-
-  Value(double d) : valueType{ValueType::kScalar} { scalarValue = d; }
+  Value(scalar d) : valueType{ValueType::kScalar} { scalarValue = d; }
 
   Value(long double ld) : valueType{ValueType::kScalar} { scalarValue = ld; }
 
@@ -138,11 +136,6 @@ public:
   }
 
   void setScalar(scalar other) {
-	valueType = ValueType::kScalar;
-	scalarValue = other;
-  }
-
-  void setFloat(float other) {
 	valueType = ValueType::kScalar;
 	scalarValue = other;
   }
@@ -215,11 +208,6 @@ public:
   long long asLongLong() const {
 	assert(valueType == ValueType::kLongLong);
 	return llvalue;
-  }
-
-  float asFloat() const {
-	assert(valueType == ValueType::kScalar);
-	return scalarValue;
   }
 
   scalar asScalar() const {

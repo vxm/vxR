@@ -1,5 +1,6 @@
 #include "Shader.h"
 
+#include "CompensatedSum.h"
 #include "Geometry.h"
 #include "MathUtils.h"
 #include "Scene.h"
@@ -149,15 +150,20 @@ void Shader::setSscColorMultiplier(const Color &sscColorMultiplier)
 Color vxCore::Shader::getLightLoop(const Ray &ray,
 								   const Collision &collision) const
 {
-	// assert(m_lights);
-	Color acumColor;
+	return getLightLoop(ray, collision, nullptr);
+}
+
+Color Shader::getLightLoop(const Ray &ray, const Collision &collision,
+						   const GgxBrdf *brdf) const
+{
+	RadianceSum acumColor;
 
 	for (const auto &light : *m_lights)
 	{
-		acumColor.add(light->acummulationLight(ray, collision));
+		acumColor.add(light->acummulationLight(ray, collision, brdf));
 	}
 
-	return acumColor;
+	return acumColor.value();
 }
 
 void vxCore::Shader::setScene(Scene *scene) { m_scene = scene; }

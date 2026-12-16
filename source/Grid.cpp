@@ -6,6 +6,9 @@
 #include <limits>
 #include <mutex>
 
+#include "CellMarcher.h"
+#include "Bevel.h"
+#include "Curvature.h"
 #include "Cylinder.h"
 #include "Grid.h"
 #include "MathUtils.h"
@@ -46,14 +49,14 @@ Color shadeBrick(const VoxelData &data, const Collision &hit, const Color &tint)
 	return brick;
 }
 
-bool studHit(const Ray &ray, const v3s &voxelCenter, scalar voxelSize, Collision &hit)
+bool studHit(const Ray &ray, const v3s &voxelCenter, scalar voxelSize, Collision &hit, scalar bevel)
 {
 	const v3s base(voxelCenter.x(),
 				   voxelCenter.y() + voxelSize * scalar(0.5), voxelCenter.z());
 	return Cylinder::intersectStanding(ray, base,
 									   voxelSize * Grid::kStudRadiusScale,
 									   voxelSize * Grid::kStudHeightScale,
-									   hit) == 1;
+									   hit, bevel) == 1;
 }
 
 bool wallWindow(const v3s &pos, const v3s &roomMin, const v3s &roomMax)
@@ -109,13 +112,6 @@ bool wallWindow(const v3s &pos, const v3s &roomMin, const v3s &roomMax)
 
 namespace
 {
-// Scratch objects of the voxel traversal, one per thread. Both traversals use
-// the same ones: the legacy box test leaves uv and color behind when the ray
-// starts inside a voxel, and the color of that hit depends on them.
-thread_local VoxelInfo tl_voxel;
-thread_local Collision tl_c;
-thread_local BoundingBox tl_box;
-
 // -1 means "not decided yet, ask the environment".
 std::atomic<int> g_traversal{-1};
 
@@ -148,33 +144,18 @@ void Grid::setVisibleVoxelGeo(Geometry *visibleVoxelGeo)
 	m_visibleVoxelGeo = visibleVoxelGeo;
 }
 
-Grid::Grid()
-{
-	m_size = 1.0;
-
-	createGridData(5);
-	initialize();
-	updateBB();
-}
+Grid::Grid() : Grid(v3s::zero, 1.0) {}
 
 Grid::Grid(const v3s &position, scalar size) : m_position(position)
 {
 	setSize(size);
 	createGridData(5);
-
 	initialize();
-	updateBB();
 }
 
 Grid::Grid(scalar x, scalar y, scalar z, scalar size)
+	: Grid(v3s(x, y, z), size)
 {
-	m_position.set(x, y, z);
-	setSize(size);
-
-	createGridData(5);
-
-	initialize();
-	updateBB();
 }
 
 void Grid::updateBB() { m_bb->set(m_position, m_size); }
@@ -186,7 +167,6 @@ void Grid::createGridData(const long resolution)
 	m_c_resXres = resolution * resolution;
 	m_c_resXresXres = m_c_resXres * resolution;
 	m_data.resize(m_c_resXresXres);
-	m_c_resDivTres = m_c_midSize / (scalar)m_resolution;
 	setBoxSize();
 }
 
@@ -202,8 +182,8 @@ void Grid::setResolution(long resolution)
 void Grid::setSize(const scalar size)
 {
 	m_size = size;
-	m_c_midSize = size / scalar(2.0);
 	setBoxSize();
+	updateBB();
 }
 
 long Grid::size() const { return m_size; }
@@ -500,7 +480,7 @@ void Grid::createSphere(scalar x, scalar y, scalar z, const scalar radio,
 
 bool Grid::getRandomBoolean(scalar ratio)
 {
-	scalar num = pow((rand() / (scalar)RAND_MAX), 1.0 / ratio);
+	scalar num = std::pow(MU::getRand(), 1.0 / ratio);
 	return num > .5;
 }
 
@@ -518,73 +498,70 @@ void Grid::createRandom(scalar ratio, scalar y_threshold)
 		i++;
 	}
 }
-#include <cstdint>
 
 void Grid::addGeometry(const vxTriangleMeshHandle &geo)
 {
+	if (!geo || !(m_c_voxelSize > 0) || m_resolution <= 0)
+		return;
 	m_occValid = false;
-	auto pi = reinterpret_cast<std::uintptr_t>(geo.get());
-	pi %= 15;
-	for (auto &&tri : geo->triangles())
+	const auto origin = m_bb->min();
+	for (const auto &tri : geo->triangles())
 	{
-		{
-			const auto &p = tri.p1;
-			if (isInside(p))
-			{
-				auto &&v = vxAtPosition(p);
-				v.setByte(v.byte() + pi);
-			}
-		}
-		{
-			const auto &p = tri.p2;
-			if (isInside(p))
-			{
-				auto &&v = vxAtPosition(p);
-				v.setByte(v.byte() + pi);
-			}
-		}
-		{
-			const auto &p = tri.p3;
-			if (isInside(p))
-			{
-				auto &&v = vxAtPosition(p);
-				v.setByte(v.byte() + pi);
-			}
-		}
+		const auto a = (tri.p1 - origin) / m_c_voxelSize;
+		const auto b = (tri.p2 - origin) / m_c_voxelSize;
+		const auto c = (tri.p3 - origin) / m_c_voxelSize;
+		const auto ab = b - a, ac = c - a;
+		const auto normal = ab.cross(ac);
+		if (!(normal.dot(normal) > 0))
+			continue;
 
-		const unsigned int interp = 4u;
-		for (unsigned int i = 0; i < interp; i++)
+		// The triangle bounds cover the three box axes. Test the face
+		// normal and nine edge cross products once per candidate cell.
+		long first[3], last[3];
+		bool outside = false;
+		for (int i = 0; i < 3; ++i)
 		{
-			auto a = MU::lerp(tri.p1, tri.p2, (i + 1) / (scalar)interp);
-			const auto &p = a;
-			if (isInside(p))
+			const scalar low = std::min({a[i], b[i], c[i]});
+			const scalar high = std::max({a[i], b[i], c[i]});
+			if (low > m_resolution || high < 0)
 			{
-				auto &&v = vxAtPosition(p);
-				v.setByte(v.byte() + pi);
+				outside = true;
+				break;
 			}
+			first[i] = static_cast<long>(std::clamp(low, 0.0, scalar(m_resolution - 1)));
+			last[i] = static_cast<long>(std::clamp(high, 0.0, scalar(m_resolution - 1)));
 		}
+		if (outside)
+			continue;
 
-		for (unsigned int i = 0; i < interp; i++)
-		{
-			auto a = MU::lerp(tri.p1, tri.p3, (i + 1) / (scalar)interp);
-			const auto &p = a;
-			if (isInside(p))
-			{
-				auto &&v = vxAtPosition(p);
-				v.setByte(v.byte() + pi);
-			}
-		}
+		struct Slab { v3s axis; scalar min, max; };
+		const auto project = [&](const v3s &axis) {
+			const scalar r = 0.5 * (std::abs(axis.x()) + std::abs(axis.y()) + std::abs(axis.z()));
+			const scalar u = axis.dot(ab), v = axis.dot(ac);
+			return Slab{axis, std::min({0.0, u, v}) - r, std::max({0.0, u, v}) + r};
+		};
+		std::array<Slab, 10> slabs;
+		slabs[0] = project(normal);
+		int count = 1;
+		for (const auto &edge : {ab, ac, c - b})
+			for (const auto &axis : {v3s::constX, v3s::constY, v3s::constZ})
+				slabs[count++] = project(edge.cross(axis));
 
-		for (unsigned int i = 0; i < interp; i++)
-		{
-			auto a = MU::lerp(tri.p2, tri.p3, (i + 1) / (scalar)interp);
-			const auto &p = a;
-			if (isInside(p))
-			{
-				auto &&v = vxAtPosition(p);
-				v.setByte(v.byte() + pi);
-			}
-		}
+		for (long z = first[2]; z <= last[2]; ++z)
+			for (long y = first[1]; y <= last[1]; ++y)
+				for (long x = first[0]; x <= last[0]; ++x)
+				{
+					auto &cell = m_data[index(x, y, z)];
+					if (cell.active())
+						continue;
+					const auto center = v3s(x + 0.5, y + 0.5, z + 0.5) - a;
+					const auto overlaps = [&](const Slab &s) {
+						const scalar d = s.axis.dot(center);
+						return d >= s.min && d <= s.max;
+					};
+					if (std::all_of(slabs.begin(), slabs.end(), overlaps))
+						cell.setByte(15); // Neutral palette entry, tinted by the grid.
+				}
 	}
 }
 
@@ -635,26 +612,17 @@ bool Grid::active(const long x, const long y, const long z) const
 
 bool Grid::active(const v3s &pos) const
 {
-	if (isInside(pos))
-	{
-		const auto &&fPos = pos - (m_position - m_c_midSize);
-		return getElement((long)floor(fPos.x()), (long)floor(fPos.y()),
-						  (long)floor(fPos.z()));
-	}
-
-	return false;
+	return isInside(pos) && vxAtPosition(pos).active();
 }
 
 bool Grid::activeInRange(const v3s &pos) const
 {
-	const auto &&fPos = pos - (m_position - m_c_midSize);
-	return getElement((long)floor(fPos.x()), (long)floor(fPos.y()),
-					  (long)floor(fPos.z()));
+	return active(pos);
 }
 
 bool Grid::active(long long idx) const
 {
-	if (idx < m_c_resXresXres)
+	if (idx >= 0 && idx < m_c_resXresXres)
 	{
 		return vxAt(idx).active();
 	}
@@ -674,10 +642,7 @@ bool Grid::activate(const v3s &pos)
 		return false;
 	}
 
-	const auto &&offsetPos = pos - (m_position - m_c_midSize);
-	setElement((long)floor(offsetPos.x()), (long)floor(offsetPos.y()),
-			   (long)floor(offsetPos.z()), true);
-
+	vxAtPosition(pos).activate();
 	return true;
 }
 
@@ -720,9 +685,13 @@ void Grid::getComponentsOfIndex(const long idx, long &retx, long &rety,
 
 long long Grid::indexAtPosition(const v3s &pos) const
 {
-	auto p = ((pos - m_bb->min()) + m_c_midSize) / m_c_voxelSize;
-
-	return index((long)p.x(), (long)p.y(), (long)p.z());
+	// The minimum already includes the half-size offset. Clamp each axis
+	// before flattening so the inclusive maximum face stays in its last cell.
+	const auto p = (pos - m_bb->min()) / m_c_voxelSize;
+	const auto cell = [this](scalar value) {
+		return static_cast<long>(std::clamp(value, scalar(0), scalar(m_resolution - 1)));
+	};
+	return index(cell(p.x()), cell(p.y()), cell(p.z()));
 }
 
 v3s Grid::getVoxelPosition(const long iX, const long iY, const long iZ) const
@@ -746,18 +715,12 @@ v3s Grid::getVoxelPosition(long long idx) const
 
 VoxelData &Grid::vxAtPosition(const v3s &position)
 {
-	auto idx = indexAtPosition(position);
-	if (idx < 0) idx = 0;
-	if (idx >= m_c_resXresXres) idx = m_c_resXresXres - 1;
-	return vxAt(idx);
+	return vxAt(indexAtPosition(position));
 }
 
 VoxelData Grid::vxAtPosition(const v3s &position) const
 {
-	auto idx = indexAtPosition(position);
-	if (idx < 0) idx = 0;
-	if (idx >= m_c_resXresXres) idx = m_c_resXresXres - 1;
-	return vxAt(idx);
+	return vxAt(indexAtPosition(position));
 }
 
 VoxelData &Grid::vxAt(const long iX, const long iY, const long iZ)
@@ -1030,7 +993,7 @@ bool Grid::floorUnder(scalar minX, scalar maxX, scalar minZ, scalar maxZ,
 					continue;
 				}
 				const scalar top = getVoxelPosition(x, y, z).y() +
-								   m_c_halfVoxelSize + vs * kStudHeightScale;
+								   m_c_halfVoxelSize + (m_studs && y + 1 < m_resolution ? vs * kStudHeightScale : 0);
 				if (!(top > scalar(-1.0e5) && top < scalar(1.0e5)))
 				{
 					break;
@@ -1093,15 +1056,20 @@ bool Grid::isInside(const v3s &pnt) const { return m_bb->contains(pnt); }
 VoxelInfo Grid::neighbourVoxel(const VoxelInfo &orig,
 							   const std::array<int, 3> &moves) const
 {
-	VoxelInfo inf = orig;
+	VoxelInfo inf{};
+	inf.x = orig.x + moves[0];
+	inf.y = orig.y + moves[1];
+	inf.z = orig.z + moves[2];
 
-	inf.x += moves[0];
-	inf.y += moves[1];
-	inf.z += moves[2];
-
-	inf.index = (orig.index + moves[0]) + (moves[1] * m_resolution) +
-				(moves[2] * m_c_resXresXres);
-
+	if (inf.x < 0 || inf.y < 0 || inf.z < 0 || inf.x >= m_resolution ||
+		inf.y >= m_resolution || inf.z >= m_resolution)
+	{
+		inf.index = -1;
+		return inf;
+	}
+	inf.index = index(inf.x, inf.y, inf.z);
+	inf.position = getVoxelPosition(inf.x, inf.y, inf.z);
+	inf.size = m_c_voxelSize;
 	inf.data = vxAt(inf.index);
 
 	return inf;
@@ -1117,122 +1085,167 @@ bool Grid::throwRay(const Ray &ray) const
 #endif
 }
 
+bool Grid::intersectVoxel(const Ray &ray, Collision &col, long x, long y, long z) const
+{
+	PERF_COUNT(kGridVoxelStep);
+	const auto idx = index(x, y, z);
+	const auto data = m_data[idx];
+	if (data.active())
+	{
+		const v3s center = getVoxelPosition(x, y, z);
+		BoundingBox box;
+		box.set(center, m_c_voxelSize);
+		Collision hit;
+		PERF_COUNT(kGridVoxelBoxTest);
+		if (!box.throwRay(ray, hit))
+		{
+			return false;
+		}
+		if (m_bevelRadius > 0)
+		{
+			const scalar h = m_c_halfVoxelSize;
+			// Leave a flat seat for the entire stud, even at the maximum
+			// radius. Use the same limit on neighbouring cells to align arcs.
+			const scalar limit = m_studs ? h - kStudRadiusScale * m_c_voxelSize : h;
+			const scalar radius = std::min(m_bevelRadius, limit);
+			const v3s start = hit.position() - center;
+			// Keep coplanar joins sealed. Only exposed sides move inward
+			// when forming the core of the rounded box.
+			const long cell[] = {x, y, z};
+			const long stride[] = {1, m_resolution, m_c_resXres};
+			v3s lo(-h, -h, -h), hi(h, h, h);
+			for (int a = 0; a < 3; ++a)
+			{
+				if (cell[a] == 0 || !m_data[idx - stride[a]].active())
+					lo[a] += radius;
+				if (cell[a] == m_resolution - 1 || !m_data[idx + stride[a]].active())
+					hi[a] -= radius;
+			}
+			const auto separation = [&](const v3s &p) {
+				return p - v3s(std::clamp(p.x(), lo.x(), hi.x()),
+							   std::clamp(p.y(), lo.y(), hi.y()),
+							   std::clamp(p.z(), lo.z(), hi.z()));
+			};
+			const v3s delta = separation(start);
+			if (delta.dot(delta) > radius * radius)
+			{
+				scalar travel;
+				v3s normal;
+				if (!Bevel::intersect(start, ray.direction(), m_c_voxelSize * 2, radius,
+									  m_c_voxelSize, separation, travel, normal))
+					return false;
+				const auto offset = ray.direction() * travel;
+				const v3s p = start + offset;
+				// The swept core can extend past a shared face. Confine
+				// each hit to the cell visited by the grid traversal.
+				if (std::max({std::abs(p.x()), std::abs(p.y()), std::abs(p.z())}) >
+					h + 32 * std::numeric_limits<scalar>::epsilon() * m_c_voxelSize)
+					return false;
+				hit.setPosition(hit.position() + offset);
+				hit.setNormal(normal);
+				const auto uv = (p + h) / m_c_voxelSize;
+				const scalar nx = std::abs(normal.x()), ny = std::abs(normal.y()), nz = std::abs(normal.z());
+				hit.setUV(nx >= ny && nx >= nz ? v2s(uv.z(), uv.y()) :
+						  ny >= nz ? v2s(uv.x(), uv.z()) : v2s(uv.x(), uv.y()));
+			}
+		}
+		hit.setColor(m_studs ? shadeBrick(data, hit, m_color) : brickColor(data, m_color));
+		// A ray starting inside the box returns its origin, with no entry face.
+		if (hit.position() != ray.origin())
+			hit.m_primitiveId = idx;
+		hit.setMaxDistance(col.maxDistance());
+		col = hit;
+		return true;
+	}
+
+	// A stud extends into the empty voxel above its brick.
+	if (m_studs && y > 0 && m_data[idx - m_resolution].active())
+	{
+		Collision hit;
+		PERF_COUNT(kGridVoxelBoxTest);
+		if (studHit(ray, getVoxelPosition(x, y - 1, z), m_c_voxelSize, hit, m_bevelRadius))
+		{
+			hit.setColor(brickColor(m_data[idx - m_resolution], m_color));
+			hit.m_primitiveId = idx;
+			hit.setMaxDistance(col.maxDistance());
+			col = hit;
+			return true;
+		}
+	}
+	return false;
+}
+
+scalar Grid::curvatureMask(const Collision &hit, scalar scale) const
+{
+	if (!(scale > 0 && m_c_voxelSize > 0) || hit.m_primitiveId >= m_data.size())
+		return 0;
+	long cell[3];
+	getComponentsOfIndex(hit.m_primitiveId, cell[0], cell[1], cell[2]);
+	const v3s p = hit.position() - getVoxelPosition(cell[0], cell[1], cell[2]);
+	const v3s n = hit.normal();
+	const scalar radius = kStudRadiusScale * m_c_voxelSize;
+	if (!m_data[hit.m_primitiveId].active())
+	{
+		// The hit cell is empty except for the stud of the brick below it.
+		return Curvature::cylinder(p + v3s(0, m_c_halfVoxelSize, 0), n, radius,
+								   kStudHeightScale * m_c_voxelSize, scale, true);
+	}
+
+	const scalar nx = std::abs(n.x()), ny = std::abs(n.y()), nz = std::abs(n.z());
+	const int face = nx >= ny && nx >= nz ? 0 : ny >= nz ? 1 : 2;
+	const long outward = n[face] > 0 ? 1 : -1;
+	const scalar width = std::min(scale, m_c_halfVoxelSize);
+	scalar mask = 0;
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (axis == face)
+			continue;
+		const scalar band = Curvature::edge(m_c_halfVoxelSize - std::abs(p[axis]), width);
+		if (band == 0)
+			continue;
+		const long step = p[axis] > 0 ? 1 : -1;
+		cell[axis] += step;
+		// Cross the nearest edge in this direction. Two empty cells mean
+		// a lip, two occupied cells a recess. Coplanar joins stay neutral.
+		const auto occupied = [&]() {
+			return cell[axis] >= 0 && cell[axis] < m_resolution &&
+				   cell[face] >= 0 && cell[face] < m_resolution &&
+				   active(cell[0], cell[1], cell[2]);
+		};
+		const bool adjacent = occupied();
+		cell[face] += outward;
+		const bool above = occupied();
+		cell[face] -= outward;
+		cell[axis] -= step;
+		if (adjacent == above)
+			mask += adjacent ? -band : band;
+	}
+	if (m_studs && n.y() == 1 && cell[1] + 1 < m_resolution && !active(cell[0], cell[1] + 1, cell[2]))
+	{
+		// Continue the concave foot of the stud onto the brick top.
+		mask -= Curvature::edge(std::hypot(p.x(), p.z()) - radius,
+								std::min(scale, m_c_halfVoxelSize - radius));
+	}
+	return std::clamp(mask, scalar(-1), scalar(1));
+}
+
 int Grid::throwRayReference(const Ray &ray, Collision &col) const
 {
-	///////////// THis is const and could be stored per thread and ray ////
-
 	PERF_COUNT(kGridCast);
-	auto &voxel = tl_voxel;
-	voxel.size = m_c_voxelSize;
-
-	auto &c = tl_c;
-	auto &box = tl_box; // geometries for voxels
-	const auto &d = ray.direction();
-	const auto velX = d.xPositive() ? 1 : -1;
-	const auto velY = d.yPositive() ? 1 : -1;
-	const auto velZ = d.zPositive() ? 1 : -1;
-	///////////////////////////////////////////////////////////////////////
-
-	auto sp = m_bb->closestPointInside(col.position(), m_c_halfVoxelSize / 10.0);
-
-	long xIndex = 0;
-	long yIndex = 0;
-	long zIndex = 0;
-
-	auto idx = indexAtPosition(sp);
-	getComponentsOfIndex(idx, xIndex, yIndex, zIndex);
-
-	scalar xVal =
-		m_bb->minX() + ((xIndex + (d.xPositive() ? 1 : 0)) * m_c_voxelSize);
-	scalar yVal =
-		m_bb->minY() + ((yIndex + (d.yPositive() ? 1 : 0)) * m_c_voxelSize);
-	scalar zVal =
-		m_bb->minZ() + ((zIndex + (d.zPositive() ? 1 : 0)) * m_c_voxelSize);
-
-	do
+	// Walk every cell independently of the occupancy hierarchy. Derive
+	// the entry point from the ray even when the caller did no box test.
+	CellMarcher cells;
+	const auto res = static_cast<unsigned>(m_resolution);
+	if (cells.init(*m_bb, res, res, res, RayInv(ray), ray))
 	{
-		if (xIndex < 0 || yIndex < 0 || zIndex < 0 || xIndex >= m_resolution ||
-			yIndex >= m_resolution || zIndex >= m_resolution)
+		do
 		{
-			break;
-		}
-		PERF_COUNT(kGridVoxelStep);
-		voxel.index = index(xIndex, yIndex, zIndex);
-		if (voxel.index < 0 || voxel.index >= m_c_resXresXres)
-		{
-			break;
-		}
-		voxel.data = vxAt(voxel.index);
-
-		if (voxel.data.active())
-		{
-			box.set(getVoxelPosition(xIndex, yIndex, zIndex), voxel.size);
-
-			PERF_COUNT(kGridVoxelBoxTest);
-			if (box.throwRay(ray, c))
+			if (intersectVoxel(ray, col, cells.idx[0], cells.idx[1], cells.idx[2]))
 			{
-				const auto maxDistance = col.maxDistance();
-				col = c;
-				col.setMaxDistance(maxDistance);
-				col.setColor(shadeBrick(voxel.data, c, m_color));
-				col.setValid(true);
 				return 1;
 			}
-		}
-		else if (yIndex > 0)
-		{
-			const VoxelData belowData = vxAt(xIndex, yIndex - 1, zIndex);
-			if (belowData.active())
-			{
-				const v3s below = getVoxelPosition(xIndex, yIndex - 1, zIndex);
-				PERF_COUNT(kGridVoxelBoxTest);
-				if (studHit(ray, below, m_c_voxelSize, c))
-				{
-					const auto maxDistance = col.maxDistance();
-					col = c;
-					col.setMaxDistance(maxDistance);
-					col.setColor(brickColor(belowData, m_color));
-					col.setValid(true);
-					return 1;
-				}
-			}
-		}
-
-		long txIndex = 0;
-		long tyIndex = 0;
-		long tzIndex = 0;
-
-		v3s v = MU::rayAndXPlane(ray, xVal);
-		getComponentsOfIndex(
-			indexAtPosition(v + v3s(velX * m_c_halfVoxelSize / 10.0, 0, 0)),
-			txIndex, tyIndex, tzIndex);
-
-		if (yIndex == tyIndex && zIndex == tzIndex)
-		{
-			xVal += velX * m_c_voxelSize;
-			xIndex += velX;
-		}
-		else
-		{
-			v = MU::rayAndYPlane(ray, yVal);
-			getComponentsOfIndex(
-				indexAtPosition(v + v3s(0, velY * m_c_halfVoxelSize / 10.0, 0)),
-				txIndex, tyIndex, tzIndex);
-			if (xIndex == txIndex && zIndex == tzIndex)
-			{
-				yVal += velY * m_c_voxelSize;
-				yIndex += velY;
-			}
-			else
-			{
-				zVal += velZ * m_c_voxelSize;
-				zIndex += velZ;
-			}
-		}
-	} while ((xIndex >= 0 && xIndex < m_resolution) &&
-			 (yIndex >= 0 && yIndex < m_resolution) &&
-			 (zIndex >= 0 && zIndex < m_resolution));
-
+		} while (cells.advance());
+	}
 	col.setValid(false);
 	return 0;
 }
@@ -1262,7 +1275,7 @@ void Grid::rebuildOccupancy()
 			// of its cell and there is one more layer: an empty voxel on top
 			// of an active one can be hit, so those cells are not empty.
 			unsigned char *upRow = nullptr;
-			if ((y & 7) == 7 && y + 1 < r)
+			if (m_studs && (y & 7) == 7 && y + 1 < r)
 			{
 				upRow = &m_occ1[((z >> 3) * c1 + ((y + 1) >> 3)) * c1];
 			}
@@ -1315,20 +1328,14 @@ int Grid::throwRay(const Ray &ray, Collision &col) const
 		return throwRayReference(ray, col);
 	}
 
-	// Entry and exit of the ray in the grid box. It does not use what the box
-	// test left in col. A ray the legacy box test accepted but this one does
-	// not (it only touches an edge) is left to the reference.
+	PERF_COUNT(kGridCast);
 	const RayInv ri(ray);
 	scalar tEnter, tExit;
 	if (!m_bb->intersect(ri, tEnter, tExit))
 	{
-		return throwRayReference(ray, col);
+		col.setValid(false);
+		return 0;
 	}
-
-	PERF_COUNT(kGridCast);
-
-	auto &c = tl_c;
-	auto &box = tl_box;
 
 	const long res = m_resolution;
 	const scalar vs = m_c_voxelSize;
@@ -1437,47 +1444,9 @@ int Grid::throwRay(const Ray &ray, Collision &col) const
 			continue;
 		}
 
-		PERF_COUNT(kGridVoxelStep);
-		const long xIndex = idx[0];
-		const long yIndex = idx[1];
-		const long zIndex = idx[2];
-		const long long vi = index(xIndex, yIndex, zIndex);
-		const VoxelData data = m_data[vi];
-
-		if (data.active())
+		if (intersectVoxel(ray, col, idx[0], idx[1], idx[2]))
 		{
-			box.set(getVoxelPosition(xIndex, yIndex, zIndex), vs);
-
-			PERF_COUNT(kGridVoxelBoxTest);
-			if (box.throwRay(ray, c))
-			{
-				const auto maxDistance = col.maxDistance();
-				col = c;
-				col.setMaxDistance(maxDistance);
-				col.setColor(shadeBrick(data, c, m_color));
-				col.setValid(true);
-				return 1;
-			}
-		}
-		else if (yIndex > 0)
-		{
-			// Empty voxel on top of an active one: the stud cylinder stands on
-			// that face. The occupancy grids already count these voxels.
-			const VoxelData below = m_data[vi - res];
-			if (below.active())
-			{
-				const v3s belowPos = getVoxelPosition(xIndex, yIndex - 1, zIndex);
-				PERF_COUNT(kGridVoxelBoxTest);
-				if (studHit(ray, belowPos, vs, c))
-				{
-					const auto maxDistance = col.maxDistance();
-					col = c;
-					col.setMaxDistance(maxDistance);
-					col.setColor(brickColor(below, m_color));
-					col.setValid(true);
-					return 1;
-				}
-			}
+			return 1;
 		}
 
 		// next voxel along the ray
@@ -1496,15 +1465,7 @@ int Grid::throwRay(const Ray &ray, Collision &col) const
 	return 0;
 }
 
-bool Grid::hasCollision(const Ray &ray) const
-{
-#if DRAWBBOX
-	return m_bb->hasCollision(ray);
-#else
-	Collision col;
-	return false; // throwRay(ray, col) == 1;
-#endif
-}
+bool Grid::hasCollision(const Ray &ray) const { return throwRay(ray); }
 
 void Grid::updateBoundingBox()
 {

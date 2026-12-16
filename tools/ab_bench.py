@@ -15,9 +15,8 @@ Examples (from the repo root, after a Release build):
 
 Runs are interleaved (A B, B A, A B ...) so slow drift of the machine does not
 favour one side. The first --warmup rounds are rendered and thrown away.
-Timing comes from the renderer itself: render_wall is the time from the start of
-the render to the end of its last thread. It does not include the 1 second
-polling sleep of RenderProcess::execute, scene parsing or image encoding.
+The renderer measures render_wall from worker dispatch until the last join.
+This excludes scene parsing and image encoding.
 
 Exit status is non-zero when a run fails, a run's own sanity checks fail, the
 same backend gives different images or counters for the same seed, or the A and

@@ -92,8 +92,12 @@ v3s Mis::sampleSunDisk(const v3s &sunDir, scalar solidAngle, scalar &pdf)
 		return v3s::zero;
 	}
 
-	const v3s sun = sunDir.unit();
-	const scalar cosAlpha = sunCosRadius(solidAngle);
+	pdf = scalar(1.0) / solidAngle;
+	return sampleSphericalCap(sunDir.unit(), sunCosRadius(solidAngle));
+}
+
+v3s Mis::sampleSphericalCap(const v3s &axis, scalar cosAlpha)
+{
 	const scalar u = MU::getRand();
 	const scalar v = MU::getRand();
 	// cosθ uniform on [cos α, 1] is uniform in solid angle on the cap.
@@ -108,19 +112,18 @@ v3s Mis::sampleSunDisk(const v3s &sunDir, scalar solidAngle, scalar &pdf)
 
 	v3s tangent;
 	v3s bitangent;
-	shadingFrame(sun, tangent, bitangent);
+	shadingFrame(axis, tangent, bitangent);
 	v3s dir = tangent * (sinTheta * std::cos(phi)) +
-			  bitangent * (sinTheta * std::sin(phi)) + sun * cosTheta;
+			  bitangent * (sinTheta * std::sin(phi)) + axis * cosTheta;
 	if (dir.length() <= scalar(1e-12))
 	{
-		dir = sun;
+		dir = axis;
 	}
 	else
 	{
 		dir.setUnit();
 	}
 
-	pdf = scalar(1.0) / solidAngle;
 	return dir;
 }
 

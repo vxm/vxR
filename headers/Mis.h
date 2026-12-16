@@ -9,7 +9,7 @@ namespace vxCore
 
 ///
 /// Balance-heuristic weights and the two dome distributions mixed with the
-/// cosine BRDF. One sample per strategy:
+/// BRDF. One sample per strategy:
 ///   w_i = pdf_i / (pdf_brdf + pdf_sun + pdf_env)
 /// A strategy that was not drawn contributes a 0 pdf, which is the two-strategy
 /// form w = pdf_this / (pdf_this + pdf_other).
@@ -31,6 +31,8 @@ public:
 	/// 1/Ω inside the cone around sunDir, otherwise 0.
 	static scalar sunDiskPdf(const v3s &dir, const v3s &sunDir, scalar solidAngle);
 
+	/// Uniform in solid angle above cosMin around a unit axis.
+	static v3s sampleSphericalCap(const v3s &axis, scalar cosMin);
 	/// Uniform in solid angle on the sun's spherical cap. pdf is 1/Ω.
 	static v3s sampleSunDisk(const v3s &sunDir, scalar solidAngle, scalar &pdf);
 	/// Uniform on the hemisphere around normal. pdf is 1/(2π).

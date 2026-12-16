@@ -1,0 +1,169 @@
+#vxR scene
+#format ascii 1.0
+# Copper and glazed ceramic with procedural GGX roughness.
+# For the uniform reference, set both roughnessVariation entries to 0.0.
+# Uses the environment map bundled with vxR.
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0.0
+    end = 1.0
+    step = 1.0
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 960 540
+    pixelSamples = 128
+    rayDepth = 2
+    giMultiplier = 1.0
+    numThreads = -1
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.70710678 -0.24184476 0.66446302 0 0 0.93969262 0.34202014 0 -0.70710678 -0.24184476 0.66446302 0 0 3.175 -6.578 1]
+    focusDistance = 6.9
+    lensSize = 0.0
+    horizontalAperture = 1.22
+    verticalAperture = 1.80
+    focalLength = 3.80
+    pixelRadius = 1.0
+}
+
+node
+{
+name = "copper"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.36
+    roughnessVariation = 0.115
+    roughnessScale = 0.018
+    roughnessOctaves = 4
+    roughnessSeed = 19
+    metallic = 1
+}
+
+node
+{
+name = "copper_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0.84 0.89 -0.11 1]
+    shader = "copper"
+    color = 210 94 44
+    radius = 0.89
+}
+
+node
+{
+name = "glaze"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.24
+    roughnessVariation = 0.14
+    roughnessScale = 0.045
+    roughnessOctaves = 4
+    roughnessSeed = 6
+    metallic = 0
+}
+
+node
+{
+name = "glaze_sphere"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.934 0.76 0.16 1]
+    shader = "glaze"
+    color = 4 60 63
+    radius = 0.76
+}
+
+node
+{
+name = "slate"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.40
+    metallic = 0
+    ior = 1.44
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0.0
+    y = 0.0
+    z = 0.0
+    pointA = 0.0 0.0 0.0
+    pointB = 1.0 0.0 0.0
+    pointC = 0.0 0.0 1.0
+    shader = "slate"
+    color = 5 9 14
+}
+
+node
+{
+name = "key"
+type = "vxAreaLight"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.6 5 -3.2 1]
+    intensity = 2.65
+    color = 255 241 222
+    minX = -2.5
+    maxX = 2.5
+    minY = -1.5
+    maxY = 1.5
+    samples = 1
+}
+
+node
+{
+name = "rim"
+type = "vxAreaLight"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3 3.5 4.2 1]
+    intensity = 2.0
+    color = 202 225 255
+    minX = -3.0
+    maxX = 3.0
+    minY = -0.75
+    maxY = 0.75
+    samples = 1
+}
+
+node
+{
+name = "environment"
+type = "vxImage"
+active = "true"
+    imagePath = "../images/image.0001403.0000.jpg"
+    gain = 0.0
+    gamma = 2.2
+}
+
+node
+{
+name = "studio"
+type = "vxDome"
+active = "true"
+    imageNode = "environment"
+    lightImageNode = "environment"
+    radius = 1000.0
+    intensity = 0.65
+}

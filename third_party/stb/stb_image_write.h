@@ -1260,7 +1260,8 @@ static void stbiw__jpg_writeBits(stbi__write_context *s, int *bitBufP, int *bitC
       if(c == 255) {
          stbiw__putc(s, 0);
       }
-      bitBuf <<= 8;
+      /* Discard the byte just emitted before shifting the remaining 16 bits. */
+      bitBuf = (bitBuf & 0xffff) << 8;
       bitCnt -= 8;
    }
    *bitBufP = bitBuf;

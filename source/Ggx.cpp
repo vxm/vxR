@@ -1,0 +1,348 @@
+#include "Ggx.h"
+#include "Conductor.h"
+#include "Mis.h"
+#include "visible.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+using namespace vxCore;
+
+namespace
+{
+scalar saturate(scalar x)
+{
+	return std::clamp(x, scalar(0), scalar(1));
+}
+
+Color mixPigment(const Color &base, const Color &pigment, scalar amount)
+{
+	const auto mix = [amount](scalar a, scalar b) {
+		// Weighted endpoints retain a very dark pigment at full coverage.
+		return a == b ? a : saturate(MU::lerp(a, saturate(b), amount));
+	};
+	return {mix(base.r(), pigment.r()), mix(base.g(), pigment.g()),
+			mix(base.b(), pigment.b()), 1};
+}
+
+scalar schlickWeight(scalar cosine)
+{
+	const scalar x = 1 - saturate(cosine);
+	return x * x * x * x * x;
+}
+
+scalar luminance(const Color &c)
+{
+	return 0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b();
+}
+
+bool inNoiseRange(const v3s &p)
+{
+	// noise3 interpolates integer lattice corners, including floor(x)+1.
+	// Very distant plane hits or tiny scales can exceed that range.
+	constexpr scalar limit = std::numeric_limits<int>::max();
+	return std::abs(p.x()) < limit && std::abs(p.y()) < limit && std::abs(p.z()) < limit;
+}
+
+// Rotate the lattice between octaves so their grid lines do not coincide.
+v3s rotateOctave(const v3s &p, scalar frequency)
+{
+	return v3s(2 * p.x() - 2 * p.y() + p.z(),
+			   p.x() + 2 * p.y() + 2 * p.z(),
+			   -2 * p.x() - p.y() + 2 * p.z()) * (frequency / 3.0);
+}
+
+// The transpose brings the gradient back into the previous octave's frame.
+v3s unrotateGradient(const v3s &g)
+{
+	return v3s(2 * g.x() + g.y() - 2 * g.z(),
+			   -2 * g.x() + 2 * g.y() - g.z(),
+			   g.x() + 2 * g.y() + 2 * g.z()) * (1.0 / 3.0);
+}
+
+v3s bumpedNormal(const v3s &n, const v3s &view, const v3s &gradient,
+				 const Visible *object)
+{
+	// Only the tangential derivative tilts the surface. Do this in material
+	// space, then use the normal transform even for nonuniform mesh scales.
+	const v3s local = object ? object->materialNormal(n) : n;
+	if (!(local.length() > 0))
+		return n;
+	const v3s axis = local.unit();
+	const v3s tilted = axis - (gradient - axis * gradient.dot(axis));
+	const v3s world = object ? object->worldNormal(tilted) : tilted;
+	const scalar up = world.dot(n);
+	if (!(up > 0))
+		return n;
+
+	// Keep the slope below half the view cosine so even the mirror direction
+	// stays above the original surface as the view approaches the silhouette.
+	const v3s slope = world / up - n;
+	const scalar limit = 0.45 * n.dot(view);
+	const scalar length = slope.length();
+	return (n + (length > limit ? slope * (limit / length) : slope)).unit();
+}
+// A signed, normalized field. Keep the strength inside the division so
+// existing roughness patterns retain their original rounding.
+scalar variation(v3s p, unsigned octaves, std::uint32_t seed, scalar strength)
+{
+	const unsigned layers = std::clamp(octaves, 1u, GgxMaterial::maxOctaves);
+	scalar sum = 0, weight = 1, total = 0;
+	for (unsigned i = 0; i < layers; ++i)
+	{
+		if (!inNoiseRange(p))
+			break;
+
+		const auto layerSeed = seed ^ (0x9e3779b9u * (i + 1));
+		sum += weight * (2 * MU::noise3(p.x(), p.y(), p.z(), layerSeed) - 1);
+		total += weight;
+		weight *= 0.65;
+		p = rotateOctave(p, 2);
+	}
+	return total > 0 ? strength * sum / total : 0;
+}
+} // namespace
+
+scalar GgxMaterial::roughnessAt(const v3s &point) const
+{
+	const scalar base = saturate(roughness);
+	if (!(roughnessVariation > 0 && roughnessScale > 0))
+		return base;
+	return saturate(base + variation(point / roughnessScale, roughnessOctaves,
+									roughnessSeed, saturate(roughnessVariation)));
+}
+
+Color GgxMaterial::albedoAt(const v3s &point, const Color &base, scalar *noise) const
+{
+	const Color rgb(saturate(base.r()), saturate(base.g()), saturate(base.b()), 1);
+	if (noise)
+		*noise = 0;
+	if (!(albedoScale > 0) || (!noise && !hasAlbedoVariation()))
+		return rgb;
+
+	// Rotate the first octave too, so the axes of the pigment pattern do
+	// not line up with the object axes or the roughness lattice.
+	const v3s p = rotateOctave(point / albedoScale, 1) + v3s(0.23, 0.47, 0.61);
+	const scalar field = variation(p, albedoOctaves, albedoSeed, 1);
+	if (noise)
+		*noise = field;
+	if (!hasAlbedoVariation())
+		return rgb;
+	const scalar strength = saturate(albedoVariation);
+	if (albedoColor)
+	{
+		// Keep the original pigment in the valleys. Smoothly introduce the
+		// second pigment on the peaks, with a single mask for all channels.
+		if (field <= 0)
+			return rgb;
+		const scalar t = saturate(2 * field);
+		const scalar amount = strength * saturate(t * t * (3 - 2 * t));
+		return mixPigment(rgb, *albedoColor, amount);
+	}
+
+	// One gain preserves hue, even when the brightest channel reaches 1.
+	const scalar peak = std::max({rgb.r(), rgb.g(), rgb.b()});
+	scalar gain = 1 + strength * field;
+	if (peak * gain > 1)
+		gain = 1 / peak;
+	return {saturate(rgb.r() * gain), saturate(rgb.g() * gain), saturate(rgb.b() * gain), 1};
+}
+
+v3s GgxMaterial::bumpGradient(const v3s &point) const
+{
+	if (!hasBump())
+		return v3s::zero;
+
+	// Offset the first lattice so even points at the object origin have
+	// relief. Scale height with cell size to keep the slope control independent.
+	v3s p = rotateOctave(point / bumpScale, 1) + v3s(0.37, 0.73, 0.19);
+	v3s slopes[maxOctaves];
+	const unsigned layers = std::clamp(bumpOctaves, 1u, maxOctaves);
+	unsigned count = 0;
+	while (count < layers && inNoiseRange(p))
+	{
+		const auto seed = bumpSeed ^ (0x85ebca6bu * (count + 1));
+		MU::noise3(p.x(), p.y(), p.z(), seed, &slopes[count]);
+		++count;
+		p = rotateOctave(p, 2);
+	}
+
+	// Each octave doubles frequency and multiplies height by 0.35, so
+	// its derivative has 0.70 of the previous octave's weight.
+	v3s sum = v3s::zero;
+	scalar weight = 0;
+	while (count > 0)
+	{
+		sum = unrotateGradient(slopes[--count] + sum * 0.7);
+		weight = 1 + 0.7 * weight;
+	}
+	return weight > 0 ? sum * (2 * saturate(bumpStrength) / weight) : v3s::zero;
+}
+
+GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
+				 const v3s &normal, const v3s &view, const v3s &position,
+				 const Visible *object, scalar curvatureMask, const v3s *geometricNormal)
+{
+	if (!(normal.length() > 0 && view.length() > 0))
+		return;
+	m_n = normal.unit();
+	m_surfaceN = geometricNormal ? geometricNormal->unit() : m_n;
+	m_v = view.unit();
+	if (m_surfaceN.dot(m_v) < 0)
+	{
+		m_surfaceN.invert();
+		m_n.invert();
+	}
+	if (geometricNormal && (m_n.dot(m_surfaceN) <= 0 || m_n.dot(m_v) <= 0))
+		m_n = m_surfaceN;
+	const bool bump = material.hasBump();
+	const bool curved = material.hasCurvature() && curvatureMask != 0;
+	const bool uneven = curved && material.curvatureVariation > 0 && material.albedoScale > 0;
+	const bool textured = bump || material.roughnessVariation > 0 || material.hasAlbedoVariation() || uneven;
+	const v3s materialPoint = object && textured
+		? object->materialPosition(position) : position;
+	if (bump)
+	{
+		const auto bumped = bumpedNormal(m_n, m_v, material.bumpGradient(materialPoint), object);
+		if (bumped.dot(m_surfaceN) > 0)
+			m_n = bumped;
+	}
+	m_nv = saturate(m_n.dot(m_v));
+
+	scalar roughness = material.roughnessAt(materialPoint);
+	scalar field = 0;
+	m_albedo = material.albedoAt(materialPoint, base, uneven ? &field : nullptr);
+	scalar metal = saturate(material.metallic);
+	if (curved)
+	{
+		// Change the surface inputs once, before building either lobe or its PDF.
+		scalar mask = saturate(material.curvatureStrength) *
+					  std::clamp(curvatureMask, scalar(-1), scalar(1));
+		if (uneven)
+		{
+			// Pigment peaks favor deposits. Valleys favor exposed metal.
+			const scalar t = saturate(0.5 + (mask > 0 ? 2 : -2) * field);
+			mask *= 1 - saturate(material.curvatureVariation) * t * t * (3 - 2 * t);
+		}
+		const auto &pigment = mask > 0 ? material.edgeColor : material.cavityColor;
+		if (pigment)
+			m_albedo = mixPigment(m_albedo, *pigment, std::abs(mask));
+		roughness = saturate(roughness - mask * std::clamp(material.curvatureRoughness, -1.0, 1.0));
+		metal = saturate(metal + mask * std::clamp(material.curvatureMetallic, -1.0, 1.0));
+	}
+	m_alpha = std::max(scalar(0.001), roughness * roughness);
+	const scalar a2 = m_alpha * m_alpha;
+	m_viewRoot = std::sqrt(a2 + (1 - a2) * m_nv * m_nv);
+
+	const scalar ior = std::max(scalar(1), material.ior);
+	const scalar r = (ior - 1) / (ior + 1);
+	const scalar dielectric = r * r;
+	m_matched = ior == 1;
+	if (material.conductor && metal > 0)
+	{
+		m_conductor = material.conductor;
+		m_metal = metal;
+		// Only the dielectric fraction uses Schlick and the local pigment.
+		m_f0 = Color(dielectric * (1 - metal));
+		m_f90 = m_matched ? 0 : 1 - metal;
+	}
+	else
+	{
+		m_f0 = Color(dielectric * (1 - metal)) + m_albedo * metal;
+		m_f90 = m_matched ? metal : 1;
+	}
+
+	// Light crosses the dielectric interface on the way in and out. Factor
+	// out the view term here and apply the light term in evaluate().
+	const scalar grazing = schlickWeight(m_nv);
+	const scalar trans = 1 - dielectric;
+	m_diffuse = m_albedo * ((1 - metal) * trans * trans * (m_matched ? 1 : 1 - grazing));
+	if (m_conductor)
+	{
+		// Give the denoiser the same bare-metal reflectance as the shader.
+		m_albedo = m_albedo * (1 - metal) + m_conductor->normalReflectance() * metal;
+		if (metal == 1)
+		{
+			m_specularProbability = 1;
+			return;
+		}
+	}
+
+	// This only determines which proposal to draw. Both lobes enter every
+	// evaluation. Keep support for the grazing tail even on a dark surface.
+	const scalar spec = m_conductor ? luminance(fresnel(m_nv))
+									: luminance(m_f0) * (1 - grazing) + m_f90 * grazing;
+	const scalar diff = luminance(m_diffuse);
+	if (m_f90 > 0 || m_conductor)
+		m_specularProbability = diff == 0 ? 1 : std::clamp(spec / (spec + diff), 0.1, 0.9);
+}
+
+Color GgxBrdf::fresnel(scalar cosine) const
+{
+	if (m_metal == 1)
+		return m_conductor->reflectance(cosine);
+	const scalar grazing = schlickWeight(cosine);
+	const Color schlick = m_f0 * (1 - grazing) + Color(m_f90 * grazing);
+	return m_conductor ? schlick + m_conductor->reflectance(cosine) * m_metal : schlick;
+}
+
+v3s GgxBrdf::rayOrigin(const v3s &p) const
+{
+	// Keep secondary rays on the geometric side of the face. A fixed 0.01
+	// offset can step completely over a small bevel or a fine voxel.
+	const scalar scale = std::max({std::abs(p.x()), std::abs(p.y()), std::abs(p.z())});
+	return p + m_surfaceN * std::max(1e-9, 128 * std::numeric_limits<scalar>::epsilon() * scale);
+}
+
+GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light) const
+{
+	const scalar nl = saturate(m_n.dot(light));
+	if (!valid() || !(nl > 0) || !(m_surfaceN.dot(light) > 0))
+		return {};
+
+	const v3s h = (light + m_v).unit();
+	const scalar nh = saturate(m_n.dot(h));
+	const scalar a2 = m_alpha * m_alpha;
+	const scalar d = (1 - nh) * (1 + nh) + a2 * nh * nh;
+	const scalar distribution = a2 / (MU::PI * d * d);
+
+	// Height-correlated Smith G2 / (4 N.V N.L), rearranged to avoid
+	// taking reciprocals of either cosine at grazing angles.
+	const scalar lightRoot = std::sqrt(a2 + (1 - a2) * nl * nl);
+	const scalar visibility = 0.5 / (nl * m_viewRoot + m_nv * lightRoot);
+	const Color specular = fresnel(m_v.dot(h)) * (distribution * visibility);
+	const Color diffuse = m_diffuse * ((m_matched ? 1 : 1 - schlickWeight(nl)) / MU::PI);
+
+	// Visible-normal density divided by the reflection Jacobian 4 V.H.
+	const scalar pdfSpec = distribution / (2 * (m_nv + m_viewRoot));
+	const scalar pdf = m_specularProbability * pdfSpec +
+					   (1 - m_specularProbability) * Mis::cosineHemispherePdf(nl);
+	return {(diffuse + specular) * nl, pdf};
+}
+
+GgxBrdf::Sample GgxBrdf::sample() const
+{
+	if (!valid())
+		return {};
+	if (!MU::getBoolRand(m_specularProbability))
+	{
+		scalar cosine, pdf;
+		return {Mis::sampleCosineHemisphere(m_n, cosine, pdf), false};
+	}
+
+	// Dupuy & Benyoub, Sampling Visible GGX Normals with Spherical Caps
+	// (HPG 2023). Stretch only the components tangent to the surface.
+	const auto stretch = [&](const v3s &w) {
+		return w * m_alpha + m_n * ((1 - m_alpha) * m_n.dot(w));
+	};
+	const v3s stretchedView = stretch(m_v).unit();
+	// The cap spans cos(theta) in (-N.V', 1]. Its half-vector with V'
+	// is a visible normal on the unit hemisphere.
+	const v3s cap = Mis::sampleSphericalCap(m_n, -saturate(m_n.dot(stretchedView)));
+	const v3s micro = stretch(stretchedView + cap);
+	if (!(micro.length() > 0))
+		return {};
+	const v3s h = micro.unit();
+	return {(h * (2 * m_v.dot(h)) - m_v).unit(), true};
+}

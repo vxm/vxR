@@ -17,7 +17,7 @@ namespace vxCore
 /// structures (see tools/ab_bench.py).
 ///
 /// Counters are plain thread local integers. A render thread merges its own
-/// block into the totals exactly once, at the end of RenderProcess::render()
+/// block into the totals exactly once, after its last pixel span
 /// (PerfStats::flushThread). Nothing is atomic on the hot path.
 ///
 /// Cost when off: PERF_COUNT is one load of a bool that never changes while
@@ -83,8 +83,8 @@ enum class Phase : unsigned
 	kSceneBuild,   // includes kAccelBuild
 	kAccelBuild,   // AccelStructure::updateCache only
 	kRenderWall,   // first thread start to last thread end
-	kRenderExecute, // RenderProcess::execute, includes its 1s+ polling sleep
-	kImageConvert, // float buffer to RGBA8
+	kRenderExecute, // RenderProcess::execute, including setup and worker joins
+	kImageConvert, // optional display denoising and conversion to RGBA8
 	kImageEncode,  // JPEG encode and write
 	kTotal,
 	kCount
@@ -139,8 +139,9 @@ public:
 	}
 
 	/// Adds this thread's counters to the totals and zeroes them, so a
-	/// second call cannot count anything twice.
-	static void flushThread();
+	/// second call cannot count anything twice. The ID is the logical worker
+	/// index for this render, since the OS can reuse a finished thread's ID.
+	static void flushThread(unsigned worker);
 	/// True when this thread holds counts that were never flushed.
 	static bool hasUnflushed();
 

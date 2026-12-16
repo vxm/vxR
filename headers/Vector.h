@@ -10,8 +10,13 @@
 namespace vxCore
 {
 
-// TODO: add literal for scalar 0.0r
-using scalar = double; // float // double // __float128
+// The transport pipeline requires binary64 and ordered floating-point sums.
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || defined(_M_FP_FAST)
+#error "vxR requires precise floating-point semantics. Disable fast math."
+#endif
+using scalar = double;
+static_assert(sizeof(scalar) == 8 && std::numeric_limits<scalar>::is_iec559 &&
+			  std::numeric_limits<scalar>::digits == 53, "vxR requires IEEE 754 binary64");
 
 const scalar minScalar = std::numeric_limits<scalar>::min();
 const scalar tinyScalar = fabs(minScalar) * scalar(100000.0);

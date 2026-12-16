@@ -14,7 +14,7 @@ class SkyDistribution
 {
 public:
 	SkyDistribution() = default;
-	SkyDistribution(const float *rgba, unsigned width, unsigned height,
+	SkyDistribution(const scalar *rgba, unsigned width, unsigned height,
 					scalar gamma, scalar gain, scalar intensity, scalar lightClamp);
 
 	bool empty() const { return m_cdf.empty(); }

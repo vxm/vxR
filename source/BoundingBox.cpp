@@ -197,6 +197,9 @@ int BoundingBox::throwRay(const Ray &ray, Collision &col) const
 	{
 		col.setPosition(p);
 		col.setNormal(ray.direction().inverted());
+		// No entry face. Reusing this collision must not carry a prior
+		// surface's texture coordinates (or a brick's edge shading).
+		col.setUV({0.5, 0.5});
 		col.setValid(true);
 		return 1;
 	}

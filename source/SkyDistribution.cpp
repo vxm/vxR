@@ -1,15 +1,15 @@
 #include "SkyDistribution.h"
 
 #include "Color.h"
+#include "CompensatedSum.h"
 #include "Mis.h"
 
 #include <algorithm>
 #include <cmath>
-#include <numeric>
 
 using namespace vxCore;
 
-SkyDistribution::SkyDistribution(const float *rgba, unsigned width, unsigned height,
+SkyDistribution::SkyDistribution(const scalar *rgba, unsigned width, unsigned height,
 								 scalar gamma, scalar gain, scalar intensity, scalar lightClamp)
 	: m_width(width), m_height(height)
 {
@@ -29,6 +29,8 @@ SkyDistribution::SkyDistribution(const float *rgba, unsigned width, unsigned hei
 	m_rowCos[0] = 1;
 	const scalar dPhi = 2 * MU::PI / width;
 	scalar top = 1;
+	std::vector<CompensatedSum> masses(m_columns);
+	CompensatedSum cumulative;
 	for (unsigned y = 0; y < height; ++y)
 	{
 		const unsigned row = y / m_stepY;
@@ -36,7 +38,6 @@ SkyDistribution::SkyDistribution(const float *rgba, unsigned width, unsigned hei
 		const scalar area = dPhi * (top - bottom);
 		top = bottom;
 		m_rowCos[row + 1] = bottom;
-		auto *mass = m_cdf.data() + row * m_columns + 1;
 		for (unsigned x = 0; x < width; ++x, rgba += 4)
 		{
 			scalar r = rgba[0], g = rgba[1], b = rgba[2];
@@ -56,12 +57,20 @@ SkyDistribution::SkyDistribution(const float *rgba, unsigned width, unsigned hei
 			const scalar lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) * scale;
 			if (lum > 0 && std::isfinite(lum))
 			{
-				mass[x / m_stepX] += lum * area;
+				masses[x / m_stepX].add(lum * area);
+			}
+		}
+		if ((y + 1) % m_stepY == 0 || y + 1 == height)
+		{
+			for (unsigned col = 0; col < m_columns; ++col)
+			{
+				cumulative.add(masses[col].value());
+				m_cdf[row * m_columns + col + 1] = cumulative.value();
+				masses[col] = {};
 			}
 		}
 	}
-	std::partial_sum(m_cdf.begin(), m_cdf.end(), m_cdf.begin());
-	const scalar total = m_cdf.back();
+	const scalar total = cumulative.value();
 	if (!(total > 0) || !std::isfinite(total))
 	{
 		m_cdf.clear();

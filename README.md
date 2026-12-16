@@ -1,6 +1,6 @@
 # vxR
 
-vxR is an offline CPU ray tracer written in C++17. A scene is a text file of nodes: camera, lights, shaders, primitives, and render settings. The renderer shades each pixel with multiple samples and writes a display image plus a linear OpenEXR.
+vxR is an offline CPU ray tracer written in C++17. A scene is a text file containing camera, light, shader, primitive and render settings nodes. The renderer writes a linear RGB master with 64 bits per channel, a linear OpenEXR and a display image.
 
 Two accelerators sit on top of each other. The scene accelerator visits whole objects: `broadphase` (the default, a flat list) or `bvh` (a bounding-volume hierarchy). Each triangle mesh then has its own accelerator, chosen with `VXR_MESH`: `bvh` (the default closest-hit triangle tree), `csr` (the cell grid), or `ref` (the older grid walk). A uniform voxel grid is also a geometry of its own, and a mesh can be voxelized into one.
 
@@ -9,24 +9,41 @@ An example render with depth of field: [sample image](https://drive.google.com/f
 ## What it renders
 
 - **Voxel grid.** A uniform grid of active voxels. Resolution and size come from the scene. Without a `fill` attribute the grid builds a ground and a random sprinkle below `y = -0.57`. `fill = "sphere"` builds a ball of voxels around the grid center instead.
-- **Primitives.** Spheres, finite cylinders, and planes.
-- **Environment dome.** An image mapped on a sphere. `imageNode` is the visible background. `lightImageNode` is what missed rays and global-illumination samples read. `intensity` scales that light image only. `lightClamp` caps the brightest channel of one light sample so an HDR sun disk does not burn a few random hits; `0` leaves the sample unclamped. A small bright disk in that light image is also a sun: each shaded point traces one shadow ray toward it, and the light is the disk's integrated color after `intensity` and `lightClamp`. A wide bright sky is left to the hemisphere samples.
+- **Primitives.** Spheres, finite cylinders with both end caps, and planes. A ray starting inside a sphere or cylinder can hit the exit surface.
+- **Environment dome.** `imageNode` supplies the visible background. `lightImageNode` supplies the illumination. `intensity` scales the light only. `lightClamp` caps the brightest channel of a sky sample while preserving its hue. A value of `0` disables the clamp. For a compact sun disk, the clamp applies to the integrated light of the disk.
+- **Dome sampling.** Multiple importance sampling (MIS) combines a material sample, a shadow ray toward a detected sun disk, and a sky shadow ray. With an EXR light map, brighter patches of sky receive more samples. The renderer builds a table of at most 1024 × 512 cells and reads colors at full resolution. An 8-bit image or a map with no positive luminance uses uniform hemisphere sampling.
 - **Meshes.** ASCII PLY files, either as triangle meshes or voxelized into a grid (`vxGridGeometry`). The per-mesh triangle BVH (default) is written beside the PLY as `<file>.<16 hex>.mbvh`. The hex is a hash of the transform. The cache is reused when the file size, modification time, transform, and builder version still match. `VXR_MESH=csr` and `VXR_MESH=ref` skip that tree.
 - **Camera.** A perspective camera with focal length, film apertures, focus distance, and lens size for thin-lens depth of field. The node's 4x4 is Maya-style camera-to-world (translation in the last row); rays are built in camera space and then transformed. Optional `glow` and `glowSpread` trace a second ray from the same point on the lens, scattered by `glowSpread` radians, and add `glow` times its radiance. The color is still the double-precision sample, so a bright source blooms and a dim surface does not. The display image is the first time that energy is folded into 8 bits.
 - **Lights.** Area, point, sphere, sun, directional, ambient, and image-based lights, with shadow rays. A dome can light the scene on its own.
-- **Shading.** Diffuse response, glossy reflection, refraction (index 1.5), a one-hit subsurface scatter, and cosine-weighted hemisphere global illumination. Each lobe is a probability: a sample takes that ray when a random draw falls under the coefficient. Ray depth and samples per pixel are set in the scene. Shading is evaluated across a thread per column stride.
-- **Output.** The sample buffer stays linear. After sampling, Intel Open Image Denoise filters that plate using the first-hit surface color and the world normal. A closed lens with no pixel jitter treats those features as clean; a lens or pixel radius prefilters them first. `--no-denoise` skips the filter. A `.exr` beside the picture stores the linear plate as 32-bit float. The `.jpg` or `.png` is a display grade of that plate: luminance runs through a filmic shoulder so a bright sun keeps its hue, then sRGB, then a dither into 8 bits. Default file is `image.0000001.jpg` in the working directory.
+- **Shading.** [GGX materials](#ggx-materials) support opaque dielectrics and metals, with [measured conductor Fresnel](#measured-conductors), [procedural roughness](#procedural-roughness), [micro-bump mapping](#procedural-micro-bump-mapping), [albedo variation](#procedural-albedo-variation) and [curvature-aware wear](#curvature-aware-material-variation). Existing shaders keep their diffuse, glossy reflection, refraction, subsurface and GI coefficients. Ray depth and samples per pixel come from the render settings.
+- **Output.** Each render writes three files with a common stem. The default display path is `images/<scene>/<scene>.jpg` in the main checkout, shared by all worktrees. vxR adds a suffix such as `.0002` to avoid overwriting an existing render. Relative `--out` paths start under that `images/` folder. Absolute paths are used as given.
+
+## Color and lighting precision
+
+Keep scene values, lighting, shading and linear RGB samples in IEEE 754 binary64 (64 bits per channel). Keep fast math disabled. Compensated sums retain small light contributions alongside bright ones. The HDR sun detector examines every texel and weights it by its solid angle. EXR input is decoded as 32-bit floats and widened before lighting calculations. This preserves the precision available in the source.
+
+Use multithreading and SIMD where they preserve the calculation. Workers claim contiguous ranges of pixels. One worker evaluates every sample of a pixel in sequence, so a change in scheduling cannot reorder its sum. SIMD can process independent channels or rays in parallel. Preserve the order of operations within each channel and the compensation terms in light sums.
+
+To check an optimization, render the same scene with a fixed `--seed` using one worker and several workers. Compare the `.npy` files byte for byte on the same build and check the primary ray count with `--stats`. It must equal width × height × samples per pixel. The `-at` suite covers narrow frames, partial work ranges and repeated renders.
+
+| File | Contents |
+| --- | --- |
+| `.npy` | Full-precision master. Linear, unfiltered RGB stored as a row-major NumPy `float64` array of shape `(height, width, 3)`. Allow 24 bytes per pixel plus a small header. Use this file for numerical comparisons. |
+| `.exr` | Linear 32-bit float RGB for image editors and compositors. |
+| `.jpg` or `.png` | 8-bit display image with a filmic shoulder, sRGB encoding and dithering. |
+
+Intel Open Image Denoise processes a separate 32-bit copy for the EXR and display image. It uses first-hit surface color and world normals, prefiltering those guides when the lens or pixel radius introduces jitter. `--no-denoise` skips this step. Neither setting changes the master.
 
 ## Build
 
-Requires CMake 3.16 or newer, a C++17 compiler, and zlib (OpenEXR is read with TinyEXR).
+Requires CMake 3.16 or newer, a C++17 compiler, zlib, and Intel Open Image Denoise. On macOS, install the denoiser with `brew install open-image-denoise`. TinyEXR is included in the repository.
 
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-Release builds compile with `-O3`, `-ffast-math`, and `-march=native`. On x86_64 they also enable SSE2 and SSSE3. Link-time optimization is turned on when the compiler supports it.
+All renderer builds disable fast math and floating-point contraction (`-fno-fast-math -ffp-contract=off` on Clang and GCC, `/fp:strict` on MSVC). The build rejects fast math and requires binary64 scalars. On macOS, separate sine and cosine calls avoid a rounding difference when Clang combines them. Release builds on Clang and GCC use `-O3` and `-march=native`, adding SSE2 and SSSE3 on x86_64. Link-time optimization is enabled when supported.
 
 ## Usage
 
@@ -39,17 +56,19 @@ Release builds compile with `-O3`, `-ffast-math`, and `-march=native`. On x86_64
 | `-r -scene <file.vx>` | Render the scene. `-r` must come first. |
 | `--accel <name>` | Scene accelerator: `broadphase` (default) or `bvh`. |
 | `--seed <n>` | Same image for any thread count. Each pixel is seeded from `n` and its index. |
-| `--threads <n>` | Render threads. The default is `min(cores, 6)`. |
+| `--threads <n>` | Maximum render workers in Debug and Release. The default is `min(cores, 6)`. Workers are capped at the hardware thread count and the number of pixels. |
 | `--res <W>x<H>` | Override the scene resolution. |
 | `--samples <n>` | Override `pixelSamples`. |
-| `--out <file.jpg>` | Output path. The default is `image.NNNNNNN.jpg`. |
+| `--no-mis` | Sample the dome through the BRDF alone for GGX. Legacy shaders use the original GI ray and direct sun term. Skips the HDR sampling table. |
+| `--no-denoise` | Skip filtering the EXR and display image. The `.npy` master is always unfiltered. |
+| `--out <file.jpg>` or `--out <file.png>` | Display path. The `.npy` and `.exr` files use the same stem. Absolute paths are kept. A relative path is written under the main checkout's `images/`. With no `--out`, the file is `images/<scene>/<scene>.jpg`. |
 | `--stats` | Print ray counts, timings, and sanity checks. |
 | `--stats-out <file>` | Write those counters as JSON. Implies `--stats`. |
 | `--quiet` | Skip the per-ray debug print. |
-| `-at`, `-allTests` | Run the accelerator, grid, transform, and math unit tests. |
+| `-at`, `-allTests` | Run the accelerator, intersection, grid, transform, shader, dome sampling, and math tests. |
 | `-help`, `--help` | Print the short help text. |
 
-`VXR_MESH` selects the per-mesh accelerator: `bvh` (default), `csr`, or `ref`. `VXR_AT_SKIP_SCENES=1` skips scene files inside `-at`. `VXR_AT_SKIP_GRIDS=1` skips the voxel-grid cases. `VXR_AT_RAYS=N` caps the rays those tests cast.
+`VXR_MESH` selects the per-mesh accelerator from `bvh` (default), `csr`, or `ref`. For voxel grids, `VXR_GRID=ref` walks every cell along the ray. The default skips empty regions using the occupancy hierarchy. `VXR_AT_SKIP_SCENES=1` skips scene files inside `-at`. `VXR_AT_SKIP_GRIDS=1` skips the voxel-grid traversal comparisons. `VXR_AT_RAYS=N` caps the rays those tests cast.
 
 `scenes/demo.vx` is the fuller example. `scenes/single.vx` is a smaller one. `scenes/cam_identity.vx`, `cam_orbit.vx`, `cam_roll.vx`, `cam_translated.vx`, and `obj_*.vx` are cheap 320x180 checks of camera and object 4x4s. `scenes/juan_kloofendal.vx` lights a mesh from an OpenEXR sky, with `intensity` and `lightClamp` on the dome. `scenes/bg_kloofendal.vx`, `scenes/bg_dof.vx`, `scenes/bg_panther.vx`, and `scenes/bg_statue.vx` are smaller setups of the same kind. The Kloofendal scenes point at a local `.exr` outside this repository; change `imagePath` before rendering them. Other paths inside a scene, including PLY and image files, are resolved relative to the scene file.
 
@@ -64,14 +83,223 @@ Common types:
 | `vxClock` | Frame range (`start`, `end`, `step`). |
 | `vxRenderSettings` | Resolution, `pixelSamples`, `rayDepth`, `giMultiplier`. |
 | `vxCamera` | Transform, focus, lens, and apertures. |
-| `vxShader` | Diffuse, reflection, refraction, subsurface, and GI coefficients. A coefficient of `0` never fires that lobe. |
+| `vxShader` | Select GGX with `brdf = "ggx"` or use the legacy diffuse, reflection, refraction, subsurface and GI coefficients. |
 | `vxGrid` | Voxel resolution, size, and shader. Optional `fill`: `sphere` is a ball, `cave` fills the grid and clears `roomMin`..`roomMax`, a capsule of `mouthRadius` out through `mouth`, and a vertical shaft of `skylightRadius`. Optional `noiseScale`, `noiseCarve`, and `noiseAdd` eat holes out of the solid and grow lumps onto it. |
-| `vxGridGeometry` | PLY file voxelized into the grid. |
-| `vxGeometry` | PLY triangle mesh. |
+| `vxGridGeometry` | PLY surface voxelized into a [named grid](#smooth-mesh-normals-and-physical-bevels) or all grids. |
+| `vxGeometry` | PLY triangle mesh with optional [smooth shading](#smooth-mesh-normals-and-physical-bevels). |
 | `vxSphere`, `vxCylinder`, `vxPlane` | Analytic primitives. |
 | `vxDome` | Environment. `imageNode` is the background, `lightImageNode` is the light. Optional `intensity` and `lightClamp`. A compact bright disk in the light image casts shadows. |
 | `vxAreaLight`, `vxPointLight`, `vxSphereLight`, `vxSunLight`, `vxDirectLight`, `vxAmbientLight`, `vxIBLight` | Lights. |
 | `vxImage` | Image for a dome or an image-based light. `.exr` is read as linear HDR. JPEG, PNG, and the other formats stb_image supports are read as 8-bit. `gamma` and `gain` are applied when the image is sampled; use `gamma = 1.0` for an EXR sky. |
+
+## GGX materials
+
+Run the [material comparison](scenes/ggx_materials.vx) with the bundled environment map.
+
+```sh
+./build/vxR -r -scene scenes/ggx_materials.vx --accel bvh --seed 12345 --quiet --out ggx_materials/demo.png
+```
+
+The back row is blue ceramic and the front row is copper. Roughness increases from left to right through 0.14, 0.32, 0.50 and 0.74. The polished surfaces show distinct reflections. The rougher surfaces spread each highlight over a wider area.
+
+To use the same copper in another scene, add this node and set `shader = "copper"` on the geometry. Set its `color` to `236 106 54` for the example's copper tint.
+
+```text
+node
+{
+name = "copper"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.32
+    metallic = 1.0
+}
+```
+
+| Attribute | Default | Effect |
+| --- | --- | --- |
+| `roughness` | `0.5` | 0 is polished, 1 is rough. The GGX slope parameter is `max(0.001, roughness²)` so the sharpest reflection still has a finite width. |
+| `metallic` | `0.0` or `1.0` with a conductor | 0 gives a dielectric with a colored diffuse base and neutral highlights. At 1 the metal has no diffuse term. Intermediate values blend the two. |
+| `conductor` | Omitted | Choose `copper`, `bronze` or `gold` for measured reflectance. Omit it to use the surface color and Schlick Fresnel for metal. |
+| `ior` | `1.5` | Dielectric index of refraction relative to air. An IOR of 1.5 reflects 4% at normal incidence. Fully metallic surfaces ignore it. |
+
+Roughness and metallic are clamped to 0–1, and IOR to at least 1. The base color comes from the surface, including the voxel palette. A shader with any GGX parameter and no explicit `brdf` also selects GGX.
+
+GGX is opaque and isotropic. It replaces all legacy lobe coefficients on that shader. Keep the legacy shader for refraction or subsurface scattering. A scene can mix both kinds of shader. At each GGX hit the renderer samples local lights and the dome, then traces at most one indirect ray. At zero remaining bounces it still evaluates direct lighting.
+
+### Measured conductors
+
+The [three-metal scene](scenes/ggx_conductors.vx) shows gold, tin bronze and copper from left to right at the same roughness. The ceramic bases use 32³, 16³ and 8³ grids. It runs with the bundled panorama. For natural HDR lighting, point `imagePath` at a linear lat-long EXR and set `gamma = 1`. The `-at` suite can substitute an EXR with `VXR_AT_HDR` and checks the unfiltered binary64 output with one and six workers.
+
+```sh
+./build/vxR -r -scene scenes/ggx_conductors.vx --accel bvh --seed 12345 --quiet --out conductors/demo.jpg
+```
+
+Use the following shader on a mesh, grid or primitive. Set `conductor` to `"copper"`, `"bronze"` or `"gold"`. An unknown profile causes a scene error.
+
+```text
+node
+{
+name = "bare_copper"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    conductor = "copper"
+    roughness = 0.24
+}
+```
+
+A named conductor defaults to full metal coverage. Roughness, micro-bumps, smooth normals and bevels still shape its reflections. The measured metal supplies its own color, so voxel colors and procedural pigments only affect the exposed dielectric fraction. Explicit `metallic` values and curvature adjustments control coverage. For example, use a dark green pigment, `metallic = 0.75` and positive `curvatureMetallic` to suggest deposits in recesses. This approximates patches of oxide. It does not model thin-film interference.
+
+The shader uses the complex refractive index at each wavelength to compute unpolarized Fresnel reflectance for the angle between the view and microfacet normal. It integrates 380–780 nm at 1 nm spacing under CIE D65 daylight and caches the angular response in binary64. Direct and indirect rays use the same response. Radiance and HDR environments remain RGB. See the [measurements, color conversion and limits](data/spectra/README.md) for the Cu90Sn10 digitization, gold gamut bounds and numerical checks.
+
+For a color comparison replace each `conductor` line in the example with `metallic = 1`. That uses the RGB tints saved on the geometry. To isolate the angular difference from Schlick, also set each RGB tint to the corresponding [normal-incidence reflectance](data/spectra/README.md#from-a-spectrum-to-a-ggx-reflection) multiplied by 256. Keep the same seed, lighting, samples and camera.
+
+### Procedural roughness
+
+Run the [copper and glazed ceramic example](scenes/ggx_roughness.vx) with the bundled environment map. For a matching uniform render, set both `roughnessVariation` values to zero and use the same render seed.
+
+```sh
+./build/vxR -r -scene scenes/ggx_roughness.vx --accel bvh --seed 12345 --quiet --out roughness/demo.jpg
+```
+
+The copper shader uses these settings. Its roughness stays between 0.245 and 0.475. Most points lie closer to the base of 0.36.
+
+```text
+    brdf = "ggx"
+    metallic = 1
+    roughness = 0.36
+    roughnessVariation = 0.115
+    roughnessScale = 0.018
+    roughnessOctaves = 4
+    roughnessSeed = 19
+```
+
+| Attribute | Default | Effect |
+| --- | --- | --- |
+| `roughnessVariation` | `0` | Maximum change above or below the base roughness, clamped to 0–1. Zero keeps the finish uniform. |
+| `roughnessScale` | `0.1` | Size of the coarsest noise cells in object units. Smaller values give finer detail. Zero or negative values disable variation. |
+| `roughnessOctaves` | `4` | Number of noise layers, clamped to 1–8. Each layer halves the cell size. |
+| `roughnessSeed` | `0` | Nonnegative integer selecting the pattern independently of the render seed. |
+
+Smooth 3D noise varies the width of reflections without changing base color, normals or geometry. No UVs are required. The pattern follows meshes in their original model coordinates and moves with spheres, cylinders and voxel grids. Planes use world coordinates. Each hit uses one roughness value clamped to 0–1 for direct light, dome lighting and indirect bounces.
+
+### Procedural micro-bump mapping
+
+Micro-bumps tilt the shading normal so reflections bend across a surface. Compare the [roughness example](scenes/ggx_roughness.vx) with the [bumped version](scenes/ggx_microbump.vx). Both use the same copper, glaze, lights, camera and roughness patterns.
+
+```sh
+./build/vxR -r -scene scenes/ggx_roughness.vx --accel bvh --seed 12345 --quiet --out microbump/flat.jpg
+./build/vxR -r -scene scenes/ggx_microbump.vx --accel bvh --seed 12345 --quiet --out microbump/bumped.jpg
+```
+
+Add these settings to a GGX shader for the copper finish. The ceramic uses a gentler strength of `0.018` to keep its rim highlight smooth.
+
+```text
+    bumpStrength = 0.064
+    bumpScale = 0.029
+    bumpOctaves = 3
+    bumpSeed = 74
+```
+
+| Attribute | Default | Effect |
+| --- | --- | --- |
+| `bumpStrength` | `0` | Multiplies the surface slope, clamped to 0–1. Zero disables bumps. |
+| `bumpScale` | `0.025` | Coarsest cell size in object units. Smaller values give finer bumps at the same slope. Nonpositive values disable bumps. |
+| `bumpOctaves` | `3` | Number of noise layers, clamped to 1–8. Each layer halves the cell size and adds finer detail. |
+| `bumpSeed` | `0` | Nonnegative integer selecting a pattern independently of roughness and the render seed. |
+
+The renderer computes the slope of a smooth 3D height field in the same coordinates as procedural roughness. Bumps work with constant or varying roughness. Lighting and the denoiser share the tilted normal. Tilt tapers off at grazing angles to avoid flipped reflections. The original surface still determines intersections, ray offsets, silhouettes and cast shadows. Use enough pixel samples to resolve small features.
+
+### Procedural albedo variation
+
+Albedo is the surface color before lighting. Compare the [uniform colors](scenes/ggx_microbump.vx) with [procedural albedo](scenes/ggx_albedo.vx). These scenes share the same lights, camera, roughness and bumps.
+
+```sh
+./build/vxR -r -scene scenes/ggx_microbump.vx --accel bvh --seed 12345 --samples 192 --quiet --out albedo/before-spheres.jpg
+./build/vxR -r -scene scenes/ggx_albedo.vx --accel bvh --seed 12345 --samples 192 --quiet --out albedo/after-spheres.jpg
+```
+
+Add these settings to a GGX shader to vary the brightness of its surface color. The example uses them on the teal glaze.
+
+```text
+    albedoVariation = 0.76
+    albedoScale = 0.12
+    albedoOctaves = 5
+    albedoSeed = 90
+```
+
+| Attribute | Default | Effect |
+| --- | --- | --- |
+| `albedoVariation` | `0` | Strength from 0 to 1. Zero keeps the surface color unchanged. |
+| `albedoScale` | `0.1` | Size of the coarsest 3D noise cells in material coordinates. Nonpositive values disable variation. |
+| `albedoOctaves` | `4` | Number of layers, clamped to 1–8. Each layer halves the cell size. |
+| `albedoSeed` | `0` | Nonnegative integer selecting the pattern independently of the render seed. |
+| `albedoColor` | Omitted | Optional second linear RGB color. As with geometry `color`, each channel is divided by 256. |
+
+Without `albedoColor`, one noise value scales all three channels. A strength of `0.2` allows up to 20% brighter or darker color. The gain stops when the brightest channel reaches 1 to preserve hue. With `albedoColor`, the peaks of the noise field blend toward the second color in linear RGB. Strength sets the maximum blend fraction. The copper example uses `albedoColor = 98 26 9` for darker reddish patches.
+
+The pattern uses the same material coordinates as roughness, so it follows transformed meshes without UVs. Each hit evaluates the color once. On dielectrics it changes the diffuse base and leaves the specular highlight neutral. On RGB metals it changes the reflection tint. A bare measured conductor uses its own optical data. Direct light, indirect light, the sampling probabilities and the first-hit denoiser guide all use that local color. Roughness, normals and geometry stay unchanged.
+
+## Curvature-aware material variation
+
+The [mixed-grid example](scenes/ggx_curvature.vx) places a bronze mesh on a cylindrical base beside a ceramic sphere and grids of 9³, 18³ and 38³ cells. It uses bundled assets. For a matched baseline, set both `curvatureStrength` values to zero and keep the same render seed.
+
+```sh
+./build/vxR -r -scene scenes/ggx_curvature.vx --accel bvh --seed 12345 --quiet --out curvature/demo.jpg
+```
+
+For worn bronze, add these settings to a GGX shader.
+
+```text
+    curvatureStrength = 0.93
+    curvatureScale = 0.037
+    curvatureVariation = 0.83
+    edgeColor = 224 134 57
+    cavityColor = 4 29 25
+    curvatureRoughness = 0.27
+    curvatureMetallic = 0.84
+```
+
+| Attribute | Default | Effect |
+| --- | --- | --- |
+| `curvatureStrength` | `0` | Overall coverage from 0 to 1. Zero disables the effect and skips mesh preparation. |
+| `curvatureScale` | `0.02` | Length in world units. Wider bands on sharp edges and more response on gentle curves as it increases. Nonpositive values disable the effect. |
+| `curvatureVariation` | `0` | Break up wear with the albedo noise field, from 0 to 1. Pigment peaks favor deposits and valleys favor polishing. Uses `albedoScale`, `albedoOctaves` and `albedoSeed` even when `albedoVariation` is zero. |
+| `edgeColor`, `cavityColor` | Omitted | Optional linear RGB targets for convex and concave regions. Channels are divided by 256. An omitted target preserves the local color. |
+| `curvatureRoughness` | `0.2` | Maximum decrease in perceptual roughness on exposed edges and increase in recesses. Use zero for unchanged roughness. |
+| `curvatureMetallic` | `0` | Maximum increase in metallic on exposed edges and decrease in recesses. Positive values suit bare metal with oxide deposits. |
+
+The signed mask is positive on convex regions, negative in recesses and zero on a flat surface. For smooth surfaces with mean curvature `H`, the mask is `x / (1 + abs(x))` where `x = curvatureScale × H`. A sphere with radius equal to `curvatureScale` gives half coverage before strength and noise. A cylinder side has half the mean curvature of a sphere of the same radius. Planes stay neutral.
+
+Mesh preparation estimates mean curvature from the change in geometric normals across triangles and averages it at shared vertices by area. Exactly coincident positions share the estimate across split vertices. Results depend on mesh resolution and consistent orientation. On cylinders and voxel grids, a smooth band handles sharp rims and corners. The grid checks neighboring cells to distinguish exposed steps, flat joins and inside corners. Stud tops and feet receive opposite signs. Band widths are capped by local feature size.
+
+The mask mixes the local albedo after procedural texturing. Roughness and metallic adjustments accept values from −1 to 1 and the resulting parameters stay in 0–1. All light paths, sampling probabilities and the first-hit albedo guide use the same finish. Geometry and normals are unchanged. This approximates wear within each object. It does not simulate contact between separate objects, material removal or the history of exposure.
+
+## Smooth mesh normals and physical bevels
+
+The [rabbit comparison](scenes/ggx_bevel.vx) uses one PLY as a smooth metal casting and as two voxel shells at 18³ and 45³. The [lattice scene](scenes/ggx_lattice.vx) places a mesh bust, a 45³ voxel bust and an 18³ base under an 88³ perforated canopy. Both scenes work with the bundled panorama.
+
+| Node | Attribute | Default | Meaning |
+| --- | --- | --- | --- |
+| `vxGeometry` | `smoothAngle` | `0` | Maximum angle between adjacent triangle normals, in degrees. Zero preserves the existing PLY or flat shading. Try `58` for a casting. |
+| `vxGrid`, `vxCylinder` | `bevelRadius` | `0` | Radius in world units. Zero keeps sharp edges. Start at 5–15% of a cell width for grids. |
+| `vxGrid` | `studs` | `1` | Set to `0` for plain voxels without studs or painted brick seams. |
+| `vxGridGeometry` | `grid` | all grids | Name of the destination `vxGrid`. Use one source node per transform when placing several copies. |
+
+A positive `smoothAngle` generates angle-weighted corner normals at load time. Exactly coincident PLY vertices can join across a shared, consistently wound edge with two incident faces. Open boundaries, non-manifold edges, isolated point contacts and creases above the threshold stay separate. At a hit, the renderer interpolates the three normals by barycentric weight. GGX layers micro-bumps on the result. The triangle still defines the silhouette, culling, the permitted light hemisphere and the direction of the ray offset. GGX secondary rays now use a small scale-aware offset so thin details can cast contact shadows.
+
+A positive `bevelRadius` changes intersections for camera, shadow and bounce rays. The renderer rounds exposed voxel edges and corners, stud tops and both rims of a cylinder. Coplanar voxel joins stay sealed. The radius is limited to half a plain voxel or 22% of a studded voxel to leave the full stud base supported. Cylinder rims are limited to the smaller of radius and half-height. Studs have an open base and use at most their own radius and height. Imported triangle meshes retain their original topology.
+
+Use `fill = "mesh"` on the destination grid to start without procedural ground. The voxelizer marks cells intersected by the transformed triangles. This creates a shell, preserves openings large enough to resolve at the chosen density, and uses the grid tint. For a solid cube use `fill = "box"`. The existing `noiseScale`, `noiseCarve` and `noiseAdd` controls can break up either form.
+
+For natural lighting set the scene's `vxImage.imagePath` to a linear lat-long EXR and use `gamma = 1`. Keep the same camera, HDR, samples and seed for a baseline with `smoothAngle = 0` and `bevelRadius = 0`. The `-at` suite checks both bundled scenes across acceleration backends and compares linear masters from one and six workers. Set `VXR_AT_HDR` to run those tests with a local EXR and verify the sky distribution.
+
+```sh
+./build/vxR -r -scene scenes/ggx_bevel.vx --accel bvh --seed 12345 --samples 96 --out bevel/rabbits.jpg
+./build/vxR -r -scene scenes/ggx_lattice.vx --accel bvh --seed 12345 --res 4000x2400 --samples 192 --out bevel/lattice.jpg
+VXR_AT_HDR=/path/to/daylight.exr ./build/vxR -at
+```
 
 ## Background
 

@@ -2,7 +2,7 @@
 #define IMAGEDATA_H
 #include "memory"
 #include <array>
-#include <cstdlib>
+#include <vector>
 
 #include "Vector.h"
 #include "ImageProperties.h"
@@ -33,16 +33,9 @@ public:
 	///
 	ImagePropertiesHandle m_prop;
 	
-	struct MallocFree
-	{
-		void operator()(float *pixels) const { std::free(pixels); }
-	};
-
 	std::unique_ptr <unsigned char[]>	m_pc = nullptr;
-	std::unique_ptr <double[]>			m_pd = nullptr;
-	std::unique_ptr <float[]>			m_pf = nullptr;
-	/// HDR pixels from malloc, RGBA float, linear scene values.
-	std::unique_ptr <float, MallocFree>	m_hdr = nullptr;
+	/// Linear RGBA promoted to the renderer's precision on decode.
+	std::vector<scalar> m_hdr;
 	///
 	/// \brief get
 	/// \param coords
@@ -54,12 +47,9 @@ public:
 	/// \param coords
 	/// \return RGBA. 8-bit images are scaled to 0..1. Float images stay linear HDR.
 	///
-	std::array<double, 4> sample(const v2s &coords) const;
-	///
-	/// \brief adoptFloatRGBA
-	/// Takes ownership of a malloc'd RGBA float buffer.
-	///
-	void adoptFloatRGBA(float *pixels);
+	std::array<scalar, 4> sample(const v2s &coords) const;
+	/// Exact texel access for integration. Caller supplies in-bounds indices.
+	std::array<scalar, 4> texel(unsigned x, unsigned y) const;
 	///
 	/// \brief initialise
 	/// \return 
