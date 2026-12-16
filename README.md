@@ -95,6 +95,10 @@ Common types:
 | `vxAreaLight`, `vxPointLight`, `vxSphereLight`, `vxSunLight`, `vxDirectLight`, `vxAmbientLight`, `vxIBLight` | Lights. |
 | `vxImage` | Image for a dome or an image-based light. `.exr` is read as linear HDR. JPEG, PNG, and the other formats stb_image supports are read as 8-bit. `gamma` and `gain` are applied when the image is sampled; use `gamma = 1.0` for an EXR sky. |
 
+## Daylight Court
+
+The [4K sculpture gallery](scenes/lunar_court/README.md#daylight-court) combines a wax rabbit, measured metals, glass, smooth meshes and mixed voxel densities under a single natural HDR sky. See the scene notes for local asset requirements.
+
 ## Tidal Fold
 
 [Tidal Fold](scenes/reef.vx) uses one 2048³ grid. The renderer carves a floor, voxelizes three folded triangle sheets and grows a spiral from 38 overlapping Mandelbrot sections. The voxel array takes 8 GiB, plus 16 MiB and 32 KiB for occupancy. Allow additional memory for the two HDR image roles, sampling tables, meshes and film. Set the `vxImage` path to your local copy of `kloofendal_48d_partly_cloudy_puresky_8k.exr`. Paths are relative to the scene.

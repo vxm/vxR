@@ -2,6 +2,20 @@
 
 The [variants](variants/) include three portrait cameras ([porcelain](variants/porcelain.vx), [copper](variants/copper.vx) and [eclipse](variants/eclipse.vx)), a [neutral color reference](variants/neutral.vx) for Primary Court and the [exact 180° rotation](variants/half-turn.vx) with square studded floor panels. Each file resolves assets relative to its own directory.
 
+## Daylight Court
+
+[Daylight Court](../daylight_court.vx) keeps the low view, sculpture arrangement and 24 grids of Studded Court. A single Pretoria Gardens HDR dome at 132 degrees illuminates the scene through the lattice. The two area lights are removed. The camera uses a thin lens focused on the central platform.
+
+The rabbit and amber sphere use heterogeneous wax with forward scattering. The closed rabbit is derived from [the bundled scan](../bun_zipper.ply). Each of its five open boundary loops was capped by joining the reversed boundary edges to their loop centroid. The original triangles are unchanged. The measured gold, copper and bronze materials combine anisotropic GGX with the existing isotropic multiple-scattering approximation. Darker stone and lacquer on the side plinths keep the pale center distinct.
+
+Set the sky path to your local `pretoria_gardens_4k.exr`. The scene uses four local meshes under `geometry/` that are excluded from Git, namely `dogs.ply`, `dancing_faun_low.ply`, `tiger_snake.ply` and `tennyson_1.ply`.
+
+```sh
+mkdir -p images/daylight
+./build/vxR -r -scene scenes/daylight_court.vx --threads 16 --accel bvh --seed 271828 --quiet --res 960x540 --samples 24 --out "$PWD/images/daylight/preview.jpg"
+./build/vxR -r -scene scenes/daylight_court.vx --threads 16 --accel bvh --seed 271828 --quiet --res 3840x2160 --samples 128 --out "$PWD/images/daylight/court_4k.png"
+```
+
 ## Studded Court
 
 [Studded Court](../studded_court.vx) keeps the low camera and assets of The Court Gallery. The tiger turns 158 degrees around Y and the faun turns 92 degrees in the opposite direction. Each foreground corner has five six-by-six studded plates inset into the floor. Their stepped edges leave the center aisle clear.
