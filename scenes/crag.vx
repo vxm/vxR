@@ -1,0 +1,271 @@
+#vxR scene
+#format ascii 1.0
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 1
+    step = 1
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 7680 4320
+    pixelSamples = 64
+    rayDepth = 3
+    giMultiplier = 1
+    numThreads = -1
+}
+
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.15758563075855697 -0.09351100321416697 0.983067882323651 0 -0.07800318169754945 0.9912171228120304 0.1067900701811689 0 -0.9844197644417177 -0.09351100321416697 0.1489074197425809 0 2.65 1.67 -3.45 1]
+    focusDistance = 3.42
+    lensSize = 0.075
+    thinLens = 1
+    horizontalAperture = 1.2332671535
+    verticalAperture = 1.8
+    focalLength = 3.5
+    pixelRadius = 1
+}
+
+node
+{
+name = "copper"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.36
+    bumpStrength = 0.068
+    bumpScale = 0.018
+    roughnessVariation = 0.13
+    roughnessScale = 0.06
+    albedoVariation = 0.48
+    albedoScale = 0.115
+    conductor = "copper"
+}
+
+node
+{
+name = "oxide"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.48
+    bumpStrength = 0.08
+    bumpScale = 0.018
+    roughnessVariation = 0.13
+    roughnessScale = 0.06
+    albedoVariation = 0.48
+    albedoScale = 0.115
+    metallic = 0.24
+}
+
+node
+{
+name = "patina"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.64
+    bumpStrength = 0.107
+    bumpScale = 0.018
+    roughnessVariation = 0.13
+    roughnessScale = 0.06
+    albedoVariation = 0.48
+    albedoScale = 0.115
+    metallic = 0
+}
+
+node
+{
+name = "gold"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.194
+    bumpStrength = 0.012
+    bumpScale = 0.018
+    roughnessVariation = 0.03
+    roughnessScale = 0.06
+    albedoVariation = 0.48
+    albedoScale = 0.115
+    conductor = "gold"
+}
+
+node
+{
+name = "stone"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.63
+    bumpStrength = 0.11
+    bumpScale = 0.018
+    roughnessVariation = 0.13
+    roughnessScale = 0.06
+    albedoVariation = 0.48
+    albedoScale = 0.115
+    metallic = 0
+}
+
+node
+{
+name = "floor"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.35
+    bumpStrength = 0.023
+    bumpScale = 0.018
+    roughnessVariation = 0.13
+    roughnessScale = 0.06
+    albedoVariation = 0.48
+    albedoScale = 0.115
+    metallic = 0
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0
+    y = 0
+    z = 0
+    pointA = 0 0 0
+    pointB = 1 0 0
+    pointC = 0 0 1
+    shader = "floor"
+    color = 4 5 7
+}
+
+node
+{
+name = "maincopper"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urncopper.ply"
+    transform = [0.95 0 -0.0 0 0.0 0.95 0.0 0 0.0 -0.0 0.95 0 -1.21 0 0.21 1]
+    color = 235 111 51
+    shader = "copper"
+    smoothAngle = 54
+}
+
+node
+{
+name = "mainoxide"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urnoxide.ply"
+    transform = [0.95 0 -0.0 0 0.0 0.95 0.0 0 0.0 -0.0 0.95 0 -1.21 0 0.21 1]
+    color = 42 14 6
+    shader = "oxide"
+    smoothAngle = 54
+}
+
+node
+{
+name = "mainpatina"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urnpatina.ply"
+    transform = [0.95 0 -0.0 0 0.0 0.95 0.0 0 0.0 -0.0 0.95 0 -1.21 0 0.21 1]
+    color = 6 47 38
+    shader = "patina"
+    smoothAngle = 54
+}
+
+node
+{
+name = "maingold"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urngold.ply"
+    transform = [0.95 0 -0.0 0 0.0 0.95 0.0 0 0.0 -0.0 0.95 0 -1.21 0 0.21 1]
+    color = 255 190 60
+    shader = "gold"
+    smoothAngle = 54
+}
+
+node
+{
+name = "rock1"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/basalt.ply"
+    transform = [0.7730588257332438 0 0.27345941555546777 0 -0.0 0.92 0.0 0 -0.22343635173434567 -0.0 0.631645625903992 0 0.63 0.8648 0 1]
+    color = 4 5 6
+    shader = "stone"
+    smoothAngle = 27
+}
+
+node
+{
+name = "rock2"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/basalt.ply"
+    transform = [0.37969416723297633 0 -0.1258266242464471 0 0.0 0.21 0.0 0 0.10066129939715769 -0.0 0.3037553337863811 0 -0.24 0.1974 -0.84 1]
+    color = 4 5 6
+    shader = "stone"
+    smoothAngle = 27
+}
+
+node
+{
+name = "rock3"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/basalt.ply"
+    transform = [0.44102996002855877 0 -0.08940119885777754 0 0.0 0.29 0.0 0 0.07350765239417265 -0.0 0.3626246338012594 0 1.76 0.27259999999999995 -0.86 1]
+    color = 4 5 6
+    shader = "stone"
+    smoothAngle = 27
+}
+
+node
+{
+name = "hoop"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/ringgold.ply"
+    transform = [1.097535896509007 0 0.16587632704569513 0 -0.1622045885999692 0.2322549191394754 1.0732415030982685 0 -0.03470774137401 -1.0854297087032012 0.2296469467534874 0 0.69 1.134 1.21 1]
+    color = 255 190 60
+    shader = "gold"
+    smoothAngle = 54
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../../../HDRI/kloofendal_48d_partly_cloudy_puresky_8k.exr"
+    gamma = 1
+    gain = 0
+}
+
+node
+{
+name = "day"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    intensity = 0.68
+    radius = 1000
+    yaw = 79
+    lightClamp = 0
+}

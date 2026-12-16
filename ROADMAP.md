@@ -4,6 +4,8 @@ Correctness governs optimization. Keep fast math disabled and use IEEE 754 binar
 
 Next realism improvements, ordered by leverage. They build on the existing HDR dome and sun disk, linear sample buffer, denoise pass, EXR output, and per-mesh BVH.
 
+The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rendering, camera matching, persistent grid reuse and compositor output.
+
 ## Scene and camera transforms
 
 Landed (PR #4, `a562372`). Primary rays use the `vxCamera` 4x4, and mesh vertices are baked at import. Checked visually: orbit, elevation, roll (including 90°), dolly, from-below, from-above, and pitched. `juan_kloofendal.vx` and `tiger_snake_kloofendal.vx` still look right. A voxel grid stays in world space when the camera orbits (bricks stay axis-aligned). The numeric center ray matches `transformVector` within 1e-9.
@@ -54,7 +56,7 @@ Landed with item 1: a sun-disk shadow ray (pdf `1/Ω`, radiance `sunIrradiance/�
 
 ### 4. Color management
 
-Keep path tracing in linear (you’re there). Add a named view transform (filmic / AgX / ACES) and exposure. 8-bit JPEG without a grade still clips the sky you paid for in the EXR.
+The standalone display path already applies a filmic luminance curve and sRGB encoding. Add exposure in stops and selectable, documented view transforms. Compare a highlight ramp and saturated metals with the same linear master in Blender. Apply the view transform once.
 
 ### 5. Denoise with guide buffers
 
@@ -65,7 +67,7 @@ First-hit albedo and world normal guides are implemented. Evaluate a depth pass 
 - **Mesh detail.** Add tangent-space normal maps, subdivision for smooth silhouettes and topology-aware bevels for hard edges on imported PLY meshes.
 - **Material variation.** Add UV-mapped roughness and color, vertex color as albedo, and filtering for fine material detail.
 - **Ground detail.** Pair procedural roughness with subtle color variation and contact shading.
-- **Camera:** use `lensSize` / `focusDistance` for shallow DOF; a mild optical vignette.
+- **Camera.** The working tree includes optional circular aperture sampling and a planar focus target with `thinLens = 1`. Validate blur diameter against a focus chart and consider optical vignetting and measured lens profiles.
 - **Shadow rays with a real tMax to the light** — sharper contact, fewer lights leaking through.
 - **Russian roulette + adaptive spp** — spend samples on the silhouette and sun highlights, not the empty sky.
 
@@ -84,7 +86,31 @@ The next milestones extend the material calculation to wavelength-resolved light
 
 - **Subsurface** — existing `ssc*` knobs (`sscSamples`, `sscRadius`, `sscCoefficent`, `sscColorMultiplier`); a dipole or random-walk on the bust/snake would read as skin/scale, not painted plaster.
 - **Volume / aerial perspective** — cheap exponential fog toward the HDR horizon.
-- **Caustics** — glass/water; skip until MIS exists.
+- **Caustics.** Dome MIS is in place. Build a glass or water reference after validating transmission, then compare sampling methods for focused light.
 - **Firefly control.** Assess outlier handling against an unclamped reference and quantify any radiance bias.
 
-Scene and camera matrices, dome MIS and opaque GGX are implemented, with the transform limits noted above. The next steps are exposure and view transforms, then the remaining denoiser guide buffers.
+## Research after the current milestones
+
+These are experiments to consider after the existing work. No new shader modes, dependencies or scene syntax are scheduled yet. Start with rough diffuse reflection, then use that reference to judge whether a learned material adds useful detail.
+
+### Diffuse reflection under moving light
+
+The current opaque GGX shader combines specular reflection with a Lambertian base attenuated at the interface. Keep that as the baseline. Compare classic Oren–Nayar with [EON, an energy-preserving rough diffuse model](https://jcgt.org/published/0014/01/06/). Include Burley diffuse as an artistic comparison. Control diffuse roughness separately from highlight width and bump amplitude so we can tell which effect changes the appearance.
+
+**The basalt turntable.** Lock the camera on one fractured rock. Move a small area light from behind the camera to grazing incidence, then repeat under a rotating HDR dome. Compare the illuminated ridges, shadow boundary and brightness when light and view align. Repeat with a smooth sphere of the same material to separate shape from scattering. Keep geometry, albedo, specular response, seed and exposure fixed. A white plaster cast and a dark stone should reveal different failure modes.
+
+**Copper in transition.** Revisit the 8K vessel. Evaluate a continuous, filterable oxidation mask at the surface hit so the patina boundary can cross a triangle. Use the measured conductor for exposed metal and a rough dielectric for weathered areas. Mix complete material responses by coverage. Keep bare copper free of diffuse scattering. Compare close-ups at three distances and a slow focus pull for crawling edges. Treat this as patchy coverage. A translucent oxide film would require a separate layered model.
+
+**Checks.** Integrate the combined response over the hemisphere, test reciprocity and grazing angles, and check the smooth limit against the baseline. Use a white furnace to distinguish expected absorption from energy gain. Compare cosine sampling against numerical integration before adding a specialized sampler. Ensure light and material sampling evaluate the same response and use consistent PDFs.
+
+### Neural shaders
+
+**First candidate — a learned patina field.** Train a small network offline to predict coverage, tint and roughness from object-space position, curvature at several scales and a filtered surface footprint. Use registered scans or controlled multi-light photographs with recorded scale and provenance. Start with a procedural field as a known test target. Feed bounded parameters into the tested material models. Keep direct illumination, shadows and reflections in vxR. Rotate the sun and move the object independently to reveal baked lighting or patterns sliding across the surface.
+
+**A rock at three scales.** Compare the same basalt as a detailed mesh, a voxelized casting and a distant silhouette. Explore predicting a distribution of unresolved surface normals from the local footprint. The goal is to retain the broad glint of a mineral seam as individual facets become smaller than a pixel. Compare against supersampled geometry during a slow dolly. Measure temporal shimmer as well as single-frame error.
+
+**Later candidate — directional scattering.** Explore a compact, reciprocal approximation to a measured or simulated layered material. Compare with a fitted analytic model on withheld lighting and viewing angles. Evaluate a learned sampling distribution separately, keeping a known proposal with full support and an evaluable mixture PDF. See [NVIDIA’s neural appearance models](https://research.nvidia.com/labs/rtr/neural_appearance_models/) for work on layered materials, filtering and sampling.
+
+**Conditions for adoption.** Keep inference optional and independent of Blender. Record model version, training rights, inputs, units, domain and precision. Retain an analytic fallback. Use binary64 inference and accumulation in the reference path, with fast math disabled. Check seeded agreement across worker counts before optimizing batches or SIMD. Compare raw linear masters under unseen HDR maps, extreme angles and changes in scale. Record error, memory, render time and animated stability. Prefer the analytic material when it performs equally well.
+
+If generative diffusion is explored, keep it as a separate offline experiment for tileable material maps. Test generated maps under new illumination and label them as synthetic. Diffuse reflection remains a light-transport calculation.

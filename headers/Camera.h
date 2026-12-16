@@ -28,6 +28,7 @@ private:
 	scalar m_focusDistance = {1.0};
 
 	scalar m_focalLength = {1.0};
+	bool m_thinLens = false;
 	scalar m_lensSize = {0.02};
 	scalar m_horizontalAperture = {1.42};
 	scalar m_verticalAperture = {1.42};
@@ -196,6 +197,7 @@ public:
 	///
 	void setPixelRadius(const scalar &pixelRadius);
 	scalar lensSize() const;
+	void setThinLens(bool enabled) { m_thinLens = enabled; }
 	void setLensSize(const scalar &lensSize);
 	scalar focalLength() const;
 	void setFocalLength(const scalar &focalLength);

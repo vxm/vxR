@@ -126,6 +126,21 @@ Ray Camera::ray(const v2s &coord, Sampler &sampler) const
 	const auto compX = m_hApTan * xFactor - s.x() / (scalar(2.0) * m_rx);
 	const auto compY = m_vApTan * yFactor - s.y() / (scalar(2.0) * m_ry);
 
+	if (m_thinLens)
+	{
+		// Uniform entrance pupil in the plane perpendicular to the historical look axis.
+		const scalar k = std::sqrt(0.5);
+		const v3s forward(k, 0, k), across(k, 0, -k);
+		const scalar radius = m_lensSize * std::sqrt(MU::getRand());
+		const scalar angle = MU::getRand(2 * MU::PI);
+		const v3s pupil = across * (radius * std::cos(angle)) +
+						  v3s::constY * (radius * std::sin(angle));
+		const v3s target = forward * m_focusDistance +
+			(across * compY + v3s::constY * compX) * (m_focusDistance / m_focalLength);
+		const auto eye = m_transform.transformPoint(pupil);
+		return Ray{eye, m_transform.transformPoint(target) - eye, VisionType::kAll};
+	}
+
 	// Camera space: film X -> +Y, film Y -> +X, look along +Z. rotateX(pi/4) is
 	// the historical XZ yaw so identity-rotation cameras on the -X/-Z diagonal
 	// still aim at the origin. Thin lens lives here; the 4x4 is camera-to-world.

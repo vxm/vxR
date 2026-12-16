@@ -1,0 +1,9 @@
+schema_version = "1.0.0"
+id = "vxm"
+version = "0.1.0"
+name = "vxM Render Bridge"
+tagline = "Render vxR scenes in Blender"
+maintainer = "vxR contributors"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]

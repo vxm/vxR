@@ -233,7 +233,13 @@ void Scene::buildCameras()
 		m_camera->setTransform(transform);
 		for (const auto &attr : node->attributes())
 		{
-			if (attr.first == "glow")
+			if (attr.first == "thinLens")
+			{
+				if (!(fDistance > 0 && focalLength > 0 && lensSize >= 0))
+					throw std::invalid_argument("Invalid thin lens camera dimensions");
+				m_camera->setThinLens(node->getScalar("thinLens") != 0);
+			}
+			else if (attr.first == "glow")
 			{
 				m_camera->setGlow(node->getScalar("glow"));
 			}

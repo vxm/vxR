@@ -189,6 +189,28 @@ int TransformUnitTest::run()
 	}
 
 	{
+		Camera cam = makeTestCamera(Matrix44::identity44);
+		cam.setThinLens(true);
+		const auto axis = cam.cameraSpaceLook();
+		const v2s pixel(0.28, 0.71);
+		Sampler sampler(1u);
+		auto onPlane = [&](const Ray &ray) {
+			return ray.origin() + ray.direction() *
+				((4 - axis.dot(ray.origin())) / axis.dot(ray.direction()));
+		};
+		const auto expected = onPlane(cam.ray(pixel, sampler));
+		cam.setLensSize(0.1);
+		for (int i = 0; i < 32; ++i)
+		{
+			Sampler sample(1u);
+			const auto ray = cam.ray(pixel, sample);
+			if (std::abs(axis.dot(ray.origin())) > 1e-12 || ray.origin().length() > 0.100000001 ||
+				!nearVec(onPlane(ray), expected, 1e-9))
+				fail("circular aperture or off-axis planar focus");
+		}
+	}
+
+	{
 		Sampler a(1u);
 		Sampler b(1u);
 		Camera identity = makeTestCamera(Matrix44::identity44);
