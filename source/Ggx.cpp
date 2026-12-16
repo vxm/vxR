@@ -183,6 +183,13 @@ scalar variation(v3s p, unsigned octaves, std::uint32_t seed, scalar strength)
 }
 } // namespace
 
+scalar GgxMaterial::mediumField(const v3s &point) const
+{
+	// Bounded material-space noise keeps the extinction majorant valid.
+	const auto p = rotateOctave(point / subsurfaceScale, 1) + v3s(0.31, 0.71, 0.53);
+	return std::clamp(variation(p, 3, subsurfaceSeed, 1.8), -1.0, 1.0);
+}
+
 scalar GgxMaterial::roughnessAt(const v3s &point) const
 {
 	const scalar base = saturate(roughness);

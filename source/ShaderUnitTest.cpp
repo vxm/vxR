@@ -159,6 +159,71 @@ void testRenderWorkers(unsigned width, unsigned height)
 	}
 }
 
+void testMedium()
+{
+	MU::seedRand(1249, 6);
+	constexpr int trials = 80000;
+	// HG has Legendre moments g^l. Test both the mean and l=2, including
+	// directions near the poles where a poorly conditioned frame can fail.
+	for (scalar g : {-0.92, -0.45, 0.0, 1e-10, 0.57, 0.98})
+	{
+		scalar first = 0, second = 0;
+		v3s sum = v3s::zero;
+		const auto in = g < 0 ? v3s::constZ : v3s(1, -2, 3).unit();
+		for (int i = 0; i < trials; ++i)
+		{
+			const auto out = Subsurface::scatter(in, g);
+			if (!(std::abs(out.length() - 1) < 1e-12))
+			{
+				fail("invalid phase direction");
+				return;
+			}
+			const scalar mu = in.dot(out);
+			first += mu;
+			second += (3 * mu * mu - 1) / 2;
+			sum = sum + out;
+		}
+		if (std::abs(first / trials - g) > 0.01 ||
+			std::abs(second / trials - g * g) > 0.01 ||
+			(sum / trials - in * g).length() > 0.012)
+			fail("Henyey-Greenstein moments or azimuth");
+	}
+
+	// Compare delta tracking to independent integration of optical depth
+	// on a fixed chord. Rejected events must not advance the caller's point.
+	Sphere sphere;
+	GgxMaterial medium;
+	medium.subsurfaceMeanFreePath = 0.65;
+	medium.subsurfaceDensityVariation = 0.9;
+	medium.subsurfaceScale = 0.47;
+	medium.subsurfaceSeed = 37;
+	const v3s start(-0.3, 0.2, 0.1);
+	const auto dir = v3s(1, -0.25, 0.1).unit();
+	constexpr scalar distance = 0.68;
+	scalar depth = 0;
+	int transmitted = 0;
+	for (int i = 0; i < trials; ++i)
+	{
+		const auto sample = start + dir * (distance * (i + 0.5) / trials);
+		const scalar field = medium.mediumField(sphere.materialPosition(sample));
+		depth += (1 + medium.subsurfaceDensityVariation * field) * distance /
+				 (trials * medium.subsurfaceMeanFreePath);
+		v3s point = start;
+		scalar local;
+		if (!Subsurface::collision(sphere, medium, point, dir, distance, local))
+		{
+			++transmitted;
+			if (point != start)
+				fail("null events moved the ray origin");
+		}
+		else if (!(point.distance(start) < distance && std::abs(local) <= 1 &&
+				   local == medium.mediumField(sphere.materialPosition(point))))
+			fail("invalid medium collision");
+	}
+	if (std::abs(scalar(transmitted) / trials - std::exp(-depth)) > 0.008)
+		fail("heterogeneous optical depth");
+}
+
 void testSubsurface()
 {
 	const auto n = v3s::constY;
@@ -172,11 +237,13 @@ void testSubsurface()
 	int escaped = 0;
 	Collision exit;
 	Color weight;
+	GgxMaterial medium;
+	medium.subsurfaceMeanFreePath = 1;
 	const auto diffuse = GgxBrdf::diffuseExit(n, 1.44);
 	scalar flux = 0;
 	for (int i = 0; i < trials; ++i)
 	{
-		if (Subsurface::walk(sphere, n, n, 1, Color(0), 1, exit, weight))
+		if (Subsurface::walk(sphere, n, n, medium, Color(0), 1, exit, weight))
 			++escaped;
 		const scalar mu = (i + 0.5) / trials;
 		flux += diffuse.evaluate({std::sqrt(1 - mu*mu), mu, 0}).projected.r();
@@ -194,10 +261,11 @@ void testSubsurface()
 	mesh.addTriangle(0, 3, 2).computeArea();
 	mesh.addTriangle(1, 2, 3).computeArea();
 	mesh.close();
+	medium.subsurfaceMeanFreePath = 1e6;
 	const v3s start(0.25, 0.25, 0);
 	for (int i = 0; i < 256; ++i)
 	{
-		if (!Subsurface::walk(mesh, start, v3s::constMinusZ, 1e6, Color(1), 1, exit, weight) ||
+		if (!Subsurface::walk(mesh, start, v3s::constMinusZ, medium, Color(1), 1, exit, weight) ||
 			exit.position().z() <= 0 || weight.r() != 1)
 		{
 			fail("subsurface walk through a closed tetrahedron");
@@ -951,6 +1019,7 @@ int ShaderUnitTest::run()
 	testRenderWorkers(67, 13);  // Partial final spans.
 	testGgx();
 	testSubsurface();
+	testMedium();
 	testConductors();
 	testGgxRoughness();
 	testGgxAlbedo();

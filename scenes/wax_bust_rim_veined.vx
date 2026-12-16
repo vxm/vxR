@@ -1,0 +1,133 @@
+#vxR scene
+#format ascii 1.0
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 1
+    step = 1
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 2048 2560
+    pixelSamples = 64
+    rayDepth = 1
+    giMultiplier = 1
+    numThreads = -1
+}
+
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.7071067811865476 0 0.7071067811865476 0 0 1 0 0 -0.7071067811865476 0 0.7071067811865476 0 0 1.355 -3.17 1]
+    focusDistance = 2.7199999999999998
+    lensSize = 0.0045
+    horizontalAperture = 1.59
+    verticalAperture = 1.345
+    focalLength = 3.3
+    pixelRadius = 1
+}
+
+node
+{
+name = "floor"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.35
+    bumpStrength = 0.023
+    bumpScale = 0.018
+    roughnessVariation = 0.13
+    roughnessScale = 0.06
+    albedoVariation = 0.48
+    albedoScale = 0.115
+    metallic = 0
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0
+    y = 0
+    z = 0
+    pointA = 0 0 0
+    pointB = 1 0 0
+    pointC = 0 0 1
+    shader = "floor"
+    color = 4 5 7
+}
+
+node
+{
+name = "wax"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.33
+    ior = 1.44
+    subsurfaceDensityVariation = 0.75
+    subsurfaceAbsorptionVariation = 0.58
+    subsurfaceScale = 0.028
+    subsurfaceSeed = 37
+    subsurfaceAnisotropy = 0.48
+    subsurfaceMeanFreePath = 0.0045
+}
+
+node
+{
+name = "bust"
+type = "vxGeometry"
+active = "true"
+    filePath = "../geometry/juan_0.ply"
+    transform = [3.1085838458278836 0 2.5172815641993496 0 0 4 0 0 -2.5172815641993496 0 3.1085838458278836 0 0 0.983836 0 1]
+    color = 250 232 211
+    shader = "wax"
+    smoothAngle = 65
+}
+
+node
+{
+name = "backdrop"
+type = "vxGeometry"
+active = "true"
+    filePath = "wax_backdrop.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+    color = 3 5 8
+    shader = "floor"
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../../../HDRI/lakeside_sunrise_4k.exr"
+    gamma = 1
+    gain = 0
+}
+
+node
+{
+name = "day"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    intensity = 0.94
+    radius = 1000
+    yaw = 241
+    lightClamp = 0
+}

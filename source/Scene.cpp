@@ -808,6 +808,37 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				throw std::invalid_argument(node.name() + ".conductor must be copper, bronze or gold");
 			hasParameters = true;
 		}
+		else if (name == "subsurfaceAnisotropy" || name == "subsurfaceDensityVariation" ||
+				 name == "subsurfaceAbsorptionVariation" || name == "subsurfaceScale" ||
+				 name == "subsurfaceSeed")
+		{
+			scalar x;
+			auto invalid = [&]() { throw std::invalid_argument(node.name() + ": invalid " + name); };
+			if (!readNumber(x) || !std::isfinite(x))
+				invalid();
+			if (name == "subsurfaceAnisotropy")
+			{
+				if (std::abs(x) >= 1) invalid();
+				material.subsurfaceAnisotropy = x;
+			}
+			else if (name == "subsurfaceScale")
+			{
+				if (x <= 0) invalid();
+				material.subsurfaceScale = x;
+			}
+			else if (name == "subsurfaceSeed")
+			{
+				if (x < 0 || x > std::numeric_limits<std::uint32_t>::max() || x != std::floor(x))
+					invalid();
+				material.subsurfaceSeed = static_cast<std::uint32_t>(x);
+			}
+			else
+			{
+				if (x < 0 || x > 1) invalid();
+				(name == "subsurfaceDensityVariation" ? material.subsurfaceDensityVariation :
+				 material.subsurfaceAbsorptionVariation) = x;
+			}
+		}
 		else if (name == "subsurfaceMeanFreePath")
 		{
 			auto &path = material.subsurfaceMeanFreePath;

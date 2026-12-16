@@ -194,11 +194,11 @@ For cloudy wax, put these settings on a dielectric `vxShader` and give a closed 
     subsurfaceMeanFreePath = 0.14
 ```
 
-The mean free path is the average distance between extinction events in world units. Zero keeps the original local diffuse material. Increase the distance to spread light farther, or scale it along with the model to preserve the effect. With scattering enabled, the linear surface color at the first hit becomes the RGB single-scattering albedo throughout that walk. A small channel difference compounds over many collisions.
+The mean free path is the average distance between extinction events in world units. Zero keeps the original local diffuse material. Increase the distance to spread light farther, or scale it along with the model to preserve the effect. With scattering enabled, the linear surface color at the first hit sets the baseline RGB single-scattering albedo for that walk. A small channel difference compounds over many collisions.
 
-GGX retains surface reflection and replaces the diffuse base with an isotropic random walk. It samples exponential free flights, applies absorption per collision and uses Russian roulette on long paths. The diffuse boundary approximation uses Schlick transmission, internal diffuse reflection and an escape probability averaged over angles. A successful exit gets its own local lights, dome sampling and indirect continuation. Internal collisions are independent of ray depth.
+GGX retains surface reflection and replaces the diffuse base with a random walk that defaults to isotropic scattering. It samples exponential free flights, applies absorption per collision and uses Russian roulette on long paths. The diffuse boundary approximation uses Schlick transmission, internal diffuse reflection and an escape probability averaged over angles. A successful exit gets its own local lights, dome sampling and indirect continuation. Internal collisions are independent of ray depth.
 
-Use closed, consistently oriented triangle meshes or spheres. Open surfaces, nested media, transparent refraction, directional scattering and light transmitted onto other objects through shadow rays are outside this model. Use a nonmetallic shader with IOR at least 1. The example values are illustrative, not measurements of wax.
+Use closed, consistently oriented triangle meshes or spheres. Open surfaces, nested media, transparent refraction and light transmitted onto other objects through shadow rays are outside this model. Use a nonmetallic shader with IOR at least 1. The example values are illustrative, not measurements of wax.
 
 Compare [wax spheres](scenes/wax.vx) with [opaque spheres](scenes/wax_control.vx) or [a wax casting](scenes/wax_carving.vx) with [the opaque mesh](scenes/wax_carving_control.vx). Set the sky image path to your local HDR environment.
 
@@ -210,6 +210,24 @@ for scene in wax_bust wax_bust_rim; do
   ./build/vxR -r -scene "scenes/$scene.vx" --accel bvh --seed 271828 --res 2048x2560 --samples 64 --out "$PWD/images/wax/$scene.png"
 done
 ```
+
+### Heterogeneous wax and directional scattering
+
+Add these settings alongside a positive `subsurfaceMeanFreePath` to reproduce the [backlit wax study](scenes/wax_bust_rim_veined.vx). The [full portrait](scenes/wax_bust_veined.vx) uses a more moderate forward bias of 0.35. Run the portrait command above with `wax_bust_veined wax_bust_rim_veined` for the new pair.
+
+```vx
+    subsurfaceDensityVariation = 0.75
+    subsurfaceAbsorptionVariation = 0.58
+    subsurfaceScale = 0.028
+    subsurfaceSeed = 37
+    subsurfaceAnisotropy = 0.48
+```
+
+- Both variation amounts range from 0 to 1 and default to 0. A shared three-octave field F in [−1, 1] follows the object. The scale is positive in material coordinates (default 0.05), and the seed is an unsigned 32-bit integer (default 0).
+- Extinction is (1 + density variation × F) divided by the baseline mean free path. Delta tracking samples proposals at the maximum rate and skips null collisions without redirecting the ray. Absorption variation multiplies each channel's per-collision absorption probability by (1 + absorption variation × F), capped at 1. This makes denser patches more absorbing when both controls are positive.
+- `subsurfaceAnisotropy` is the Henyey–Greenstein mean cosine g, strictly between −1 and 1. Positive values favor forward travel, negative values favor reversal, and zero preserves isotropic scattering. This parameter is independent of GGX reflection anisotropy.
+
+For a controlled comparison, zero the two variations to isolate directionality, or set g to zero to isolate spatial variation. These procedural settings describe an illustrative material with a diffuse boundary. They have no measured calibration.
 
 ### Anisotropic reflections
 

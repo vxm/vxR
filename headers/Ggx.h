@@ -46,6 +46,13 @@ struct GgxMaterial
 
 	scalar subsurfaceMeanFreePath = 0; // world units, zero keeps the local base
 
+	scalar subsurfaceAnisotropy = 0;
+	scalar subsurfaceDensityVariation = 0;
+	scalar subsurfaceAbsorptionVariation = 0;
+	scalar subsurfaceScale = 0.05;
+	std::uint32_t subsurfaceSeed = 0;
+	scalar mediumField(const v3s &point) const;
+
 	bool hasCurvature() const { return curvatureStrength > 0 && curvatureScale > 0; }
 
 	/// Perceptual roughness at a point in the object's material coordinates.

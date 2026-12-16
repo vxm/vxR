@@ -1,6 +1,7 @@
 #pragma once
 
 #include "visible.h"
+#include "Ggx.h"
 #include "Mis.h"
 #include "MathUtils.h"
 #include <algorithm>
@@ -11,10 +12,59 @@ namespace vxCore
 {
 namespace Subsurface
 {
-// Homogeneous medium with isotropic scattering and a diffuse interface.
+// Inverse CDF of Henyey-Greenstein, factored to avoid division by g near
+// isotropy. Reflect the cosine for backward scattering. g = <wi dot wo>
+// with both vectors pointing along the direction of travel.
+inline v3s scatter(const v3s &incoming, scalar g)
+{
+	const scalar u = MU::getRand();
+	const scalar phi = 2 * MU::PI * MU::getRand();
+	if (g == 0)
+	{
+		const scalar z = 2 * u - 1;
+		const scalar r = std::sqrt(std::max(0.0, 1 - z * z));
+		return {r * std::cos(phi), r * std::sin(phi), z};
+	}
+	const scalar a = std::abs(g);
+	const scalar ratio = (1 - a) / (1 - a + 2 * a * u);
+	const scalar delta = std::min(2.0, 2 * (1 - u) * (1 + a * u) * ratio * ratio);
+	const scalar mu = g > 0 ? 1 - delta : delta - 1;
+	const scalar r = std::sqrt(delta * (2 - delta));
+	const auto t = incoming.cross(std::abs(incoming.z()) < 0.9 ? v3s::constZ : v3s::constY).unit();
+	return (incoming * mu + t * (r * std::cos(phi)) +
+			incoming.cross(t) * (r * std::sin(phi))).unit();
+}
+
+// Delta tracking along one interior segment. Rejected candidates never
+// change direction, consume scattering depth or require new intersections.
+inline bool collision(const Visible &solid, const GgxMaterial &medium, v3s &p,
+					  const v3s &dir, scalar distance, scalar &field)
+{
+	const scalar amplitude = medium.subsurfaceDensityVariation;
+	const scalar majorant = 1 + amplitude;
+	const scalar path = medium.subsurfaceMeanFreePath / majorant;
+	scalar flight = 0;
+	field = 0;
+	for (;;)
+	{
+		flight -= path * std::log1p(-MU::getRand());
+		if (flight >= distance)
+			return false;
+		const auto candidate = p + dir * flight;
+		if (amplitude || medium.subsurfaceAbsorptionVariation)
+			field = medium.mediumField(solid.materialPosition(candidate));
+		if (!amplitude || MU::getRand() * majorant < 1 + amplitude * field)
+		{
+			p = candidate;
+			return true;
+		}
+	}
+}
+
+// A diffuse interface with homogeneous or spatially varying extinction.
 // Sample extinction, then account for absorption by survival weighting.
 // The same solid must return the nearest intersection from inside.
-inline bool walk(const Visible &solid, v3s p, v3s outward, scalar meanFreePath,
+inline bool walk(const Visible &solid, v3s p, v3s outward, const GgxMaterial &medium,
                  const Color &albedo, scalar escape, Collision &exit, Color &weight)
 {
 	weight = Color(1);
@@ -42,17 +92,20 @@ inline bool walk(const Visible &solid, v3s p, v3s outward, scalar meanFreePath,
 		hit.setPosition(p); // Reference mesh traversal starts in the origin cell.
 		if (!solid.throwRay(Ray(p, dir, VisionType::kInterior), hit) || !hit.isValid())
 			return false;
-		const scalar flight = -meanFreePath * std::log1p(-MU::getRand());
-		if (flight < p.distance(hit.position()))
+		scalar field;
+		if (collision(solid, medium, p, dir, p.distance(hit.position()), field))
 		{
-			p = p + dir * flight;
-			weight *= albedo;
+			if (medium.subsurfaceAbsorptionVariation)
+			{
+				const scalar factor = 1 + medium.subsurfaceAbsorptionVariation * field;
+				auto survive = [factor](scalar a) { return std::max(0.0, 1 - (1 - a) * factor); };
+				weight *= Color(survive(albedo.r()), survive(albedo.g()), survive(albedo.b()), 1);
+			}
+			else
+				weight *= albedo;
 			if (weight.r() + weight.g() + weight.b() == 0)
 				return false;
-			const scalar z = 2 * MU::getRand() - 1;
-			const scalar r = std::sqrt(std::max(0.0, 1 - z * z));
-			const scalar phi = 2 * MU::PI * MU::getRand();
-			dir = v3s(r * std::cos(phi), r * std::sin(phi), z);
+			dir = scatter(dir, medium.subsurfaceAnisotropy);
 			continue;
 		}
 		const auto *face = solid.geometricNormal(hit);

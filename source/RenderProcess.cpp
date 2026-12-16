@@ -551,7 +551,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 	Collision exit;
 	Color weight;
 	if (!Subsurface::walk(*col.m_geo, col.position(), brdf.surfaceNormal(),
-						  material.subsurfaceMeanFreePath, brdf.albedo(), escape, exit, weight))
+						  material, brdf.albedo(), escape, exit, weight))
 		return surface;
 	const auto diffuse = GgxBrdf::diffuseExit(exit.normal(), eta);
 	const Ray incident(exit.position(), exit.normal().inverted(), VisionType::kOpaque);

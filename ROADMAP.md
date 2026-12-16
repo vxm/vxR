@@ -84,7 +84,7 @@ The next milestones extend the material calculation to wavelength-resolved light
 
 ## Later / specialized
 
-- **Subsurface** — [GGX wax](README.md#subsurface-scattering) uses a homogeneous random walk with diffuse boundary transmission. Directional phase functions, refractive boundaries, heterogeneous media and measured scattering coefficients remain open.
+- **Subsurface** — [GGX wax](README.md#subsurface-scattering) supports [heterogeneous extinction and absorption with Henyey–Greenstein scattering](README.md#heterogeneous-wax-and-directional-scattering). Refractive boundaries, measured scattering coefficients and imported volume fields remain open.
 - **Volume / aerial perspective** — cheap exponential fog toward the HDR horizon.
 - **Caustics.** Dome MIS is in place. Build a glass or water reference after validating transmission, then compare sampling methods for focused light.
 - **Firefly control.** Assess outlier handling against an unclamped reference and quantify any radiance bias.
