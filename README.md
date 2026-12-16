@@ -202,6 +202,15 @@ Use closed, consistently oriented triangle meshes or spheres. Open surfaces, nes
 
 Compare [wax spheres](scenes/wax.vx) with [opaque spheres](scenes/wax_control.vx) or [a wax casting](scenes/wax_carving.vx) with [the opaque mesh](scenes/wax_carving_control.vx). Set the sky image path to your local HDR environment.
 
+The [full bust](scenes/wax_bust.vx) and [rim-lit portrait](scenes/wax_bust_rim.vx) use the closed Juan mesh and a finite dark backdrop. Both use `lakeside_sunrise_4k.exr` as the only light source. The portraits use shorter mean free paths of 0.0065 and 0.0045 world units to preserve small facial features. Set `subsurfaceMeanFreePath = 0` for an opaque comparison.
+
+```sh
+mkdir -p images/wax
+for scene in wax_bust wax_bust_rim; do
+  ./build/vxR -r -scene "scenes/$scene.vx" --accel bvh --seed 271828 --res 2048x2560 --samples 64 --out "$PWD/images/wax/$scene.png"
+done
+```
+
 ### Anisotropic reflections
 
 Add these settings to a GGX shader for a directional finish.
