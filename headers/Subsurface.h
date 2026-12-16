@@ -61,20 +61,33 @@ inline bool collision(const Visible &solid, const GgxMaterial &medium, v3s &p,
 	}
 }
 
-// A diffuse interface with homogeneous or spatially varying extinction.
-// Sample extinction, then account for absorption by survival weighting.
-// The same solid must return the nearest intersection from inside.
-inline bool walk(const Visible &solid, v3s p, v3s outward, const GgxMaterial &medium,
-                 const Color &albedo, scalar escape, Collision &exit, Color &weight)
+// Reduced single-scattering albedo gives OIDN a noise-free proxy for
+// diffuse body reflectance. Keep it separate from radiance and path RNG.
+inline Color guide(const GgxMaterial &medium, const Color &albedo, const v3s &local)
 {
-	weight = Color(1);
-	scalar cosine, pdf;
-	auto inward = [&]() {
-		const scalar scale = std::max({std::abs(p.x()), std::abs(p.y()), std::abs(p.z())});
-		p = p - outward * std::max(1e-9, 128 * std::numeric_limits<scalar>::epsilon() * scale);
-		return Mis::sampleCosineHemisphere(outward.inverted(), cosine, pdf);
+	const scalar absorption = medium.subsurfaceAbsorptionVariation == 0 ? 1 :
+		1 + medium.subsurfaceAbsorptionVariation * medium.mediumField(local);
+	auto reflectance = [&](scalar a) {
+		const scalar loss = std::clamp((1 - a) * absorption, 0.0, 1.0);
+		const scalar scatter = (1 - loss) * (1 - medium.subsurfaceAnisotropy);
+		const scalar r = std::sqrt(loss / (loss + scatter));
+		return (1 - r) / (1 + r);
 	};
-	auto dir = inward();
+	return {reflectance(albedo.r()), reflectance(albedo.g()), reflectance(albedo.b()), 1};
+}
+
+inline v3s inside(const v3s &p, const v3s &outward)
+{
+	const scalar scale = std::max({std::abs(p.x()), std::abs(p.y()), std::abs(p.z())});
+	return p - outward * std::max(1e-9, 128 * std::numeric_limits<scalar>::epsilon() * scale);
+}
+
+// The callback can accumulate direct light at every boundary encounter.
+// Return true only for a continuing internal reflection.
+template<class Boundary>
+inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &medium,
+					  const Color &albedo, Color &weight, Boundary boundary)
+{
 	for (unsigned step = 0; ; ++step)
 	{
 		// Keep even highly reflective, optically thick walks finite in expectation.
@@ -85,13 +98,13 @@ inline bool walk(const Visible &solid, v3s p, v3s outward, const GgxMaterial &me
 			const scalar q = step / (step + 1.0);
 			const scalar survival = std::min(q * q, std::max({weight.r(), weight.g(), weight.b()}));
 			if (MU::getRand() >= survival)
-				return false;
+				return;
 			weight = weight / survival;
 		}
 		Collision hit;
 		hit.setPosition(p); // Reference mesh traversal starts in the origin cell.
 		if (!solid.throwRay(Ray(p, dir, VisionType::kInterior), hit) || !hit.isValid())
-			return false;
+			return;
 		scalar field;
 		if (collision(solid, medium, p, dir, p.distance(hit.position()), field))
 		{
@@ -104,23 +117,40 @@ inline bool walk(const Visible &solid, v3s p, v3s outward, const GgxMaterial &me
 			else
 				weight *= albedo;
 			if (weight.r() + weight.g() + weight.b() == 0)
-				return false;
+				return;
 			dir = scatter(dir, medium.subsurfaceAnisotropy);
 			continue;
 		}
 		const auto *face = solid.geometricNormal(hit);
-		outward = (face ? *face : hit.normal()).unit();
+		v3s outward = (face ? *face : hit.normal()).unit();
 		if (outward.dot(dir) < 0)
 			outward.invert();
-		if (MU::getRand() < escape)
-		{
-			exit = hit;
-			exit.setNormal(outward);
-			return true;
-		}
-		p = hit.position();
-		dir = inward();
+		if (!boundary(hit, outward, dir, weight))
+			return;
+		p = inside(hit.position(), outward);
 	}
+}
+
+inline bool walk(const Visible &solid, v3s p, v3s outward, const GgxMaterial &medium,
+				 const Color &albedo, scalar escape, Collision &exit, Color &weight)
+{
+	weight = Color(1);
+	scalar cosine, pdf;
+	const auto initial = Mis::sampleCosineHemisphere(outward.inverted(), cosine, pdf);
+	bool escaped = false;
+	transport(solid, inside(p, outward), initial, medium, albedo, weight,
+		[&](const Collision &hit, const v3s &normal, v3s &direction, Color &) {
+			if (MU::getRand() < escape)
+			{
+				exit = hit;
+				exit.setNormal(normal);
+				escaped = true;
+				return false;
+			}
+			direction = Mis::sampleCosineHemisphere(normal.inverted(), cosine, pdf);
+			return true;
+		});
+	return escaped;
 }
 }
 }

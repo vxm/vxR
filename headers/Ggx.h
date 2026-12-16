@@ -46,6 +46,8 @@ struct GgxMaterial
 
 	scalar subsurfaceMeanFreePath = 0; // world units, zero keeps the local base
 
+	bool roughBoundary = false;
+	bool subsurfaceGuides = false;
 	scalar subsurfaceAnisotropy = 0;
 	scalar subsurfaceDensityVariation = 0;
 	scalar subsurfaceAbsorptionVariation = 0;
@@ -90,6 +92,19 @@ public:
 			const v3s &view, const v3s &position = v3s::zero,
 			const Visible *object = nullptr, scalar curvatureMask = 0,
 			const v3s *geometricNormal = nullptr);
+	// Boundary directions use an exterior-facing frame. At exit the view
+	// is the direction of travel from the medium towards the exterior.
+	static scalar dielectricFresnel(scalar cosine, scalar etaIOverT, scalar &transmittedCosine);
+	struct BoundarySample
+	{
+		v3s direction = v3s::zero;
+		scalar weight = 0;
+		bool reflected = false;
+	};
+	BoundarySample enter() const;
+	BoundarySample sampleExit() const;
+	void setExit() { m_exit = true; }
+	bool matchedExit() const { return m_exit && m_matched; }
 	static GgxBrdf diffuseExit(const v3s &normal, scalar ior);
 	scalar transmission() const { return 1 - fresnel(m_nv).r(); }
 	v3s rayOrigin(const v3s &position) const;
@@ -105,6 +120,11 @@ public:
 	Sample sample() const;
 
 private:
+	v3s sampleFacet() const;
+	scalar distribution(const v3s &h) const;
+	scalar maskingRatio(const v3s &w, scalar cosine) const;
+	scalar m_ior = 0;
+	bool m_exit = false;
 	Color fresnel(scalar cosine) const;
 	const Conductor *m_conductor = nullptr;
 	scalar m_metal = 0;

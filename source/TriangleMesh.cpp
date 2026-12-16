@@ -505,7 +505,8 @@ int TriangleMesh::throwRay(const Ray &ray, Collision &col) const
 		const v3s w = barycentrics(t, col.position());
 		const v3s smooth = n[0] * w.x() + n[1] * w.y() + n[2] * w.z();
 		// Avoid flipping a shading normal across the horizon at silhouettes.
-		col.setNormal(smooth.follows(ray.direction()) ? smooth.unit() : t.n1);
+		const bool interior = ray.m_vision == VisionType::kInterior;
+		col.setNormal(smooth.follows(ray.direction()) != interior ? smooth.unit() : t.n1);
 	}
 	return hit;
 #endif

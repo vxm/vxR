@@ -224,6 +224,71 @@ void testMedium()
 		fail("heterogeneous optical depth");
 }
 
+void testRoughBoundary()
+{
+	scalar ct;
+	if (!near(GgxBrdf::dielectricFresnel(1, 1.5, ct), 0.04) || !near(ct, 1) ||
+		GgxBrdf::dielectricFresnel(0.5, 1.5, ct) != 1 || ct != 0)
+		fail("dielectric Fresnel or total internal reflection");
+	const scalar F = GgxBrdf::dielectricFresnel(0.6, 1 / 1.5, ct);
+	const scalar reverse = GgxBrdf::dielectricFresnel(ct, 1.5, ct);
+	if (!near(F, reverse) || !near(ct, 0.6))
+		fail("Snell and Fresnel reversal");
+
+	MU::seedRand(9234, 21);
+	GgxMaterial m;
+	m.roughBoundary = true;
+	m.subsurfaceMeanFreePath = 0.02;
+	m.ior = 1;
+	const auto n = v3s::constY;
+	const v3s v(0.6, 0.8, 0);
+	GgxBrdf matched(m, Color(1), n, v);
+	if (matched.enter().direction != v.inverted() || matched.sampleExit().direction != v)
+		fail("matched dielectric must be transparent");
+	m.ior = 1.5;
+	m.roughness = 0.55;
+	m.anisotropy = 0.52;
+	m.anisotropyRotation = 34;
+	GgxBrdf b(m, Color(1), n, v);
+	b.setExit();
+	scalar integral = 0, flux = 0, transmitted = 0, sampled = 0;
+	constexpr int count = 400;
+	for (int i = 0; i < count; ++i)
+	{
+		const scalar y = (i + 0.5) / count, r = std::sqrt(1 - y * y);
+		for (int j = 0; j < count; ++j)
+		{
+			const scalar phi = 2 * MU::PI * (j + 0.5) / count;
+			const auto e = b.evaluate({r * std::cos(phi), y, r * std::sin(phi)});
+			integral += e.pdf;
+			flux += e.projected.r();
+			const auto event = b.sampleExit();
+			if (event.weight == 0)
+				continue;
+			if (event.reflected)
+			{
+				if (event.direction.dot(n) >= 0)
+					fail("internal reflection escaped");
+				continue;
+			}
+			const auto check = b.evaluate(event.direction);
+			if (!(check.pdf > 0 && std::abs(check.projected.r() / check.pdf - event.weight) < 1e-9))
+			{
+				fail("refracted sample has inconsistent density or masking");
+				return;
+			}
+			++transmitted;
+			sampled += event.weight;
+		}
+	}
+	if (std::abs(transmitted - integral * 2 * MU::PI) > 0.007 * count * count ||
+		std::abs(sampled - flux * 2 * MU::PI) > 0.007 * count * count || !(flux > 0))
+		fail("rough BTDF density or flux disagrees with quadrature");
+	const auto guide = Subsurface::guide(m, Color(0, 0.5, 1, 1), v3s::zero);
+	if (!(guide.r() == 0 && guide.g() > 0 && guide.g() < 0.5 && guide.b() == 1))
+		fail("subsurface denoising guide range");
+}
+
 void testSubsurface()
 {
 	const auto n = v3s::constY;
@@ -1019,6 +1084,7 @@ int ShaderUnitTest::run()
 	testRenderWorkers(67, 13);  // Partial final spans.
 	testGgx();
 	testSubsurface();
+	testRoughBoundary();
 	testMedium();
 	testConductors();
 	testGgxRoughness();

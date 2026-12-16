@@ -62,6 +62,7 @@ private:
 	/// The sampled ContactBuffer always retains the original binary64 values.
 	std::vector<float> m_filteredRgb;
 	bool m_denoise{true};
+	std::atomic<bool> m_stochasticGuides{false};
 	///
 	unsigned int m_samples = 1u;
 	///
@@ -291,7 +292,7 @@ private:
 	Color shadeHit(const Ray &ray, const Collision &col, unsigned int bounces,
 				   v3s *shadingNormal = nullptr, Color *shadingAlbedo = nullptr);
 	Color integrateGgx(const Ray &ray, const Collision &col, const Shader &shader,
-					   unsigned int bounces, const GgxBrdf &brdf);
+					   unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted = nullptr);
 	Color shadeGgx(const Ray &ray, const Collision &col, const Shader &shader,
 				   unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo);
 	/// One sun-disk sample and, when a BRDF sample is also drawn, one

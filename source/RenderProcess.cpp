@@ -122,6 +122,7 @@ Status::code RenderProcess::execute()
 		m_scene->dome()->prepareSky();
 
 	m_filteredRgb.clear();
+	m_stochasticGuides.store(false, std::memory_order_relaxed);
 	m_contactBuffer.reserve(count);
 	if (m_denoise)
 	{
@@ -543,6 +544,63 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 	if (!(material.subsurfaceMeanFreePath > 0) || !col.m_geo)
 		return surface;
 
+	const bool guide = material.subsurfaceGuides && shadingAlbedo;
+	if (guide)
+		*shadingAlbedo = Subsurface::guide(material, brdf.albedo(), col.m_geo->materialPosition(col.position()));
+
+	if (material.roughBoundary)
+	{
+		// A noisy exit estimate complements the smooth local proxy. The
+		// normal remains the first visible normal to preserve silhouettes.
+		if (guide)
+		{
+			if (!m_stochasticGuides.load(std::memory_order_relaxed))
+				m_stochasticGuides.store(true, std::memory_order_relaxed);
+			*shadingAlbedo *= 0.75;
+		}
+		const auto entry = brdf.enter();
+		if (!(entry.weight > 0))
+			return surface;
+		Color throughput(entry.weight);
+		RadianceSum sum;
+		sum.add(surface);
+		const auto &solid = *col.m_geo;
+		Subsurface::transport(solid, Subsurface::inside(col.position(), brdf.surfaceNormal()),
+			entry.direction, material, brdf.albedo(), throughput,
+			[&](const Collision &hit, const v3s &outward, v3s &dir, Color &weight) {
+				// Mirror the inside view into an outward-facing frame so the
+				// light loop, offsets and dome MIS all use exterior directions.
+				const scalar mask = material.hasCurvature() ?
+					solid.curvatureMask(hit, material.curvatureScale) : 0;
+				GgxBrdf boundary(material, hit.color(), hit.normal(), dir,
+								 hit.position(), &solid, mask, &outward);
+				if (!boundary.valid())
+					return false;
+				boundary.setExit();
+				const auto event = boundary.sampleExit();
+				const bool escapes = !event.reflected && event.weight > 0;
+				const auto transmitted = escapes ? event.direction : v3s::zero;
+				const Ray incident(hit.position(), dir.inverted(), VisionType::kOpaque);
+				// Explicit light proposals remain valid when this particular
+				// microfacet reflects or masks the sampled continuation.
+				sum.add(weight * integrateGgx(incident, hit, shader, bounces, boundary, &transmitted));
+				if (guide && escapes)
+				{
+					// Include the sampled transport footprint without inserting
+					// any illumination into the albedo guide.
+					const auto body = weight * event.weight;
+					*shadingAlbedo += Color(std::min(1.0, body.r()), std::min(1.0, body.g()),
+										   std::min(1.0, body.b()), 0) * 0.25;
+				}
+				if (!event.reflected || !(event.weight > 0))
+					return false;
+				dir = event.direction;
+				weight *= event.weight;
+				return true;
+			});
+		return sum.value();
+	}
+
 	// Diffuse internal reflection. Etendue conservation relates the internal
 	// escape probability to cosine-averaged external transmission / eta^2.
 	const scalar eta = material.ior;
@@ -559,8 +617,20 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 }
 
 Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Shader &shader,
-								 unsigned int bounces, const GgxBrdf &brdf)
+								 unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted)
 {
+	if (brdf.matchedExit() && transmitted)
+	{
+		const Ray next(brdf.rayOrigin(col.position()), *transmitted, VisionType::kOpaque);
+		Collision hit;
+		if (m_scene->throwRay(next, hit))
+			return bounces ? shadeHit(next, hit, bounces - 1) : Color::zero;
+		const auto sky = m_scene->dome();
+		if (!sky)
+			return Color::zero;
+		return sky->sunPdf(*transmitted, brdf.normal()) > 0 ?
+			sky->sunDiskRadiance() : sky->lightRadiance(*transmitted);
+	}
 	RadianceSum result;
 	result.add(shader.getLightLoop(ray, col, &brdf));
 	const auto dome = m_scene->dome();
@@ -612,7 +682,7 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 			result.add(trace(sampleDome(*dome, n, true)));
 		result.add(trace(sampleDome(*dome, n, false)));
 	}
-	const auto sample = brdf.sample();
+	const auto sample = transmitted ? GgxBrdf::Sample{*transmitted, true} : brdf.sample();
 	result.add(trace(sample.direction, sample.specular ? Path::specular : Path::diffuse));
 	return result.value();
 }
@@ -854,6 +924,7 @@ bool RenderProcess::applyDenoise()
 	}
 
 	std::string error;
+	cleanAux = cleanAux && !m_stochasticGuides.load(std::memory_order_relaxed);
 	if (!denoiseFrame(color.data(), albedo.data(), normal.data(), width, height,
 					  cleanAux, error))
 	{

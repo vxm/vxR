@@ -200,7 +200,7 @@ For cloudy wax, put these settings on a dielectric `vxShader` and give a closed 
 
 The mean free path is the average distance between extinction events in world units. Zero keeps the original local diffuse material. Increase the distance to spread light farther, or scale it along with the model to preserve the effect. With scattering enabled, the linear surface color at the first hit sets the baseline RGB single-scattering albedo for that walk. A small channel difference compounds over many collisions.
 
-GGX retains surface reflection and replaces the diffuse base with a random walk that defaults to isotropic scattering. It samples exponential free flights, applies absorption per collision and uses Russian roulette on long paths. The diffuse boundary approximation uses Schlick transmission, internal diffuse reflection and an escape probability averaged over angles. A successful exit gets its own local lights, dome sampling and indirect continuation. Internal collisions are independent of ray depth.
+GGX retains surface reflection and replaces the diffuse base with a random walk that defaults to isotropic scattering. It samples exponential free flights, applies absorption per collision and uses Russian roulette on long paths. The default diffuse boundary approximation uses Schlick transmission, internal diffuse reflection and an escape probability averaged over angles. A successful exit gets its own local lights, dome sampling and indirect continuation. Internal collisions are independent of ray depth.
 
 Use closed, consistently oriented triangle meshes or spheres. Open surfaces, nested media, transparent refraction and light transmitted onto other objects through shadow rays are outside this model. Use a nonmetallic shader with IOR at least 1. The example values are illustrative, not measurements of wax.
 
@@ -232,6 +232,23 @@ Add these settings alongside a positive `subsurfaceMeanFreePath` to reproduce th
 - `subsurfaceAnisotropy` is the Henyey–Greenstein mean cosine g, strictly between −1 and 1. Positive values favor forward travel, negative values favor reversal, and zero preserves isotropic scattering. This parameter is independent of GGX reflection anisotropy.
 
 For a controlled comparison, zero the two variations to isolate directionality, or set g to zero to isolate spatial variation. These procedural settings describe an illustrative material with a diffuse boundary. They have no measured calibration.
+
+### Rough dielectric subsurface boundaries
+
+Use these independent integer switches on a dielectric GGX material with a positive `subsurfaceMeanFreePath`. Both default to zero for existing scenes.
+
+```vx
+    roughBoundary = 1
+    subsurfaceGuides = 1
+```
+
+With `roughBoundary`, GGX samples visible microfacet normals using the local roughness, anisotropy, surface orientation and micro-bumps. The first hit samples exterior reflection and refraction separately. Exact unpolarized Fresnel and Snell refraction replace the average escape model. At each internal boundary the sampler chooses reflection or escape by Fresnel probability, including total internal reflection. Matching indices transmit straight through. The radiance index factors cancel between entry and exit of a single closed medium.
+
+Exit lighting uses the refractive half-vector Jacobian and correlated Smith masking. Every internal boundary encounter can sample lights, even when the material proposal reflects internally. Only a valid transmitted sample continues outside. This is a single-scattering microfacet interface with repeated volume and internal boundary interactions. It assumes air outside one closed object. Nested dielectrics, shadow-ray caustics and multiple scattering between refractive microfacets are outside this model.
+
+With `subsurfaceGuides`, the OIDN albedo input uses a diffuse reflectance estimate from local absorption and reduced scattering. A rough boundary blends in 25% of the bounded path throughput at escape, zero for lost paths. The visible surface normal preserves the silhouette. The renderer prefilters stochastic guides, keeps lighting out of the guide, and consumes no extra random samples. The unfiltered binary64 NPY is independent of these guides. Use `--no-denoise` to skip OIDN altogether.
+
+Compare the [original bust](scenes/wax_bust_rim_veined.vx) and [rough boundary bust](scenes/wax_bust_rim_veined_rough.vx) at 2048 × 2560, or [Daylight Court](scenes/daylight_court.vx) and [its rough boundary variant](scenes/daylight_court_rough.vx) at 3840 × 2160. Use `--seed 271828 --accel bvh` and the scene sample counts. The court changes the rabbit and amber sphere. Disable only `subsurfaceGuides` to isolate the denoiser change.
 
 ### Anisotropic reflections
 

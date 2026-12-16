@@ -355,6 +355,8 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	const scalar r = (ior - 1) / (ior + 1);
 	const scalar dielectric = r * r;
 	m_matched = ior == 1;
+	if (material.roughBoundary)
+		m_ior = ior;
 	if (material.conductor && metal > 0)
 	{
 		m_conductor = material.conductor;
@@ -415,6 +417,11 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 
 Color GgxBrdf::fresnel(scalar cosine) const
 {
+	if (m_ior > 0)
+	{
+		scalar ct;
+		return Color(dielectricFresnel(saturate(cosine), 1 / m_ior, ct));
+	}
 	if (m_metal == 1)
 		return m_conductor->reflectance(cosine);
 	const scalar grazing = schlickWeight(cosine);
@@ -444,13 +451,8 @@ v3s GgxBrdf::rayOrigin(const v3s &p) const
 	return p + m_surfaceN * std::max(1e-9, 128 * std::numeric_limits<scalar>::epsilon() * scale);
 }
 
-GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light) const
+scalar GgxBrdf::distribution(const v3s &h) const
 {
-	const scalar nl = saturate(m_n.dot(light));
-	if (!valid() || !(nl > 0) || !(m_surfaceN.dot(light) > 0))
-		return {};
-
-	const v3s h = (light + m_v).unit();
 	const scalar nh = saturate(m_n.dot(h));
 	const scalar a2 = m_alpha * m_alpha;
 	scalar distribution;
@@ -465,6 +467,102 @@ GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light) const
 		const scalar d = (1 - nh) * (1 + nh) + a2 * nh * nh;
 		distribution = a2 / (MU::PI * d * d);
 	}
+
+	return distribution;
+}
+
+scalar GgxBrdf::dielectricFresnel(scalar ci, scalar eta, scalar &ct)
+{
+	ci = saturate(ci);
+	if (eta == 1)
+	{
+		ct = ci;
+		return 0;
+	}
+	const scalar sin2 = eta * eta * (1 - ci) * (1 + ci);
+	ct = std::sqrt(std::max(0.0, 1 - sin2));
+	if (ct == 0)
+		return 1;
+	const scalar rs = (eta * ci - ct) / (eta * ci + ct);
+	const scalar rp = (ci - eta * ct) / (ci + eta * ct);
+	return (rs * rs + rp * rp) * 0.5;
+}
+
+// Height-correlated Smith G2/G1 after cancellation of the VNDF proposal.
+scalar GgxBrdf::maskingRatio(const v3s &w, scalar cosine) const
+{
+	const scalar a2 = m_alpha * m_alpha;
+	const scalar root = m_ax > 0 ? smithRoot(w, cosine) :
+		std::sqrt(a2 + (1 - a2) * cosine * cosine);
+	return cosine * (m_nv + m_viewRoot) / (cosine * m_viewRoot + m_nv * root);
+}
+
+GgxBrdf::BoundarySample GgxBrdf::enter() const
+{
+	if (m_matched)
+		return {m_v.inverted(), 1, false};
+	const auto h = sampleFacet();
+	const scalar ci = m_v.dot(h);
+	if (!(ci > 0))
+		return {};
+	const scalar eta = 1 / m_ior;
+	scalar ct;
+	const scalar F = dielectricFresnel(ci, eta, ct);
+	const auto dir = (h * (eta * ci - ct) - m_v * eta).unit();
+	const scalar cosine = -m_n.dot(dir);
+	if (!(cosine > 0 && m_surfaceN.dot(dir) < 0))
+		return {};
+	// Reflection is integrated separately. The radiance eta^2 factor
+	// cancels with its inverse at exit from the same closed medium.
+	return {dir, (1 - F) * maskingRatio(dir, cosine), false};
+}
+
+GgxBrdf::BoundarySample GgxBrdf::sampleExit() const
+{
+	if (m_matched)
+		return {m_v, 1, false};
+	const auto h = sampleFacet();
+	const scalar ci = m_v.dot(h);
+	if (!(ci > 0))
+		return {};
+	scalar ct;
+	const scalar F = dielectricFresnel(ci, m_ior, ct);
+	const bool reflect = MU::getRand() < F;
+	const auto dir = (reflect ? m_v - h * (2 * ci) :
+		m_v * m_ior + h * (ct - m_ior * ci)).unit();
+	const scalar sign = reflect ? -1 : 1;
+	const scalar cosine = sign * m_n.dot(dir);
+	if (!(cosine > 0 && sign * m_surfaceN.dot(dir) > 0))
+		return {};
+	return {dir, maskingRatio(dir, cosine), reflect};
+}
+
+GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light) const
+{
+	const scalar nl = saturate(m_n.dot(light));
+	if (!valid() || !(nl > 0) || !(m_surfaceN.dot(light) > 0))
+		return {};
+
+	if (m_exit)
+	{
+		if (m_matched)
+			return {}; // delta transmission, handled as a straight ray
+		const auto q = m_v * m_ior - light;
+		const auto h = q.unit();
+		const scalar ci = m_v.dot(h), co = light.dot(h);
+		if (!(ci > 0 && co > 0 && m_n.dot(h) > 0))
+			return {};
+		scalar ct;
+		const scalar F = dielectricFresnel(ci, m_ior, ct);
+		// VNDF times transmission probability and the refractive
+		// half-vector Jacobian |wo.h| / |eta wi - wo|^2.
+		const scalar pdf = (1 - F) * distribution(h) * (2 * ci / (m_nv + m_viewRoot)) *
+						   (co / q.dot(q));
+		return {Color(pdf * maskingRatio(light, nl)), pdf};
+	}
+	const scalar a2 = m_alpha * m_alpha;
+	const v3s h = (light + m_v).unit();
+	const scalar distribution = this->distribution(h);
 
 	// Height-correlated Smith G2 / (4 N.V N.L), rearranged to avoid
 	// taking reciprocals of either cosine at grazing angles.
@@ -486,12 +584,25 @@ GgxBrdf::Sample GgxBrdf::sample() const
 {
 	if (!valid())
 		return {};
+	if (m_exit)
+	{
+		const auto event = sampleExit();
+		return event.reflected || !(event.weight > 0) ? Sample{} : Sample{event.direction, true};
+	}
 	if (!MU::getBoolRand(m_specularProbability))
 	{
 		scalar cosine, pdf;
 		return {Mis::sampleCosineHemisphere(m_n, cosine, pdf), false};
 	}
 
+	const auto h = sampleFacet();
+	if (!(m_v.dot(h) > 0))
+		return {};
+	return {(h * (2 * m_v.dot(h)) - m_v).unit(), true};
+}
+
+v3s GgxBrdf::sampleFacet() const
+{
 	// Dupuy & Benyoub, Sampling Visible GGX Normals with Spherical Caps
 	// (HPG 2023). Stretch only the components tangent to the surface.
 	const auto stretch = [&](const v3s &w) {
@@ -507,6 +618,5 @@ GgxBrdf::Sample GgxBrdf::sample() const
 	const v3s micro = stretch(stretchedView + cap);
 	if (!(micro.length() > 0))
 		return {};
-	const v3s h = micro.unit();
-	return {(h * (2 * m_v.dot(h)) - m_v).unit(), true};
+	return micro.unit();
 }
