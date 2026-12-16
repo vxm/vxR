@@ -259,6 +259,12 @@ v3s GgxMaterial::bumpGradient(const v3s &point) const
 	return weight > 0 ? sum * (2 * saturate(bumpStrength) / weight) : v3s::zero;
 }
 
+scalar GgxBrdf::smithRoot(const v3s &w, scalar cosine) const
+{
+	const scalar x = m_ax * m_tangent.dot(w), y = m_ay * m_bitangent.dot(w);
+	return std::sqrt(cosine * cosine + x * x + y * y);
+}
+
 GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 				 const v3s &normal, const v3s &view, const v3s &position,
 				 const Visible *object, scalar curvatureMask, const v3s *geometricNormal)
@@ -312,7 +318,31 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	}
 	m_alpha = std::max(scalar(0.001), roughness * roughness);
 	const scalar a2 = m_alpha * m_alpha;
-	m_viewRoot = std::sqrt(a2 + (1 - a2) * m_nv * m_nv);
+	if (material.anisotropy != 0)
+	{
+		// Project the material Y coordinate gradient onto the bumped surface.
+		// At a pole use X, where the projected Y direction is undefined.
+		auto project = [&](const v3s &axis) {
+			const auto w = object ? object->worldNormal(axis).unit() : axis;
+			return w - m_n * m_n.dot(w);
+		};
+		auto t = project(v3s::constY);
+		if (t.dot(t) < 1e-12)
+			t = project(v3s::constX);
+		t.setUnit();
+		const scalar angle = std::remainder(material.anisotropyRotation, 360.0) * (MU::PI / 180);
+		m_tangent = t * std::cos(angle) + m_n.cross(t) * std::sin(angle);
+		m_bitangent = m_n.cross(m_tangent);
+		// Preserve the product of the slope widths except at the smooth limit.
+		const scalar aspect = std::sqrt(1 - 0.9 * saturate(std::abs(material.anisotropy)));
+		m_ax = m_alpha / aspect;
+		m_ay = std::max(0.001, m_alpha * aspect);
+		if (material.anisotropy < 0)
+			std::swap(m_ax, m_ay);
+		m_viewRoot = smithRoot(m_v, m_nv);
+	}
+	else
+		m_viewRoot = std::sqrt(a2 + (1 - a2) * m_nv * m_nv);
 
 	const scalar ior = std::max(scalar(1), material.ior);
 	const scalar r = (ior - 1) / (ior + 1);
@@ -400,12 +430,22 @@ GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light) const
 	const v3s h = (light + m_v).unit();
 	const scalar nh = saturate(m_n.dot(h));
 	const scalar a2 = m_alpha * m_alpha;
-	const scalar d = (1 - nh) * (1 + nh) + a2 * nh * nh;
-	const scalar distribution = a2 / (MU::PI * d * d);
+	scalar distribution;
+	if (m_ax > 0)
+	{
+		const scalar x = h.dot(m_tangent) / m_ax, y = h.dot(m_bitangent) / m_ay;
+		const scalar d = x * x + y * y + nh * nh;
+		distribution = 1 / (MU::PI * m_ax * m_ay * d * d);
+	}
+	else
+	{
+		const scalar d = (1 - nh) * (1 + nh) + a2 * nh * nh;
+		distribution = a2 / (MU::PI * d * d);
+	}
 
 	// Height-correlated Smith G2 / (4 N.V N.L), rearranged to avoid
 	// taking reciprocals of either cosine at grazing angles.
-	const scalar lightRoot = std::sqrt(a2 + (1 - a2) * nl * nl);
+	const scalar lightRoot = m_ax > 0 ? smithRoot(light, nl) : std::sqrt(a2 + (1 - a2) * nl * nl);
 	const scalar visibility = 0.5 / (nl * m_viewRoot + m_nv * lightRoot);
 	Color specular = fresnel(m_v.dot(h)) * (distribution * visibility);
 	if (m_compensate)
@@ -432,6 +472,9 @@ GgxBrdf::Sample GgxBrdf::sample() const
 	// Dupuy & Benyoub, Sampling Visible GGX Normals with Spherical Caps
 	// (HPG 2023). Stretch only the components tangent to the surface.
 	const auto stretch = [&](const v3s &w) {
+		if (m_ax > 0)
+			return m_tangent * (m_ax * w.dot(m_tangent)) +
+				   m_bitangent * (m_ay * w.dot(m_bitangent)) + m_n * m_n.dot(w);
 		return w * m_alpha + m_n * ((1 - m_alpha) * m_n.dot(w));
 	};
 	const v3s stretchedView = stretch(m_v).unit();

@@ -181,7 +181,22 @@ active = "true"
 
 Roughness and metallic are clamped to 0–1, and IOR to at least 1. The base color comes from the surface, including the voxel palette. A shader with any GGX parameter and no explicit `brdf` also selects GGX.
 
-GGX is opaque and isotropic. It replaces all legacy lobe coefficients on that shader. Keep the legacy shader for refraction or subsurface scattering. A scene can mix both kinds of shader. At each GGX hit the renderer samples local lights and the dome, then traces at most one indirect ray. At zero remaining bounces it still evaluates direct lighting.
+GGX is opaque and defaults to isotropic reflections. It replaces all legacy lobe coefficients on that shader. Keep the legacy shader for refraction or subsurface scattering. A scene can mix both kinds of shader. At each GGX hit the renderer samples local lights and the dome, then traces at most one indirect ray. At zero remaining bounces it still evaluates direct lighting.
+
+### Anisotropic reflections
+
+Add these settings to a GGX shader for a directional finish.
+
+```vx
+    anisotropy = 0.92
+    anisotropyRotation = 90
+```
+
+`anisotropy` ranges from −1 to 1. Zero preserves the original finish. Positive values broaden the distribution of facet slopes along the projected material Y axis and narrow it across that axis. Negative values exchange the axes. `anisotropyRotation` turns the frame around the shading normal in degrees and defaults to zero. At a pole the renderer uses projected X. Directional highlights can converge visibly near these poles. This model changes reflection widths without adding individual scratches.
+
+The GGX distribution, Smith masking and visible-normal sampler use both slope widths. Optional multiple scattering still estimates lost energy from the original isotropic roughness, so compensation is approximate for strongly directional finishes.
+
+Compare [round](scenes/aniso_metals_round.vx), [brushed](scenes/aniso_metals_brushed.vx) and [rotated](scenes/aniso_metals_turned.vx) metals under the Kloofendal sky or the [original](scenes/aniso_urn_round.vx), [vertical](scenes/aniso_urn_brushed.vx) and [horizontal](scenes/aniso_urn_turned.vx) urn reflections under Lakeside Sunrise. Set each dome's `imagePath` to your local EXR if needed.
 
 ### Multiple-scattering GGX
 

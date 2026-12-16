@@ -206,49 +206,70 @@ void testGgx()
 			fail("GGX grazing reflection is unbounded");
 	}
 
-	// Integrate PDF mass and reflected energy independently over equal
-	// solid angles. Visible facets can reflect below the horizon. Their
-	// probability must stay in the sample count as zero contributions.
-	scalar mass = 0, energy = 0, moment = 0;
-	constexpr int rows = 128, cols = 256;
-	for (int y = 0; y < rows; ++y)
-	{
-		const scalar c = (y + 0.5) / rows;
-		const scalar s = std::sqrt(1 - c * c);
-		for (int x = 0; x < cols; ++x)
+	GgxMaterial brushed{0.55, 1, 1.5};
+	brushed.anisotropy = 0.86;
+	const GgxBrdf along(brushed, base, n, n);
+	brushed.anisotropyRotation = 90;
+	const GgxBrdf across(brushed, base, n, n);
+	if (!(along.evaluate(v).projected.r() > across.evaluate(v).projected.r()) ||
+		!near(along.evaluate(v).projected.r(), across.evaluate(v3s(0, 0.6, 0.8)).projected.r()))
+		fail("GGX brush rotation did not exchange highlight axes");
+	brushed.anisotropyRotation = 37;
+	const GgxBrdf oblique(brushed, base, n, v);
+	const GgxBrdf reciprocal(brushed, base, n, l);
+	if (!near(oblique.evaluate(l).projected.r() / l.y(),
+			  reciprocal.evaluate(v).projected.r() / v.y()))
+		fail("anisotropic GGX reciprocity");
+
+	const auto checkSampling = [&](const GgxBrdf &surface) {
+		// Integrate PDF mass and reflected energy independently over equal
+		// solid angles. Visible facets can reflect below the horizon. Their
+		// probability must stay in the sample count as zero contributions.
+		scalar mass = 0, energy = 0, moment = 0;
+		constexpr int rows = 128, cols = 256;
+		for (int y = 0; y < rows; ++y)
 		{
-			const scalar phi = 2 * MU::PI * (x + 0.5) / cols;
-			const v3s dir(s * std::cos(phi), c, s * std::sin(phi));
-			const auto e = brdf.evaluate(dir);
-			mass += e.pdf;
-			moment += dir.x() * e.pdf;
-			energy += e.projected.r();
+			const scalar c = (y + 0.5) / rows;
+			const scalar s = std::sqrt(1 - c * c);
+			for (int x = 0; x < cols; ++x)
+			{
+				const scalar phi = 2 * MU::PI * (x + 0.5) / cols;
+				const v3s dir(s * std::cos(phi), c, s * std::sin(phi));
+				const auto e = surface.evaluate(dir);
+				mass += e.pdf;
+				moment += dir.x() * e.pdf;
+				energy += e.projected.r();
+			}
 		}
-	}
-	const scalar area = 2 * MU::PI / (rows * cols);
-	MU::seedRand(654, 812);
-	constexpr int count = 65536;
-	scalar accepted = 0, reflected = 0, offset = 0;
-	for (int i = 0; i < count; ++i)
-	{
-		const auto dir = brdf.sample().direction;
-		if (!near(dir.length(), 1))
+		const scalar area = 2 * MU::PI / (rows * cols);
+		MU::seedRand(654, 812);
+		constexpr int count = 65536;
+		scalar accepted = 0, reflected = 0, offset = 0;
+		for (int i = 0; i < count; ++i)
 		{
-			fail("GGX sample is not a unit vector");
-			break;
+			const auto dir = surface.sample().direction;
+			if (!near(dir.length(), 1))
+			{
+				fail("GGX sample is not a unit vector");
+				break;
+			}
+			if (dir.y() <= 0)
+				continue;
+			const auto e = surface.evaluate(dir);
+			accepted += 1;
+			offset += dir.x();
+			reflected += e.projected.r() / e.pdf;
 		}
-		if (dir.y() <= 0)
-			continue;
-		const auto e = brdf.evaluate(dir);
-		accepted += 1;
-		offset += dir.x();
-		reflected += e.projected.r() / e.pdf;
-	}
-	if (!(std::abs(accepted / count - mass * area) < 0.01 &&
-		  std::abs(offset / count - moment * area) < 0.01 &&
-		  std::abs(reflected / count - energy * area) < 0.01 &&
-		  energy * area > 0 && energy * area <= 1))
-		fail("GGX sampling disagrees with hemisphere integration");
+		if (!(std::abs(accepted / count - mass * area) < 0.01 &&
+			  std::abs(offset / count - moment * area) < 0.01 &&
+			  std::abs(reflected / count - energy * area) < 0.01 &&
+			  energy * area > 0 && energy * area <= 1))
+			fail("GGX sampling disagrees with hemisphere integration");
+	};
+	checkSampling(brdf);
+	checkSampling(oblique);
+	brushed.anisotropy = -0.86;
+	checkSampling(GgxBrdf(brushed, base, n, v));
 }
 
 void testGgxRoughness()

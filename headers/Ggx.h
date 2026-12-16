@@ -41,6 +41,8 @@ struct GgxMaterial
 	const Conductor *conductor = nullptr;
 
 	bool multipleScattering = false;
+	scalar anisotropy = 0;
+	scalar anisotropyRotation = 0; // degrees about the shading normal
 
 	bool hasCurvature() const { return curvatureStrength > 0 && curvatureScale > 0; }
 
@@ -56,7 +58,7 @@ struct GgxMaterial
 	Color albedoAt(const v3s &point, const Color &base, scalar *noise = nullptr) const;
 };
 
-/// Opaque, isotropic GGX at one surface hit. View and light point away
+/// Opaque GGX with optional anisotropy at one surface hit. View and light point away
 /// from the surface. The normal is oriented toward the viewer.
 class GgxBrdf
 {
@@ -100,6 +102,9 @@ private:
 	scalar m_nv = 0, m_alpha = 0, m_viewRoot = 0;
 	scalar m_specularProbability = 0;
 	scalar m_f90 = 1;
+	v3s m_tangent, m_bitangent;
+	scalar m_ax = 0, m_ay = 0;
+	scalar smithRoot(const v3s &w, scalar cosine) const;
 	Color m_multiple;
 	bool m_compensate = false;
 	bool m_matched = false;

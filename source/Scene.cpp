@@ -808,6 +808,13 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				throw std::invalid_argument(node.name() + ".conductor must be copper, bronze or gold");
 			hasParameters = true;
 		}
+		else if (name == "anisotropy" || name == "anisotropyRotation")
+		{
+			auto &field = name == "anisotropy" ? material.anisotropy : material.anisotropyRotation;
+			if (!readNumber(field) || !std::isfinite(field) ||
+				(name == "anisotropy" && std::abs(field) > 1))
+				throw std::invalid_argument(node.name() + ": invalid " + name);
+		}
 		else if (name == "roughness")
 			readNumber(material.roughness);
 		else if (name == "metallic")
