@@ -367,6 +367,8 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	const scalar grazing = schlickWeight(m_nv);
 	const scalar trans = 1 - dielectric;
 	m_diffuse = m_albedo * ((1 - metal) * trans * trans * (m_matched ? 1 : 1 - grazing));
+	if (material.subsurfaceMeanFreePath > 0)
+		m_diffuse = Color::zero;
 	if (material.multipleScattering && valid())
 	{
 		const auto &table = escapeTable();
@@ -411,6 +413,20 @@ Color GgxBrdf::fresnel(scalar cosine) const
 	const scalar grazing = schlickWeight(cosine);
 	const Color schlick = m_f0 * (1 - grazing) + Color(m_f90 * grazing);
 	return m_conductor ? schlick + m_conductor->reflectance(cosine) * m_metal : schlick;
+}
+
+GgxBrdf GgxBrdf::diffuseExit(const v3s &normal, scalar ior)
+{
+	// Conditional distribution of exterior directions at a diffuse boundary.
+	// The cosine average of (1 - (1 - cos)^5) is 20/21. The constant
+	// transmission factor cancels when normalizing the distribution.
+	GgxBrdf exit({0.5, 0, 1}, Color(1), normal, normal);
+	if (ior > 1)
+	{
+		exit.m_diffuse = Color(21.0 / 20);
+		exit.m_matched = false;
+	}
+	return exit;
 }
 
 v3s GgxBrdf::rayOrigin(const v3s &p) const

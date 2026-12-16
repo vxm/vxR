@@ -23,6 +23,7 @@
 #include "RenderProcess.h"
 #include "SceneParser.h"
 #include "Sphere.h"
+#include "Subsurface.h"
 #include "TriangleMesh.h"
 
 #include <string>
@@ -155,6 +156,53 @@ void testRenderWorkers(unsigned width, unsigned height)
 			reference = out.str();
 		else if (out.str() != reference)
 			fail("worker count changed a seeded binary64 render");
+	}
+}
+
+void testSubsurface()
+{
+	const auto n = v3s::constY;
+	MU::seedRand(1729, 11);
+	Sphere sphere;
+	sphere.setRadius(1);
+	sphere.updateBoundingBox();
+	// For pure absorption and unit mean free path a chord of length
+	// 2 mu survives with probability exp(-2 mu), sampled with pdf 2 mu.
+	constexpr int trials = 50000;
+	int escaped = 0;
+	Collision exit;
+	Color weight;
+	const auto diffuse = GgxBrdf::diffuseExit(n, 1.44);
+	scalar flux = 0;
+	for (int i = 0; i < trials; ++i)
+	{
+		if (Subsurface::walk(sphere, n, n, 1, Color(0), 1, exit, weight))
+			++escaped;
+		const scalar mu = (i + 0.5) / trials;
+		flux += diffuse.evaluate({std::sqrt(1 - mu*mu), mu, 0}).projected.r();
+	}
+	if (std::abs(scalar(escaped) / trials - (1 - 3 * std::exp(-2.0)) / 2) > 0.008 ||
+		std::abs(2 * MU::PI * flux / trials - 1) > 1e-8)
+		fail("subsurface Beer-Lambert chord survival or exit normalization");
+
+	TriangleMesh mesh;
+	mesh.open();
+	for (auto p : {v3s::zero, v3s::constX, v3s::constY, v3s::constZ})
+		mesh.addVertexTransformed(p);
+	mesh.addTriangle(0, 2, 1).computeArea();
+	mesh.addTriangle(0, 1, 3).computeArea();
+	mesh.addTriangle(0, 3, 2).computeArea();
+	mesh.addTriangle(1, 2, 3).computeArea();
+	mesh.close();
+	const v3s start(0.25, 0.25, 0);
+	for (int i = 0; i < 256; ++i)
+	{
+		if (!Subsurface::walk(mesh, start, v3s::constMinusZ, 1e6, Color(1), 1, exit, weight) ||
+			exit.position().z() <= 0 || weight.r() != 1)
+		{
+			fail("subsurface walk through a closed tetrahedron");
+			break;
+		}
 	}
 }
 
@@ -902,6 +950,7 @@ int ShaderUnitTest::run()
 	testRenderWorkers(2, 17);   // More workers than columns.
 	testRenderWorkers(67, 13);  // Partial final spans.
 	testGgx();
+	testSubsurface();
 	testConductors();
 	testGgxRoughness();
 	testGgxAlbedo();

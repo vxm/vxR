@@ -290,6 +290,8 @@ private:
 	void applyMisFlag();
 	Color shadeHit(const Ray &ray, const Collision &col, unsigned int bounces,
 				   v3s *shadingNormal = nullptr, Color *shadingAlbedo = nullptr);
+	Color integrateGgx(const Ray &ray, const Collision &col, const Shader &shader,
+					   unsigned int bounces, const GgxBrdf &brdf);
 	Color shadeGgx(const Ray &ray, const Collision &col, const Shader &shader,
 				   unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo);
 	/// One sun-disk sample and, when a BRDF sample is also drawn, one

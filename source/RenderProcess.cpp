@@ -16,6 +16,7 @@
 #include "Grid.h"
 #include "ImageProperties.h"
 #include "Mis.h"
+#include "Subsurface.h"
 #include "PerfStats.h"
 #include "Pixel.h"
 #include "RenderProcess.h"
@@ -538,6 +539,28 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 	if (shadingNormal && (material.hasBump() || face))
 		*shadingNormal = brdf.normal();
 
+	const auto surface = integrateGgx(ray, col, shader, bounces, brdf);
+	if (!(material.subsurfaceMeanFreePath > 0) || !col.m_geo)
+		return surface;
+
+	// Diffuse internal reflection. Etendue conservation relates the internal
+	// escape probability to cosine-averaged external transmission / eta^2.
+	const scalar eta = material.ior;
+	const scalar f = (eta - 1) / (eta + 1);
+	const scalar escape = eta == 1 ? 1 : (1 - f * f) * (20.0 / 21) / (eta * eta);
+	Collision exit;
+	Color weight;
+	if (!Subsurface::walk(*col.m_geo, col.position(), brdf.surfaceNormal(),
+						  material.subsurfaceMeanFreePath, brdf.albedo(), escape, exit, weight))
+		return surface;
+	const auto diffuse = GgxBrdf::diffuseExit(exit.normal(), eta);
+	const Ray incident(exit.position(), exit.normal().inverted(), VisionType::kOpaque);
+	return surface + weight * brdf.transmission() * integrateGgx(incident, exit, shader, bounces, diffuse);
+}
+
+Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Shader &shader,
+								 unsigned int bounces, const GgxBrdf &brdf)
+{
 	RadianceSum result;
 	result.add(shader.getLightLoop(ray, col, &brdf));
 	const auto dome = m_scene->dome();

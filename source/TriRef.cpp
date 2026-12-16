@@ -40,7 +40,7 @@ int TriRef::throwRay(const Ray &ray, Collision &collide) const
 	PERF_COUNT(kTriTest);
 	collide.setValid(false);
 	const v3s d = ray.direction();
-	if (!n1.follows(d))
+	if (ray.m_vision != VisionType::kInterior && !n1.follows(d))
 	{
 		PERF_COUNT(kTriBackfaceReject);
 		return 0;

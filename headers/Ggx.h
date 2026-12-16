@@ -44,6 +44,8 @@ struct GgxMaterial
 	scalar anisotropy = 0;
 	scalar anisotropyRotation = 0; // degrees about the shading normal
 
+	scalar subsurfaceMeanFreePath = 0; // world units, zero keeps the local base
+
 	bool hasCurvature() const { return curvatureStrength > 0 && curvatureScale > 0; }
 
 	/// Perceptual roughness at a point in the object's material coordinates.
@@ -81,6 +83,8 @@ public:
 			const v3s &view, const v3s &position = v3s::zero,
 			const Visible *object = nullptr, scalar curvatureMask = 0,
 			const v3s *geometricNormal = nullptr);
+	static GgxBrdf diffuseExit(const v3s &normal, scalar ior);
+	scalar transmission() const { return 1 - fresnel(m_nv).r(); }
 	v3s rayOrigin(const v3s &position) const;
 	/// Bumps affect shading only. Offset rays along the original hit normal.
 	const v3s &normal() const { return m_n; }

@@ -808,6 +808,12 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				throw std::invalid_argument(node.name() + ".conductor must be copper, bronze or gold");
 			hasParameters = true;
 		}
+		else if (name == "subsurfaceMeanFreePath")
+		{
+			auto &path = material.subsurfaceMeanFreePath;
+			if (!readNumber(path) || !std::isfinite(path) || path < 0)
+				throw std::invalid_argument(node.name() + ": invalid subsurfaceMeanFreePath");
+		}
 		else if (name == "anisotropy" || name == "anisotropyRotation")
 		{
 			auto &field = name == "anisotropy" ? material.anisotropy : material.anisotropyRotation;
@@ -884,6 +890,10 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 	material.albedoSeed = parseSeed(albedoSeed);
 	if (material.conductor && !hasMetallic)
 		material.metallic = 1;
+	if (material.subsurfaceMeanFreePath > 0 &&
+		(material.conductor || material.metallic != 0 || material.curvatureMetallic != 0 ||
+		 !std::isfinite(material.ior) || material.ior < 1))
+		throw std::invalid_argument(node.name() + ": subsurface requires a dielectric with IOR >= 1");
 	if (model == "ggx" || model == "GGX" || (model.empty() && hasParameters))
 		return material;
 	return std::nullopt;

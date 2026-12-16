@@ -24,7 +24,8 @@ enum class VisionType
 	kOpaque,
 	kSemitransparent,
 	kLight,
-	kAll
+	kAll,
+	kInterior
 };
 
 class Ray

@@ -15,7 +15,7 @@ An example render with depth of field: [sample image](https://drive.google.com/f
 - **Meshes.** ASCII PLY files, either as triangle meshes or voxelized into a grid (`vxGridGeometry`). The per-mesh triangle BVH (default) is written beside the PLY as `<file>.<16 hex>.mbvh`. The hex is a hash of the transform. The cache is reused when the file size, modification time, transform, and builder version still match. `VXR_MESH=csr` and `VXR_MESH=ref` skip that tree.
 - **Camera.** A perspective camera with focal length, film apertures, focus distance, and lens size for thin-lens depth of field. The node's 4x4 is Maya-style camera-to-world (translation in the last row); rays are built in camera space and then transformed. Optional `glow` and `glowSpread` trace a second ray from the same point on the lens, scattered by `glowSpread` radians, and add `glow` times its radiance. The color is still the double-precision sample, so a bright source blooms and a dim surface does not. The display image is the first time that energy is folded into 8 bits.
 - **Lights.** Area, point, sphere, sun, directional, ambient, and image-based lights, with shadow rays. A dome can light the scene on its own.
-- **Shading.** [GGX materials](#ggx-materials) support opaque dielectrics and metals, with [measured conductor Fresnel](#measured-conductors), [procedural roughness](#procedural-roughness), [micro-bump mapping](#procedural-micro-bump-mapping), [albedo variation](#procedural-albedo-variation) and [curvature-aware wear](#curvature-aware-material-variation). Existing shaders keep their diffuse, glossy reflection, refraction, subsurface and GI coefficients. Ray depth and samples per pixel come from the render settings.
+- **Shading.** [GGX materials](#ggx-materials) support dielectrics, [translucent wax](#subsurface-scattering) and metals, with [measured conductor Fresnel](#measured-conductors), [procedural roughness](#procedural-roughness), [micro-bump mapping](#procedural-micro-bump-mapping), [albedo variation](#procedural-albedo-variation) and [curvature-aware wear](#curvature-aware-material-variation). Existing shaders keep their diffuse, glossy reflection, refraction, subsurface and GI coefficients. Ray depth and samples per pixel come from the render settings.
 - **Output.** Each render writes three files with a common stem. The default display path is `images/<scene>/<scene>.jpg` in the main checkout, shared by all worktrees. vxR adds a suffix such as `.0002` to avoid overwriting an existing render. Relative `--out` paths start under that `images/` folder. Absolute paths are used as given.
 
 ## Color and lighting precision
@@ -181,7 +181,26 @@ active = "true"
 
 Roughness and metallic are clamped to 0–1, and IOR to at least 1. The base color comes from the surface, including the voxel palette. A shader with any GGX parameter and no explicit `brdf` also selects GGX.
 
-GGX is opaque and defaults to isotropic reflections. It replaces all legacy lobe coefficients on that shader. Keep the legacy shader for refraction or subsurface scattering. A scene can mix both kinds of shader. At each GGX hit the renderer samples local lights and the dome, then traces at most one indirect ray. At zero remaining bounces it still evaluates direct lighting.
+GGX defaults to isotropic reflections. It replaces all legacy lobe coefficients on that shader. Keep the legacy shader for transparent refraction. A scene can mix both kinds of shader. At each opaque GGX hit the renderer samples local lights and the dome, then traces at most one indirect ray. At zero remaining bounces it still evaluates direct lighting.
+
+### Subsurface scattering
+
+For cloudy wax, put these settings on a dielectric `vxShader` and give a closed object a near-white color such as `color = 253 231 201`.
+
+```vx
+    brdf = "ggx"
+    roughness = 0.39
+    ior = 1.44
+    subsurfaceMeanFreePath = 0.14
+```
+
+The mean free path is the average distance between extinction events in world units. Zero keeps the original local diffuse material. Increase the distance to spread light farther, or scale it along with the model to preserve the effect. With scattering enabled, the linear surface color at the first hit becomes the RGB single-scattering albedo throughout that walk. A small channel difference compounds over many collisions.
+
+GGX retains surface reflection and replaces the diffuse base with an isotropic random walk. It samples exponential free flights, applies absorption per collision and uses Russian roulette on long paths. The diffuse boundary approximation uses Schlick transmission, internal diffuse reflection and an escape probability averaged over angles. A successful exit gets its own local lights, dome sampling and indirect continuation. Internal collisions are independent of ray depth.
+
+Use closed, consistently oriented triangle meshes or spheres. Open surfaces, nested media, transparent refraction, directional scattering and light transmitted onto other objects through shadow rays are outside this model. Use a nonmetallic shader with IOR at least 1. The example values are illustrative, not measurements of wax.
+
+Compare [wax spheres](scenes/wax.vx) with [opaque spheres](scenes/wax_control.vx) or [a wax casting](scenes/wax_carving.vx) with [the opaque mesh](scenes/wax_carving_control.vx). Set the sky image path to your local HDR environment.
 
 ### Anisotropic reflections
 
@@ -387,4 +406,4 @@ VXR_AT_HDR=/path/to/daylight.exr ./build/vxR -at
 
 ## Background
 
-vxR started in 2002 as a personal renderer, after an attempt to implement subsurface scattering inside a shader network that did not expose enough render data. It has stayed a study project for C++ and rendering math. The scatter it ships now is one stored hit inside the surface, not a full random walk.
+vxR started in 2002 as a personal renderer, after an attempt to implement subsurface scattering inside a shader network that did not expose enough render data. It has stayed a study project for C++ and rendering math. The legacy shader stores one hit inside the surface. GGX now supports a volumetric random walk.
