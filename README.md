@@ -72,6 +72,8 @@ All renderer builds disable fast math and floating-point contraction (`-fno-fast
 
 `scenes/demo.vx` is the fuller example. `scenes/single.vx` is a smaller one. `scenes/cam_identity.vx`, `cam_orbit.vx`, `cam_roll.vx`, `cam_translated.vx`, and `obj_*.vx` are cheap 320x180 checks of camera and object 4x4s. `scenes/juan_kloofendal.vx` lights a mesh from an OpenEXR sky, with `intensity` and `lightClamp` on the dome. `scenes/bg_kloofendal.vx`, `scenes/bg_dof.vx`, `scenes/bg_panther.vx`, and `scenes/bg_statue.vx` are smaller setups of the same kind. The Kloofendal scenes point at a local `.exr` outside this repository; change `imagePath` before rendering them. Other paths inside a scene, including PLY and image files, are resolved relative to the scene file.
 
+For a 4K showcase, see [The Lunar Court](scenes/lunar_court/README.md). It combines a smooth porcelain rabbit, a voxelized copper casting and a carved jade sphere under natural HDR light. The scene notes cover the external panorama, preview settings and all twelve grids.
+
 ## Scene file
 
 A `.vx` file is an ASCII list of `node` blocks. Each node has a `name`, a `type`, an `active` flag, and type-specific attributes. Inactive nodes are ignored. Several `vxRenderSettings` nodes can sit in one file; only the active ones are rendered.
