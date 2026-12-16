@@ -183,6 +183,18 @@ Roughness and metallic are clamped to 0–1, and IOR to at least 1. The base col
 
 GGX is opaque and isotropic. It replaces all legacy lobe coefficients on that shader. Keep the legacy shader for refraction or subsurface scattering. A scene can mix both kinds of shader. At each GGX hit the renderer samples local lights and the dome, then traces at most one indirect ray. At zero remaining bounces it still evaluates direct lighting.
 
+### Multiple-scattering GGX
+
+Add `multipleScattering = 1` to an opaque GGX shader to approximate repeated reflections between facets. Zero is the default. The Kulla–Conty model adds a reciprocal reflection term using the directional fraction of light lost by single scattering. A shared immutable binary64 table integrates the correlated Smith visible-normal model at startup on first use. Its cosine-weighted average normalizes the extra lobe. The renderer weights successive reflections using the angular mean of the measured metal profile or analytic Schlick average per channel. Existing light and material proposals evaluate the full response with their original PDFs.
+
+The model approximates angular redistribution and absorption. It does not trace individual microscopic paths. The white furnace test checks a unit reflector on an unperturbed surface. It does not guarantee conservation for arbitrary shading normals or layered materials.
+
+Compare [single](scenes/ms_metals_0.vx) and [multiple](scenes/ms_metals_1.vx) scattering for gold, bronze and copper at roughness 0.86. The [vessel baseline](scenes/ms_vessel_0.vx) and [compensated vessel](scenes/ms_vessel_1.vx) use weathered copper. Set the external HDR path for each pair. Keep the camera, exposure and seed fixed.
+
+```sh
+./build/vxR -r -scene scenes/ms_metals_1.vx --seed 271828 --accel bvh --threads 16 --res 1080x608 --samples 48 --out metals.jpg
+```
+
 ### Measured conductors
 
 The [three-metal scene](scenes/ggx_conductors.vx) shows gold, tin bronze and copper from left to right at the same roughness. The ceramic bases use 32³, 16³ and 8³ grids. It runs with the bundled panorama. For natural HDR lighting, point `imagePath` at a linear lat-long EXR and set `gamma = 1`. The `-at` suite can substitute an EXR with `VXR_AT_HDR` and checks the unfiltered binary64 output with one and six workers.

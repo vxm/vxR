@@ -769,6 +769,42 @@ void testGgxLighting()
 			fail("GGX white furnace disagrees with the analytic result");
 	}
 
+	// Independent solid-angle integration checks the table and its
+	// normalization without reusing the visible-normal proposal.
+	GgxMaterial multiple{1, 1, 1.5};
+	multiple.multipleScattering = true;
+	for (scalar rough : {0.48, 0.73, 1.0})
+		for (scalar mu : {0.25, 0.61, 1.0})
+		{
+			multiple.roughness = rough;
+			const v3s view(std::sqrt(1 - mu * mu), mu, 0);
+			const GgxBrdf surface(multiple, Color(1.0), v3s::constY, view);
+			scalar energy = 0;
+			constexpr int steps = 256;
+			for (int j = 0; j < steps; ++j)
+			{
+				const scalar y = (j + 0.5) / steps, r = std::sqrt(1 - y * y);
+				for (int k = 0; k < steps; ++k)
+				{
+					const scalar phi = MU::PI * (k + 0.5) / steps;
+					const v3s light(r * std::cos(phi), y, r * std::sin(phi));
+					energy += surface.evaluate(light).projected.r();
+				}
+			}
+			energy *= 2 * MU::PI / (steps * steps);
+			std::cout << "  GGX multiple furnace " << rough << " " << mu << " " << energy << "\n";
+			if (!(std::abs(energy - 1) < 0.003))
+				fail("GGX multiple scattering lost or created energy");
+		}
+	multiple.conductor = Conductor::find("copper");
+	const v3s oblique(0.8, 0.6, 0);
+	const GgxBrdf front(multiple, Color(1.0), v3s::constY, v3s::constY);
+	const GgxBrdf side(multiple, Color(1.0), v3s::constY, oblique);
+	const auto copper = front.evaluate(oblique).projected / oblique.y();
+	if (!near(copper.r(), side.evaluate(v3s::constY).projected.r()) ||
+		!(copper.r() > copper.b() && copper.r() < 1 / MU::PI))
+		fail("multiple scattering copper reciprocity or absorption");
+
 	// With the sky obscured, only the point light should contribute.
 	auto ceiling = scene.createPlane(Plane::type::kY);
 	ceiling->setY(2);

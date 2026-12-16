@@ -27,7 +27,10 @@ public:
 	Color reflectance(scalar cosine) const;
 	const Color &normalReflectance() const { return m_normal; }
 
+const Color &averageReflectance() const { return m_average; }
+
 private:
+	Color m_average;
 	Conductor(const Sample *samples, std::size_t count);
 	static constexpr unsigned bands = 401, intervals = 16, order = 12;
 	std::array<Sample, bands> m_spectrum;

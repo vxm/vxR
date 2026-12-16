@@ -176,6 +176,14 @@ Conductor::Conductor(const Sample *samples, std::size_t count)
 		}
 		m_coefficients[p][0] += center;
 	}
+	RadianceSum average;
+	constexpr int steps = 4096;
+	for (int i = 0; i < steps; ++i)
+	{
+		const scalar mu = (i + .5) / steps;
+		average.add(reflectance(mu) * (2 * mu / steps));
+	}
+	m_average = average.value();
 }
 
 Color Conductor::reflectance(scalar cosine) const

@@ -40,6 +40,8 @@ struct GgxMaterial
 	/// Shared immutable profile for the metallic fraction only.
 	const Conductor *conductor = nullptr;
 
+	bool multipleScattering = false;
+
 	bool hasCurvature() const { return curvatureStrength > 0 && curvatureScale > 0; }
 
 	/// Perceptual roughness at a point in the object's material coordinates.
@@ -98,6 +100,8 @@ private:
 	scalar m_nv = 0, m_alpha = 0, m_viewRoot = 0;
 	scalar m_specularProbability = 0;
 	scalar m_f90 = 1;
+	Color m_multiple;
+	bool m_compensate = false;
 	bool m_matched = false;
 };
 

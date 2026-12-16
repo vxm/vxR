@@ -794,6 +794,12 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 		};
 		if (name == "brdf" && value.valueType == ValueType::kString)
 			model = value.asString();
+		else if (name == "multipleScattering")
+		{
+			if (value.valueType != ValueType::kInt || (value.asInt() != 0 && value.asInt() != 1))
+				throw std::invalid_argument("multipleScattering must be 0 or 1");
+			material.multipleScattering = value.asInt() == 1;
+		}
 		else if (name == "conductor")
 		{
 			if (value.valueType == ValueType::kString)

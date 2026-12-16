@@ -38,7 +38,7 @@ Implemented for [opaque materials](README.md#ggx-materials). `GgxBrdf` uses an i
 
 One continuation ray samples a mixture of cosine-weighted diffuse and [visible GGX normals](https://ggx-research.github.io/publication/2023/06/09/publication-ggx.html). The light and material strategies all evaluate both lobes. A dome hit uses `Le × f × cosθ / (pdf_material + pdf_sun + pdf_sky)` with inactive strategies omitted. A geometry hit uses only the material PDF. At the depth limit the material sample tests visibility to the dome. `--no-mis` keeps only the material strategy for GGX dome light.
 
-The shader tests check reciprocity, highlight width, the sampled PDF against numerical integration, indirect bounces and a white furnace with known reflectance. This is a single-scattering reflection model. Rough transmission, anisotropy and multiple scattering between facets remain open.
+The shader tests check reciprocity, highlight width, the sampled PDF against numerical integration, indirect bounces and a white furnace with known reflectance. Single scattering remains the default. [Optional multiple scattering](README.md#multiple-scattering-ggx) approximates repeated reflections between facets. Rough transmission and anisotropy remain open.
 
 [Procedural roughness](README.md#procedural-roughness) is available on GGX shaders. Seeded 3D noise varies the finish across a surface without UVs. The [copper and ceramic scene](scenes/ggx_roughness.vx) demonstrates the effect on a metal and a dielectric.
 

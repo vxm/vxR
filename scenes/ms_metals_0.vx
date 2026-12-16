@@ -1,0 +1,235 @@
+#vxR scene
+#format ascii 1.0
+# Three bare conductors on 8, 16 and 32 cell ceramic bases.
+# Use --accel bvh --seed 12345. From left to right, gold, bronze, copper.
+# For a linear HDR dome, replace imagePath with an EXR path and set gamma to 1.
+# For RGB Schlick, replace each conductor line with metallic = 1.
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 1
+    step = 1
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 700 420
+    pixelSamples = 96
+    rayDepth = 3
+    giMultiplier = 1
+    numThreads = -1
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.8095443366 -0.2019538145 0.5512282865 0 0.0472866713 0.958347178 0.2816640856 0 -0.5851512093 -0.2019538145 0.7853742541 0 -1.15 2.86 -6.85 1]
+    focusDistance = 7.2477513754
+    lensSize = 0
+    horizontalAperture = 1.2947809322
+    verticalAperture = 1.8
+    focalLength = 3.35
+    pixelRadius = 1
+}
+
+node
+{
+name = "slate"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 0
+    roughness = 0.41
+    metallic = 0
+    ior = 1.48
+    albedoVariation = 0.32
+    albedoScale = 0.23
+    albedoOctaves = 5
+    albedoSeed = 31
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0
+    y = 0
+    z = 0
+    pointA = 0 0 0
+    pointB = 1 0 0
+    pointC = 0 0 1
+    shader = "slate"
+    color = 11 16 22
+}
+
+node
+{
+name = "jade"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 0
+    roughness = 0.36
+    metallic = 0
+    ior = 1.5
+    albedoVariation = 0.31
+    albedoScale = 0.093
+    albedoSeed = 4
+}
+
+node
+{
+name = "sample_copper"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 0
+    roughness = 0.86
+    conductor = "copper"
+}
+
+node
+{
+name = "stand8"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.55 0.75 0 1]
+    size = 1.5
+    resolution = 8
+    fill = "cave"
+    roomMin = -10 0.375 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 6 45 44
+    shader = "jade"
+    bevelRadius = 0.0290625
+    studs = 0
+}
+
+node
+{
+name = "ball8"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.55 1.045 0 1]
+    radius = 0.67
+    color = 236 106 54
+    shader = "sample_copper"
+}
+
+node
+{
+name = "sample_bronze"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 0
+    roughness = 0.86
+    conductor = "bronze"
+}
+
+node
+{
+name = "stand16"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0.75 0 1]
+    size = 1.5
+    resolution = 16
+    fill = "cave"
+    roomMin = -10 0.375 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 6 45 44
+    shader = "jade"
+    bevelRadius = 0.01453125
+    studs = 0
+}
+
+node
+{
+name = "ball16"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 1.045 0 1]
+    radius = 0.67
+    color = 181 106 52
+    shader = "sample_bronze"
+}
+
+node
+{
+name = "sample_gold"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 0
+    roughness = 0.86
+    conductor = "gold"
+}
+
+node
+{
+name = "stand32"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.55 0.75 0 1]
+    size = 1.5
+    resolution = 32
+    fill = "cave"
+    roomMin = -10 0.375 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 6 45 44
+    shader = "jade"
+    bevelRadius = 0.007265625
+    studs = 0
+}
+
+node
+{
+name = "ball32"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.55 1.045 0 1]
+    radius = 0.67
+    color = 250 185 64
+    shader = "sample_gold"
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../../../HDRI/kloofendal_48d_partly_cloudy_puresky_8k.exr"
+    gain = 0
+    gamma = 1
+}
+
+node
+{
+name = "dome"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    radius = 1000
+    intensity = 0.69
+    lightClamp = 0
+    yaw = 85
+}

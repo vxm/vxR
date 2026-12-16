@@ -16,6 +16,85 @@ scalar saturate(scalar x)
 	return std::clamp(x, scalar(0), scalar(1));
 }
 
+// Directional escape deficit for a perfectly reflecting Smith GGX surface.
+// Integrate the same visible-normal proposal as sample(), with deterministic
+// midpoint quadrature on the spherical cap. No render RNG or worker state.
+struct EscapeTable
+{
+	static constexpr int N = 64;
+	scalar loss[N + 1][N + 1]{}, mean[N + 1]{};
+
+	EscapeTable()
+	{
+		constexpr int nz = 192, np = 64;
+		scalar cosPhi[np];
+		for (int i = 0; i < np; ++i)
+			cosPhi[i] = std::cos(MU::PI * (i + .5) / np);
+		for (int a = 1; a <= N; ++a)
+		{
+			const scalar alpha = scalar(a) / N, aa = alpha * alpha;
+			for (int j = 1; j <= N; ++j)
+			{
+				const scalar v = scalar(j) / N, x = std::sqrt(1 - v * v);
+				const scalar root = std::sqrt(aa + (1 - aa) * v * v);
+				const scalar vx = alpha * x / root, vz = v / root;
+				scalar sum = 0;
+				for (int k = 0; k < nz; ++k)
+				{
+					const scalar z = (1 + vz) * (k + .5) / nz - vz;
+					const scalar r = std::sqrt(1 - z * z), hz = z + vz;
+					for (scalar c : cosPhi)
+					{
+						const scalar hx = alpha * (vx + r * c);
+						const scalar norm2 = hx * hx + aa * r * r * (1 - c * c) + hz * hz;
+						const scalar l = 2 * (x * hx + v * hz) * hz / norm2 - v;
+						// Reflections below the horizon lose all energy. Otherwise
+						// the escaping fraction is correlated G2 / G1(view).
+						if (l <= 0)
+							sum += 1;
+						else
+						{
+							const scalar lightRoot = std::sqrt(aa + (1 - aa) * l * l);
+							sum += v * (lightRoot - l) / (l * root + v * lightRoot);
+						}
+					}
+				}
+				loss[a][j] = sum / (nz * np);
+				// Exact cosine-weighted integral of the piecewise linear row.
+				mean[a] += ((3*j - 2) * loss[a][j-1] + (3*j - 1) * loss[a][j]) / (3*N*N);
+			}
+		}
+	}
+
+	scalar at(scalar alpha, scalar mu) const
+	{
+		auto row = [&](int i) { return interpolate(loss[i], mu); };
+		const int i = std::min(int(alpha * N), N - 1);
+		return row(i) + (row(i+1) - row(i)) * (alpha * N - i);
+	}
+
+	static scalar interpolate(const scalar *values, scalar x)
+	{
+		const int i = std::min(int(x * N), N - 1);
+		return values[i] + (values[i+1] - values[i]) * (x * N - i);
+	}
+};
+
+const EscapeTable &escapeTable()
+{
+	static const EscapeTable table;
+	return table;
+}
+
+// Kulla–Conty approximation, summed independently for each RGB channel.
+Color multipleWeight(const Color &average, scalar deficit)
+{
+	auto channel = [deficit](scalar f) {
+		return f * f * (1 - deficit) / (1 - f * deficit);
+	};
+	return {channel(average.r()), channel(average.g()), channel(average.b()), 1};
+}
+
 Color mixPigment(const Color &base, const Color &pigment, scalar amount)
 {
 	const auto mix = [amount](scalar a, scalar b) {
@@ -258,6 +337,23 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	const scalar grazing = schlickWeight(m_nv);
 	const scalar trans = 1 - dielectric;
 	m_diffuse = m_albedo * ((1 - metal) * trans * trans * (m_matched ? 1 : 1 - grazing));
+	if (material.multipleScattering && valid())
+	{
+		const auto &table = escapeTable();
+		const scalar deficit = table.interpolate(table.mean, m_alpha);
+		if (deficit > 0)
+		{
+			// Average Schlick with cosine weighting. Keep the two material
+			// fractions separate through the nonlinear geometric series.
+			const auto dielectricF = Color(m_matched ? 0 : dielectric + trans / 21);
+			const auto metalF = m_conductor ? m_conductor->averageReflectance()
+										   : m_albedo * (20.0 / 21) + Color(1.0 / 21);
+			m_multiple = (multipleWeight(dielectricF, deficit) * (1 - metal) +
+						  multipleWeight(metalF, deficit) * metal) *
+						 (table.at(m_alpha, m_nv) / (MU::PI * deficit));
+			m_compensate = true;
+		}
+	}
 	if (m_conductor)
 	{
 		// Give the denoiser the same bare-metal reflectance as the shader.
@@ -311,7 +407,9 @@ GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light) const
 	// taking reciprocals of either cosine at grazing angles.
 	const scalar lightRoot = std::sqrt(a2 + (1 - a2) * nl * nl);
 	const scalar visibility = 0.5 / (nl * m_viewRoot + m_nv * lightRoot);
-	const Color specular = fresnel(m_v.dot(h)) * (distribution * visibility);
+	Color specular = fresnel(m_v.dot(h)) * (distribution * visibility);
+	if (m_compensate)
+		specular += m_multiple * escapeTable().at(m_alpha, nl);
 	const Color diffuse = m_diffuse * ((m_matched ? 1 : 1 - schlickWeight(nl)) / MU::PI);
 
 	// Visible-normal density divided by the reflection Jacobian 4 V.H.
