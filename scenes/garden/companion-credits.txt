@@ -1,0 +1,10 @@
+Juno Ludovisi by Scan the World, converted from STL to PLY, rotated,
+normalized and welded. Adapted mesh under CC BY-SA 4.0.
+https://commons.wikimedia.org/wiki/File:Scan_the_World_-_Juno_Ludovisi.stl
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Greek vase by Scan The World, attribution required. Converted from STL to
+PLY, normalized and welded.
+https://commons.wikimedia.org/wiki/File:Msr-greek-vase-3-26172-10.stl
+
+For Venus de Milo see venus-credit.txt.
