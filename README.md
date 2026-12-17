@@ -233,6 +233,14 @@ Add these settings alongside a positive `subsurfaceMeanFreePath` to reproduce th
 
 For a controlled comparison, zero the two variations to isolate directionality, or set g to zero to isolate spatial variation. These procedural settings describe an illustrative material with a diffuse boundary. They have no measured calibration.
 
+### Translucent marble seams
+
+[Garden Court with veined marble](scenes/garden_veins.vx) gives Venus a separate volume material. Set `subsurfaceVeinWidth` between 0 and 1. Zero preserves the signed variation above. Positive widths select a band around the noise field's zero crossings. Inside the band, a smooth cubic profile reduces extinction and absorption toward the center. Outside it, the base coefficients stay unchanged. Width is a fraction of the noise amplitude. Use `subsurfaceScale` to change the physical spacing in material coordinates.
+
+The scene uses width 0.125, density variation 0.91 and absorption variation 0.38. At a seam's center the local mean free path is about 11 times the base value. The stone remains solid throughout. These are artistic settings. To compare against uniform stone, set both variation amounts to zero.
+
+Run `python3 -B scenes/garden/watch.py --veins` to regenerate the scene and its clock and foreground geometry. The default invocation reproduces the original clock study.
+
 ### Rough dielectric subsurface boundaries
 
 Use these independent integer switches on a dielectric GGX material with a positive `subsurfaceMeanFreePath`. Both default to zero for existing scenes.

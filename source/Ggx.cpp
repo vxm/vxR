@@ -187,7 +187,13 @@ scalar GgxMaterial::mediumField(const v3s &point) const
 {
 	// Bounded material-space noise keeps the extinction majorant valid.
 	const auto p = rotateOctave(point / subsurfaceScale, 1) + v3s(0.31, 0.71, 0.53);
-	return std::clamp(variation(p, 3, subsurfaceSeed, 1.8), -1.0, 1.0);
+	const scalar field = std::clamp(variation(p, 3, subsurfaceSeed, 1.8), -1.0, 1.0);
+	if (subsurfaceVeinWidth <= 0)
+		return field;
+	// Continuous seams along the zero set. The surrounding stone retains
+	// its base coefficients and the existing tracking bound stays valid.
+	const scalar t = std::min(1.0, std::abs(field) / subsurfaceVeinWidth);
+	return t * t * (3 - 2 * t) - 1;
 }
 
 scalar GgxMaterial::roughnessAt(const v3s &point) const

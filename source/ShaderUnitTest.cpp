@@ -197,6 +197,21 @@ void testMedium()
 	medium.subsurfaceDensityVariation = 0.9;
 	medium.subsurfaceScale = 0.47;
 	medium.subsurfaceSeed = 37;
+	GgxMaterial veined = medium;
+	veined.subsurfaceVeinWidth = 0.24;
+	bool seam = false, base = false;
+	for (int i = 0; i < 512; ++i)
+	{
+		const v3s sample(i * 0.023, 0.2, 0.1);
+		const scalar f = veined.mediumField(sample);
+		if (!(f >= -1 && f <= 0) ||
+			(std::abs(medium.mediumField(sample)) >= 0.24 && f != 0))
+			fail("subsurface vein bounds or host density");
+		seam |= f < -0.9;
+		base |= f == 0;
+	}
+	if (!seam || !base)
+		fail("missing subsurface seam or host material");
 	const v3s start(-0.3, 0.2, 0.1);
 	const auto dir = v3s(1, -0.25, 0.1).unit();
 	constexpr scalar distance = 0.68;
