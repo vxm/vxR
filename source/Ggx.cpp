@@ -186,7 +186,9 @@ scalar variation(v3s p, unsigned octaves, std::uint32_t seed, scalar strength)
 scalar GgxMaterial::mediumField(const v3s &point) const
 {
 	// Bounded material-space noise keeps the extinction majorant valid.
-	const auto p = rotateOctave(point / subsurfaceScale, 1) + v3s(0.31, 0.71, 0.53);
+	const auto local = subsurfaceVeinWidth > 0 && subsurfaceVeinStretch != 1
+		? v3s(point.x(), point.y() / subsurfaceVeinStretch, point.z()) : point;
+	const auto p = rotateOctave(local / subsurfaceScale, 1) + v3s(0.31, 0.71, 0.53);
 	const scalar field = std::clamp(variation(p, 3, subsurfaceSeed, 1.8), -1.0, 1.0);
 	if (subsurfaceVeinWidth <= 0)
 		return field;

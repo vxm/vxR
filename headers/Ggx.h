@@ -51,6 +51,7 @@ struct GgxMaterial
 	scalar subsurfaceAnisotropy = 0;
 	scalar subsurfaceDensityVariation = 0;
 	scalar subsurfaceAbsorptionVariation = 0;
+	scalar subsurfaceVeinStretch = 1; // aspect ratio along material Y
 	scalar subsurfaceVeinWidth = 0; // normalized noise bandwidth, zero disables seams
 	scalar subsurfaceScale = 0.05;
 	std::uint32_t subsurfaceSeed = 0;

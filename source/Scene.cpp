@@ -816,7 +816,8 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 			hasParameters = true;
 		}
 		else if (name == "subsurfaceAnisotropy" || name == "subsurfaceDensityVariation" ||
-				 name == "subsurfaceVeinWidth" || name == "subsurfaceAbsorptionVariation" || name == "subsurfaceScale" ||
+				 name == "subsurfaceVeinWidth" || name == "subsurfaceVeinStretch" ||
+				 name == "subsurfaceAbsorptionVariation" || name == "subsurfaceScale" ||
 				 name == "subsurfaceSeed")
 		{
 			scalar x;
@@ -827,6 +828,11 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 			{
 				if (std::abs(x) >= 1) invalid();
 				material.subsurfaceAnisotropy = x;
+			}
+			else if (name == "subsurfaceVeinStretch")
+			{
+				if (x < 1) invalid();
+				material.subsurfaceVeinStretch = x;
 			}
 			else if (name == "subsurfaceScale")
 			{

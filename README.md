@@ -241,6 +241,10 @@ The scene uses width 0.125, density variation 0.91 and absorption variation 0.38
 
 Run `python3 -B scenes/garden/watch.py --veins` to regenerate the scene and its clock and foreground geometry. The default invocation reproduces the original clock study.
 
+[Garden Court in satin copper](scenes/garden_satin.vx) stretches the mineral field along material Y with `subsurfaceVeinStretch = 5.5`. The factor must be finite and at least 1. It defaults to 1 and only affects materials with positive vein width. The scene also narrows the band to 0.098 and reduces density and absorption variation to 0.72 and 0.23.
+
+Open the [4K comparison](scenes/garden/satin-comparison.html) after rendering both scenes to `images/garden/garden_veins.png` and `images/garden/garden_satin.png` with `--res 3840x2160 --samples 192 --seed 271828 --accel bvh`.
+
 ### Rough dielectric subsurface boundaries
 
 Use these independent integer switches on a dielectric GGX material with a positive `subsurfaceMeanFreePath`. Both default to zero for existing scenes.

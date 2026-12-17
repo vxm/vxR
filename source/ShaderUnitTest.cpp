@@ -199,11 +199,15 @@ void testMedium()
 	medium.subsurfaceSeed = 37;
 	GgxMaterial veined = medium;
 	veined.subsurfaceVeinWidth = 0.24;
+	GgxMaterial stretched = veined;
+	stretched.subsurfaceVeinStretch = 4;
 	bool seam = false, base = false;
 	for (int i = 0; i < 512; ++i)
 	{
 		const v3s sample(i * 0.023, 0.2, 0.1);
 		const scalar f = veined.mediumField(sample);
+		if (stretched.mediumField(v3s(sample.x(), 4 * sample.y(), sample.z())) != f)
+			fail("subsurface vein stretch must preserve transverse spacing");
 		if (!(f >= -1 && f <= 0) ||
 			(std::abs(medium.mediumField(sample)) >= 0.24 && f != 0))
 			fail("subsurface vein bounds or host density");

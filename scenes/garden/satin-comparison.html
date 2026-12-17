@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Garden Court · Marble, wax and copper</title>
+<style>
+body{background:#10191e;color:#f6f0e6;font:16px system-ui;margin:3vw}
+main{max-width:1520px;margin:auto}
+header,footer,nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem}
+h1{font:normal 2rem Georgia;margin:.5em 0}
+button{font:inherit;color:inherit;background:#263943;border:0;padding:.5em .9em;cursor:pointer;border-radius:4px}
+[aria-pressed=true]{background:#ecc49f;color:#17252b}
+section{position:relative;overflow:hidden;margin:1em auto;touch-action:pan-y;cursor:ew-resize}
+img{position:absolute;pointer-events:none;user-select:none}
+#old{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+section:after{content:"";position:absolute;left:var(--split);height:100%;border-left:1px solid white}
+input{width:100%;accent-color:#ecc49f}
+a{color:#bad9e6}small{display:block;margin-top:2em}
+</style>
+<main>
+<header><h1>Garden Court</h1><nav aria-label="Compare details"></nav></header>
+<section style="--split:50%">
+<img src="../../images/garden/garden_satin.png" alt="Longer veins, softer wax and satin copper">
+<div id="old"><img src="../../images/garden/garden_veins.png" alt="Original marble and wax"></div>
+</section>
+<input type="range" value="50" aria-label="Original image coverage">
+<footer><span>Original · 4K</span><span>Revised · 4K</span></footer>
+<small>Venus de Milo, Juno Ludovisi and Greek vase by Scan the World.
+<a href="companion-credits.txt">Scan credits</a> · <a href="venus-credit.txt">Venus credit</a></small>
+</main>
+<script>
+const box=document.querySelector('section'),slider=document.querySelector('input');
+const views={'Full scene':[0,0,3840,2160],Venus:[555,90,820,1510],Bunny:[1390,485,1260,900],Juno:[2910,540,925,990]};
+for(const [name,[x,y,w,h]] of Object.entries(views)){
+ const b=document.createElement('button');
+ b.textContent=name;
+ b.onclick=()=>{
+  for(const other of document.querySelectorAll('button'))other.setAttribute('aria-pressed',other===b);
+  box.style.aspectRatio=w+'/'+h;
+  box.style.maxWidth=Math.min(1520,w)+'px';
+  box.style.width='min(100%, '+(76*w/h)+'vh)';
+  for(const im of box.querySelectorAll('img')){
+   im.style.width=384000/w+'%';im.style.left=-100*x/w+'%';im.style.top=-100*y/h+'%';
+  }
+ };
+ document.querySelector('nav').append(b);
+}
+document.querySelector('button').click();
+slider.oninput=()=>box.style.setProperty('--split',slider.value+'%');
+function split(e){slider.value=100*(e.clientX-box.getBoundingClientRect().left)/box.clientWidth;slider.oninput()}
+box.onpointerdown=e=>{box.setPointerCapture(e.pointerId);split(e)};
+box.onpointermove=e=>{if(box.hasPointerCapture(e.pointerId))split(e)};
+</script></html>
