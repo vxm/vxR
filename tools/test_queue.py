@@ -39,4 +39,58 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
                      f'scenes/ab_grid.vx --out "{root}/skipped.png"\n')
     run("--queue", queue, *shared, expected=1)
     assert not (root / "skipped.npy").exists()
+    # Interrupt a separate process while it is rendering job two.
+    queue = root / "restart.queue"
+    queue.write_text(f'scenes/ab_spheres.vx --out "{root}/still.png"\n'
+                     f'scenes/ab_grid.vx --out "{root}/second.png" --samples 50\n')
+    with subprocess.Popen([binary, "--queue", queue, *shared], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True) as proc:
+        second = False
+        for line in proc.stdout:
+            second |= "[queue 2/2]" in line
+            if second and line.startswith("Using "):
+                proc.kill()
+                break
+        assert proc.wait() < 0, "expected to interrupt second job"
+
+    def stamps():
+        return {f.name: f.stat().st_mtime_ns for f in root.glob("still.*")}
+
+    before = stamps()
+    assert len(before) == 3
+    resume = ["--queue", queue, *shared, "--resume"]
+    assert run(*resume).count("Skipping completed") == 1
+    assert stamps() == before and (root / "second.png").exists()
+    assert run(*resume).count("Skipping completed") == 2
+    (root / "still.exr").write_bytes(b"truncated")
+    assert run(*resume).count("Skipping completed") == 1
+    assert (root / "still.exr").stat().st_size > 9
+    (root / "still.npy").unlink()
+    assert run(*resume).count("Skipping completed") == 1
+    assert "Skipping completed" not in run(*resume, "--seed", "43")
+
+    # A damaged record must not be trusted.
+    state = Path(str(queue) + ".state")
+    (state / "1.job").write_text("incomplete")
+    assert run(*resume, "--seed", "43").count("Skipping completed") == 1
+
+    scene = root / "move.vx"
+    scene.write_text(Path("scenes/ab_spheres.vx").read_text().replace(
+        "end = 1.0", "end = 3\n    dollyStart = 0\n    dollyEnd = 0.2"))
+    queue.write_text(f'"{scene}" --out "{root}/move.exr"\n')
+    with subprocess.Popen([binary, *resume], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True) as proc:
+        for line in proc.stdout:
+            if "Frame 1 dolly" in line:
+                proc.kill()
+                break
+        assert proc.wait() < 0
+    assert run(*resume).count("Skipping completed") == 1
+    frame = root / "move.0001.exr"
+    frame.unlink()
+    assert run(*resume).count("Skipping completed") == 2 and frame.exists()
+    queue.write_text(f'"{scene}" --out "{root}/pose.png"\n')
+    run(*resume)
+    scene.write_text(scene.read_text().replace("dollyEnd = 0.2", "dollyEnd = 0.3") + "\n")
+    assert "Skipping completed" not in run(*resume)
 print("Render queue tests passed")

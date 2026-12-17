@@ -6,6 +6,31 @@ Next realism improvements, ordered by leverage. They build on the existing HDR d
 
 The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rendering, camera matching, persistent grid reuse and compositor output.
 
+## Progress at a glance
+
+| Area | Implemented | Remaining |
+| --- | --- | --- |
+| Render Wrangler | In-process queue, shared settings, job overrides, validation, persistent checkpoints and restart | Mid-image sample recovery and automatic asset change detection are outside the current scope |
+| Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
+| Camera and transforms | Camera and mesh matrices, thin lens, planar focus, dolly and resumable EXR sequences | Rotation and scale for analytic shapes and grids, blur calibration, optical vignetting and lens profiles |
+| Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation | Full-resolution sky distribution and finite shadow-ray limits |
+| GGX | Visible normals, anisotropy, optional multiple scattering, measured copper, bronze and gold Fresnel | Standalone rough glass, mesh UV tangents and anisotropic multiple-scattering compensation |
+| Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grids, studs and cylinders | UV and vertex colors, tangent normal maps, filtering, displacement, subdivision, mesh bevels and contact shading |
+| Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
+| Denoising and color | OIDN albedo and normal guides, filmic display and sRGB | Depth guide evaluation, exposure controls and selectable view transforms |
+| Sampling | Worker scheduling, mesh BVH cache, voxel occupancy skipping and roulette inside scattering solids | General path roulette, adaptive sampling and firefly bias tests |
+| Spectral transport | Measured conductor tables integrated into RGB | External spectra, spectral lights and materials, wavelength sampling, XYZ output and reference validation |
+| Blender | Separate F12 extension, scene camera and limited active camera, viewport references and attribute editing | Blender-authored triangles in memory, persistent scene reuse, compositor passes and previews |
+| Specialized lighting | HDR dome sampling and sun extraction | Atmospheric scattering and caustics |
+| Diffuse research | Lambertian base | Oren–Nayar, EON and Burley comparisons, basalt turntable and layered patina study |
+| Neural research | Research plan | Learned patina, unresolved normal distributions and directional models with analytic fallbacks |
+
+## Render Wrangler
+
+The [initial implementation](https://github.com/vxm/vxR/commit/9dcdea75b887d2dd3683e0ad1428ed4fe2b2ec6a) replaced the external render loop with an ordered queue in one vxR process. It validates the job list before work begins and releases each scene before loading the next. The [Garden Court queue](queues/garden.queue) compares four HDR environments with fixed geometry and camera settings.
+
+[Persistent resume](README.md#resuming-a-render-queue) now records completed jobs and individual dolly frames. The restart tests stop a live process, rerun the queue and check that completed outputs survive unchanged. See [queue tests](tools/test_queue.py).
+
 ## Scene and camera transforms
 
 Landed (PR #4, `a562372`). Primary rays use the `vxCamera` 4x4, and mesh vertices are baked at import. Checked visually: orbit, elevation, roll (including 90°), dolly, from-below, from-above, and pitched. `juan_kloofendal.vx` and `tiger_snake_kloofendal.vx` still look right. A voxel grid stays in world space when the camera orbits (bricks stay axis-aligned). The numeric center ray matches `transformVector` within 1e-9.
@@ -67,7 +92,7 @@ First-hit albedo and world normal guides are implemented. Evaluate a depth pass 
 - **Mesh detail.** Add tangent-space normal maps, subdivision for smooth silhouettes and topology-aware bevels for hard edges on imported PLY meshes.
 - **Material variation.** Add UV-mapped roughness and color, vertex color as albedo, and filtering for fine material detail.
 - **Ground detail.** Pair procedural roughness with subtle color variation and contact shading.
-- **Camera.** The working tree includes optional circular aperture sampling and a planar focus target with `thinLens = 1`. Validate blur diameter against a focus chart and consider optical vignetting and measured lens profiles.
+- **Camera.** The renderer includes optional circular aperture sampling and a planar focus target with `thinLens = 1`. Validate blur diameter against a focus chart and consider optical vignetting and measured lens profiles.
 - **Shadow rays with a real tMax to the light** — sharper contact, fewer lights leaking through.
 - **Russian roulette + adaptive spp** — spend samples on the silhouette and sun highlights, not the empty sky.
 

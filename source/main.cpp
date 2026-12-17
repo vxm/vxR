@@ -459,7 +459,105 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 	return true;
 }
 
-static int renderScene(std::string scenePath, const RunOptions &opt)
+// Record the actual published paths, including automatically numbered stills.
+// A metadata check avoids rereading hundreds of MB for each 4K master.
+class QueueCheckpoint
+{
+	fs::path prefix, record;
+	std::string signature;
+	bool resume;
+	std::vector<std::string> outputs;
+
+	static std::string stamp(const std::string &path)
+	{
+		std::error_code ec;
+		if (!fs::is_regular_file(path, ec))
+			return {};
+		const auto size = fs::file_size(path, ec);
+		if (ec || !size)
+			return {};
+		const auto time = fs::last_write_time(path, ec);
+		if (ec)
+			return {};
+		std::ostringstream out;
+		out << std::quoted(path) << ' ' << size << ' ' << std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+		return out.str();
+	}
+
+	bool complete() const
+	{
+		std::ifstream in(record);
+		std::string line;
+		if (!std::getline(in, line) || line != signature)
+			return false;
+		size_t count = 0;
+		while (std::getline(in, line))
+		{
+			if (line == "done " + std::to_string(count))
+				return count != 0 && in.peek() == EOF;
+			std::istringstream row(line);
+			std::string path;
+			if (!(row >> std::quoted(path)) || stamp(path) != line)
+				return false;
+			++count;
+		}
+		return false;
+	}
+
+	void publish(bool finished) const
+	{
+		const auto temp = record.string() + ".tmp";
+		std::ofstream out(temp);
+		out << signature << '\n';
+		if (finished)
+		{
+			for (const auto &path : outputs)
+			{
+				const auto entry = stamp(path);
+				if (entry.empty())
+					throw std::runtime_error("Missing or empty render output: " + path);
+				out << entry << '\n';
+			}
+			out << "done " << outputs.size() << '\n';
+		}
+		out.close();
+		if (!out)
+			throw std::runtime_error("Cannot write queue state: " + temp);
+		fs::rename(temp, record);
+	}
+
+public:
+	QueueCheckpoint(fs::path base, const std::string &scene, const RunOptions &o, bool restart)
+		: prefix(std::move(base)), resume(restart)
+	{
+		std::ostringstream key;
+		key << "vxR-queue-v1 " << std::quoted(fs::absolute(scene).string()) << ' '
+			<< PerfStats::fnv1aFile(scene) << ' ' << o.accel << ' ' << o.seeded << ' '
+			<< o.seed << ' ' << o.resX << ' ' << o.resY << ' ' << o.samples << ' '
+			<< o.denoise << ' ' << o.mis << ' ' << std::quoted(o.out) << ' '
+			<< std::quoted(o.statsOut);
+		signature = key.str();
+	}
+
+	bool begin(const std::string &unit)
+	{
+		record = prefix.string() + "." + unit;
+		outputs.clear();
+		if (resume && complete())
+		{
+			std::cout << "[queue] Skipping completed " << unit << std::endl;
+			return false;
+		}
+		publish(false);
+		return true;
+	}
+
+	void add(const std::string &path) { outputs.push_back(fs::absolute(path).string()); }
+	void finish() const { publish(true); }
+};
+
+static int renderScene(std::string scenePath, const RunOptions &opt,
+					   QueueCheckpoint *checkpoint = nullptr)
 {
 	timePoint start = std::chrono::system_clock::now();
 	const auto totalStart = std::chrono::steady_clock::now();
@@ -531,11 +629,20 @@ static int renderScene(std::string scenePath, const RunOptions &opt)
 		return 1;
 	}
 
+	// Stateful animations must replay earlier simulation steps. Dolly poses
+	// are absolute, so each dolly frame can be checkpointed independently.
+	if (checkpoint && !dolly && !checkpoint->begin("job"))
+		return 0;
+	size_t pass = 0;
 	for (const auto &renderSettings :
 		 sceneParser->getNodesByType("vxRenderSettings"))
 	{
+		++pass;
 		for (int i = frameStart; i < frameEnd; i++)
 		{
+			if (checkpoint && dolly && !checkpoint->begin(
+					"pass" + std::to_string(pass) + ".frame" + std::to_string(i)))
+				continue;
 			std::string pathError;
 			fs::path request(opt.out);
 			if (dolly)
@@ -562,6 +669,11 @@ static int renderScene(std::string scenePath, const RunOptions &opt)
 			{
 				if (opt.resume && fs::is_regular_file(fileName) && fs::file_size(fileName) > 0)
 				{
+					if (checkpoint)
+					{
+						checkpoint->add(fileName);
+						checkpoint->finish();
+					}
 					std::cout << "Skipping " << fileName << std::endl;
 					continue;
 				}
@@ -680,6 +792,11 @@ static int renderScene(std::string scenePath, const RunOptions &opt)
 					std::cerr << "Cannot publish " << fileName << ": " << ec.message() << std::endl;
 					return 1;
 				}
+				if (checkpoint)
+				{
+					checkpoint->add(fileName);
+					checkpoint->finish();
+				}
 				std::cout << "Finished " << fileName << std::endl;
 				continue;
 			}
@@ -742,6 +859,12 @@ static int renderScene(std::string scenePath, const RunOptions &opt)
 					return 1;
 				}
 
+				if (checkpoint)
+				{
+					checkpoint->add(npyName);
+					checkpoint->add(exrName);
+					checkpoint->add(fileName);
+				}
 				std::cout << "\t\tFile saved :"s << fileName << std::endl;
 
 				std::cout << "\t\tFinished image generation : "
@@ -785,11 +908,15 @@ static int renderScene(std::string scenePath, const RunOptions &opt)
 									  << std::endl;
 							return 1;
 						}
+						if (checkpoint)
+							checkpoint->add(path);
 						std::cout << "Stats written to " << path << std::endl;
 					}
 				}
 			}
 
+			if (checkpoint && dolly)
+				checkpoint->finish();
 			std::cout << "\tEnded frame " << std::endl;
 
 			if (dolly || i + 1 == frameEnd)
@@ -806,7 +933,8 @@ static int renderScene(std::string scenePath, const RunOptions &opt)
 			m_scene->camera()->setTransform(tr);
 		}
 	}
-	// return a.exec();
+	if (checkpoint && !dolly)
+		checkpoint->finish();
 	std::cout << "done!" << std::endl;
 	return 0;
 }
@@ -840,6 +968,8 @@ static int runQueue(int argc, char *argv[])
 		return 2;
 	}
 
+	const bool resumeQueue = defaults.resume;
+	defaults.resume = false; // Per-line --resume retains standalone EXR semantics.
 	std::vector<RenderJob> jobs;
 	std::string line;
 	size_t number = 0;
@@ -877,13 +1007,23 @@ static int runQueue(int argc, char *argv[])
 		return 2;
 	}
 
+	const fs::path state = std::string(argv[2]) + ".state";
+	std::error_code ec;
+	fs::create_directories(state, ec);
+	if (ec)
+	{
+		std::cerr << "Cannot create " << state << ": " << ec.message() << '\n';
+		return 1;
+	}
 	for (size_t i = 0; i < jobs.size(); ++i)
 	{
 		const auto &job = jobs[i];
 		std::cout << "[queue " << i + 1 << "/" << jobs.size() << "] " << job.scene << std::endl;
 		try
 		{
-			if (renderScene(job.scene, job.options) == 0)
+			QueueCheckpoint checkpoint(state / std::to_string(i + 1), job.scene,
+									   job.options, resumeQueue);
+			if (renderScene(job.scene, job.options, &checkpoint) == 0)
 				continue;
 		}
 		catch (const std::exception &e)
@@ -940,7 +1080,7 @@ int printHelp()
 			  << "\t                     Default: images/<scene>/<scene>.jpg" << std::endl
 			  << "\t                     (.0002 suffix when that file already exists)." << std::endl
 			  << "\t                     Also writes raw float64 RGB .npy and float32 .exr." << std::endl
-			  << "\t   --resume            skip completed dolly EXRs in the same shot" << std::endl
+			  << "\t   --resume            resume a saved queue or skip completed dolly EXRs" << std::endl
 			  << "\t   --stats             print counters, timings and sanity checks" << std::endl
 			  << "\t   --stats-out <file>  write them as JSON (implies --stats)" << std::endl
 			  << "\t   --quiet             skip the per ray debug print" << std::endl

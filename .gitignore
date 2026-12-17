@@ -39,3 +39,6 @@ image.*.jpg
 # Plates from every worktree. Layout: images/README.md
 images/**
 !images/README.md
+
+# Local render queue checkpoints
+*.queue.state/

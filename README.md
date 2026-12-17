@@ -94,7 +94,7 @@ scenes/ab_grid.vx --out queue/grid.png --samples 4
 - Command-line options supply defaults. Here the first job uses two samples and the second uses four. Set `--out` and `--stats-out` individually and use distinct filenames for each job.
 - Scene paths start at the working directory. Relative display outputs go under the main checkout's `images/` directory. Double-quote paths containing spaces. Empty lines and lines starting with `#` are ignored. The queue runs no shell commands.
 - vxR reads the entire job list into memory once. It checks the options and scene file readability before starting. Each job loads its own scene and assets when its turn arrives. One job runs at a time, using the normal render workers. Editing the file affects the next invocation.
-- Progress appears as `[queue 1/2]`. A bad queue returns exit code 2. A render failure stops the batch with exit code 1 and reports the failed line. Completed files remain on disk. Comment out completed lines before restarting. There is no persistent job history.
+- Progress appears as `[queue 1/2]`. A bad queue returns exit code 2. A render failure stops the batch with exit code 1 and reports the failed line. Completed files remain on disk. Use [queue resume](#resuming-a-render-queue) to continue.
 
 For the [Garden Court lighting study](queues/garden.queue), first check the local PLY and HDRI paths in the four scenes. This example needs the Pretoria EXR in `~/Documents/HDRI/` and the three converted EXRs under `images/garden/sky/`. The queue expects those files to exist already.
 
@@ -103,6 +103,20 @@ For the [Garden Court lighting study](queues/garden.queue), first check the loca
 ```
 
 Run `python3 tools/test_queue.py` to compare queued and standalone linear RGB masters and check failure handling.
+
+### Resuming a render queue
+
+Every queue run automatically writes checkpoints beside the queue file. For example, `queues/garden.queue` uses `queues/garden.queue.state/`. Keep that directory and the rendered files. To continue after Ctrl+C or a reboot, repeat the original command with `--resume` from the same working directory.
+
+```sh
+./build/vxR --queue queues/garden.queue --res 3840x2160 --samples 192 --threads 16 --seed 271828 --accel bvh --quiet --resume
+```
+
+- Jobs run in list order. Keep their positions stable or append new jobs. A normal run without `--resume` renders again and updates the checkpoints.
+- vxR publishes a completion record by renaming a temporary file after writing all requested outputs. It checks the job position, scene path and contents, render options, and the paths, sizes and modification times of the output files. This includes the NPY, EXR, display image and any requested stats file. Changing the worker count alone is fine.
+- An interrupted still restarts from sample one. Dolly frames have individual checkpoints. Other animations replay the whole job because simulation state depends on previous frames.
+- Queue-level `--resume` requires checkpoints. It cannot infer completion from older stills. For existing dolly EXRs without checkpoints, the separate per-line `--resume` option trusts nonempty frames as described in [camera dolly and EXR sequences](#camera-dolly-and-exr-sequences). Use a fresh output folder for a changed shot. vxR protects existing dolly EXRs from replacement.
+- The queue directory must be writable. Run one instance per queue and give each job its own output paths. Changes to external meshes, HDRIs or the renderer itself are not tracked. Start a fresh run after changing those inputs.
 
 ## Scene file
 
