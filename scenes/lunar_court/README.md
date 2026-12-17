@@ -16,6 +16,27 @@ mkdir -p images/daylight
 ./build/vxR -r -scene scenes/daylight_court.vx --threads 16 --accel bvh --seed 271828 --quiet --res 3840x2160 --samples 128 --out "$PWD/images/daylight/court_4k.png"
 ```
 
+## Atelier Court
+
+The [left vessel](../atelier_left.vx) and [right vessel](../atelier_right.vx) variants retain the Daylight Court camera position, focal length, focus distance and single Pretoria Gardens HDR sky. Both enlarge the glass sphere from radius 0.307 to 0.435 and the amber sphere from 0.124 to 0.227, with resized stands. A gold-rimmed vessel assembled from the four [Verdigris](../verdigris/README.md) urn meshes sits on the floor close to the camera. The names follow the side of the finished image.
+
+| Setting | Left vessel | Right vessel |
+| --- | ---: | ---: |
+| Lens radius | 0.0175 | 0.016 |
+| Bunny mean free path in world units | 0.0014 | 0.00085 |
+| Samples per pixel | 192 | 256 |
+
+Both rabbits retain heterogeneous subsurface scattering and rough dielectric boundaries. The right variant adds subtle curvature variation in the wax and finer micro-bumps. These compositions change several settings together. For an isolated comparison start from [the earlier rough boundary scene](../daylight_court_rough.vx), change only the beeswax mean free path (0.0032, 0.0014 or 0.0006) and compare 128 and 384 samples with the seed fixed. Leave the amber material unchanged.
+
+Use the same external meshes and sky as Daylight Court. The scene files specify the 4K resolution and sample counts.
+
+```sh
+mkdir -p images/atelier
+for side in left right; do
+  ./build/vxR -r -scene "scenes/atelier_$side.vx" --threads 16 --accel bvh --seed 271828 --quiet --out "$PWD/images/atelier/atelier_$side.png"
+done
+```
+
 ## Studded Court
 
 [Studded Court](../studded_court.vx) keeps the low camera and assets of The Court Gallery. The tiger turns 158 degrees around Y and the faun turns 92 degrees in the opposite direction. Each foreground corner has five six-by-six studded plates inset into the floor. Their stepped edges leave the center aisle clear.
