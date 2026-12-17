@@ -54,6 +54,7 @@ All renderer builds disable fast math and floating-point contraction (`-fno-fast
 | Argument | Effect |
 | --- | --- |
 | `-r -scene <file.vx>` | Render the scene. `-r` must come first. |
+| `--queue <file> [options]` | Run a [render queue](#render-queue) in order. |
 | `--accel <name>` | Scene accelerator: `broadphase` (default) or `bvh`. |
 | `--seed <n>` | Same image for any thread count. Each pixel is seeded from `n` and its index. |
 | `--threads <n>` | Maximum render workers in Debug and Release. The default is `min(cores, 6)`. Workers are capped at the hardware thread count and the number of pixels. |
@@ -73,6 +74,35 @@ All renderer builds disable fast math and floating-point contraction (`-fno-fast
 `scenes/demo.vx` is the fuller example. `scenes/single.vx` is a smaller one. `scenes/cam_identity.vx`, `cam_orbit.vx`, `cam_roll.vx`, `cam_translated.vx`, and `obj_*.vx` are cheap 320x180 checks of camera and object 4x4s. `scenes/juan_kloofendal.vx` lights a mesh from an OpenEXR sky, with `intensity` and `lightClamp` on the dome. `scenes/bg_kloofendal.vx`, `scenes/bg_dof.vx`, `scenes/bg_panther.vx`, and `scenes/bg_statue.vx` are smaller setups of the same kind. The Kloofendal scenes point at a local `.exr` outside this repository; change `imagePath` before rendering them. Other paths inside a scene, including PLY and image files, are resolved relative to the scene file.
 
 For a 4K showcase, see [The Lunar Court](scenes/lunar_court/README.md). It combines a smooth porcelain rabbit, a voxelized copper casting and a carved jade sphere under natural HDR light. The scene notes cover the external panorama, preview settings and all twelve grids.
+
+## Render queue
+
+From the checkout root, run the [two-job preview](queues/preview.queue) with one command.
+
+```sh
+./build/vxR --queue queues/preview.queue --res 640x360 --samples 2 --threads 8 --seed 42 --quiet
+```
+
+The queue is a plain text file. Put the scene path first on each line, followed by any job-specific render options. Leave out `-r -scene`.
+
+```text
+# Both jobs use the same camera resolution and seed.
+scenes/ab_spheres.vx --out queue/spheres.png
+scenes/ab_grid.vx --out queue/grid.png --samples 4
+```
+
+- Command-line options supply defaults. Here the first job uses two samples and the second uses four. Set `--out` and `--stats-out` individually and use distinct filenames for each job.
+- Scene paths start at the working directory. Relative display outputs go under the main checkout's `images/` directory. Double-quote paths containing spaces. Empty lines and lines starting with `#` are ignored. The queue runs no shell commands.
+- vxR reads the entire job list into memory once. It checks the options and scene file readability before starting. Each job loads its own scene and assets when its turn arrives. One job runs at a time, using the normal render workers. Editing the file affects the next invocation.
+- Progress appears as `[queue 1/2]`. A bad queue returns exit code 2. A render failure stops the batch with exit code 1 and reports the failed line. Completed files remain on disk. Comment out completed lines before restarting. There is no persistent job history.
+
+For the [Garden Court lighting study](queues/garden.queue), first check the local PLY and HDRI paths in the four scenes. This example needs the Pretoria EXR in `~/Documents/HDRI/` and the three converted EXRs under `images/garden/sky/`. The queue expects those files to exist already.
+
+```sh
+./build/vxR --queue queues/garden.queue --res 3840x2160 --samples 192 --threads 16 --seed 271828 --accel bvh --quiet
+```
+
+Run `python3 tools/test_queue.py` to compare queued and standalone linear RGB masters and check failure handling.
 
 ## Scene file
 

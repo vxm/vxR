@@ -6,6 +6,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <vector>
 #include <sstream>
 #include <stdexcept>
 #include <sys/wait.h>
@@ -342,16 +345,16 @@ static bool parseUnsigned(const std::string &text, std::uint64_t &value)
 	return errno == 0;
 }
 
-static bool parseRunOptions(int argc, char *argv[], RunOptions &opt)
+static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &opt, bool strict = false)
 {
-	for (int i = 1; i < argc; i++)
+	for (size_t i = 0; i < args.size(); ++i)
 	{
-		const std::string arg(argv[i]);
-		const auto taken = renderOptionArgs(argv[i]);
+		const auto &arg = args[i];
+		const auto taken = renderOptionArgs(arg.c_str());
 
 		if (taken == 0)
 		{
-			if (arg.rfind("--", 0) == 0 && arg != "--help")
+			if (strict || (arg.rfind("--", 0) == 0 && arg != "--help"))
 			{
 				std::cerr << "Unknown option " << arg << ", see --help" << std::endl;
 				return false;
@@ -384,13 +387,13 @@ static bool parseRunOptions(int argc, char *argv[], RunOptions &opt)
 			continue;
 		}
 
-		if (i + 1 >= argc)
+		if (i + 1 >= args.size() || (strict && args[i + 1].rfind("--", 0) == 0))
 		{
 			std::cerr << "Option " << arg << " needs a value" << std::endl;
 			return false;
 		}
 
-		const std::string value(argv[++i]);
+		const auto &value = args[++i];
 		std::uint64_t number = 0;
 		bool ok = true;
 
@@ -456,16 +459,10 @@ static bool parseRunOptions(int argc, char *argv[], RunOptions &opt)
 	return true;
 }
 
-int executeRenderProcess(int argc, char *argv[])
+static int renderScene(std::string scenePath, const RunOptions &opt)
 {
 	timePoint start = std::chrono::system_clock::now();
 	const auto totalStart = std::chrono::steady_clock::now();
-
-	RunOptions opt;
-	if (!parseRunOptions(argc, argv, opt))
-	{
-		return 2;
-	}
 
 	const bool statsOn = opt.stats || !opt.statsOut.empty();
 	if (statsOn && !PerfStats::compiledIn())
@@ -485,22 +482,6 @@ int executeRenderProcess(int argc, char *argv[])
 
 	std::cout << "Start program" << std::endl;
 
-	std::string scenePath;
-	// Look for a scene argument.
-	bool sceneParam{false};
-	for (int i = 1; i < argc && scenePath.empty(); i++)
-	{
-		if (sceneParam)
-		{
-			scenePath = argv[i];
-		}
-
-		if ("-scene"s == std::string(argv[i]))
-		{
-			sceneParam = true;
-		}
-	}
-
 	FileUtils::path = FileUtils::removeLastFileOnRoute(scenePath);
 	std::cout << "\t Captured scene file argument: " << scenePath << std::endl;
 
@@ -513,6 +494,11 @@ int executeRenderProcess(int argc, char *argv[])
 	}
 	std::shared_ptr<Scene> m_scene;
 
+	if (sceneParser->getNodesByType("vxRenderSettings").empty())
+	{
+		std::cerr << "Missing render settings in " << scenePath << '\n';
+		return 1;
+	}
 	bool dolly = false;
 	scalar from = 0, to = 0, focus = 0;
 	v3s origin, forward;
@@ -825,6 +811,105 @@ int executeRenderProcess(int argc, char *argv[])
 	return 0;
 }
 
+struct RenderJob
+{
+	std::string scene;
+	RunOptions options;
+	size_t line = 0;
+};
+
+static int runQueue(int argc, char *argv[])
+{
+	if (argc < 3)
+	{
+		std::cerr << "Usage: vxR --queue <file> [render options]\n";
+		return 2;
+	}
+	std::ifstream input(argv[2]);
+	if (!input)
+	{
+		std::cerr << "Cannot open queue " << argv[2] << '\n';
+		return 2;
+	}
+	RunOptions defaults;
+	if (!parseRunOptions({argv + 3, argv + argc}, defaults, true))
+		return 2;
+	if (!defaults.out.empty() || !defaults.statsOut.empty())
+	{
+		std::cerr << "Put --out and --stats-out on individual queue lines\n";
+		return 2;
+	}
+
+	std::vector<RenderJob> jobs;
+	std::string line;
+	size_t number = 0;
+	while (std::getline(input, line))
+	{
+		++number;
+		std::istringstream row(line);
+		row >> std::ws;
+		if (row.eof() || row.peek() == '#')
+			continue;
+		auto error = [&](const std::string &message) {
+			std::cerr << argv[2] << ':' << number << ": " << message << '\n';
+			return 2;
+		};
+		RenderJob job{"", defaults, number};
+		std::vector<std::string> options;
+		if (!(row >> std::quoted(job.scene)) || job.scene.empty())
+			return error("expected scene path");
+		while (row >> std::ws && !row.eof())
+		{
+			std::string token;
+			if (!(row >> std::quoted(token)) || token.empty())
+				return error("invalid or empty argument");
+			options.push_back(token);
+		}
+		if (!parseRunOptions(options, job.options, true))
+			return error("invalid render options");
+		if (!fs::is_regular_file(job.scene) || !std::ifstream(job.scene))
+			return error("cannot read scene " + job.scene);
+		jobs.push_back(std::move(job));
+	}
+	if (input.bad() || jobs.empty())
+	{
+		std::cerr << "Unreadable or empty queue: " << argv[2] << '\n';
+		return 2;
+	}
+
+	for (size_t i = 0; i < jobs.size(); ++i)
+	{
+		const auto &job = jobs[i];
+		std::cout << "[queue " << i + 1 << "/" << jobs.size() << "] " << job.scene << std::endl;
+		try
+		{
+			if (renderScene(job.scene, job.options) == 0)
+				continue;
+		}
+		catch (const std::exception &e)
+		{
+			std::cerr << e.what() << '\n';
+		}
+		std::cerr << argv[2] << ':' << job.line << ": failed " << job.scene
+				  << " after " << i << " completed jobs\n";
+		return 1;
+	}
+	std::cout << "[queue] Completed " << jobs.size() << " jobs\n";
+	return 0;
+}
+
+static int executeRenderProcess(int argc, char *argv[])
+{
+	RunOptions options;
+	if (!parseRunOptions({argv + 1, argv + argc}, options))
+		return 2;
+	for (int i = 1; i + 1 < argc; ++i)
+		if (argv[i] == "-scene"s)
+			return renderScene(argv[i + 1], options);
+	std::cerr << "Expected -scene <file.vx>\n";
+	return 2;
+}
+
 int printHelp()
 {
 	//! TODO: this help could be written in external file
@@ -834,6 +919,7 @@ int printHelp()
 			  << "\t Non realtime render for solid voxels" << std::endl
 			  << "\t vxR [-at] | [-allTests] to perform unit tests." << std::endl
 			  << "\t vxR [-help] | [--help] for this help" << std::endl
+			  << "\t vxR --queue <file> [options] render one scene per line" << std::endl
 			  << "\t vxR -r -scene <file.vx> [options] to render" << std::endl
 			  << std::endl
 			  << "\t render options:" << std::endl
@@ -872,6 +958,9 @@ int printHelp()
 
 int main(int argc, char *argv[])
 {
+	if (argc > 1 && argv[1] == "--queue"s)
+		return runQueue(argc, argv);
+
 	auto program(0u);
 	bool optionSeen{false};
 	int exitCode{0};

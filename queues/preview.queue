@@ -1,0 +1,3 @@
+# Run from the checkout root.
+scenes/ab_spheres.vx --out queue/spheres.png
+scenes/ab_grid.vx --out queue/grid.png --samples 4

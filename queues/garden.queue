@@ -1,0 +1,5 @@
+# Requires the local Garden Court meshes and converted skies.
+scenes/garden_depth.vx --out garden/queue/pretoria.png
+scenes/depth_qwantani_dawn.vx --out garden/queue/dawn.png
+scenes/depth_sundowner_overlook.vx --out garden/queue/sundowner.png
+scenes/depth_ferndale_studio_12.vx --out garden/queue/studio.png
