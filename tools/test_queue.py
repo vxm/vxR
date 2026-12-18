@@ -21,7 +21,8 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
     root = Path(tmp)
     queue = root / "jobs.txt"
     first = f'scenes/ab_spheres.vx --out "{root}/first.png" --samples 1'
-    for bad in ["missing.vx", "scenes/ab_grid.vx --res bad", '"open',
+    for bad in ["missing.vx", "scenes/ab_grid.vx --adaptive nan",
+                "scenes/ab_grid.vx --adaptive 0", "scenes/ab_grid.vx --adaptive 1.5", "scenes/ab_grid.vx --res bad", '"open',
                 "scenes/ab_grid.vx --unknown", "scenes/ab_grid.vx --out"]:
         queue.write_text(first + "\n" + bad + "\n")
         assert ":2:" in run("--queue", queue, *shared, expected=2)
@@ -39,6 +40,15 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
                      f'scenes/ab_grid.vx --out "{root}/skipped.png"\n')
     run("--queue", queue, *shared, expected=1)
     assert not (root / "skipped.npy").exists()
+    # A tolerance change must invalidate only the adaptive job.
+    queue.write_text(first + f'\nscenes/ab_spheres.vx --samples 96 --adaptive 0.08 --out "{root}/auto.png"\n')
+    run("--queue", queue, *shared)
+    queue.write_text(queue.read_text().replace("0.08", "0.12"))
+    assert run("--queue", queue, *shared, "--resume").count("Skipping completed") == 1
+    run("-r", "-scene", "scenes/ab_spheres.vx", *shared, "--samples", "96",
+        "--adaptive", "0.12", "--threads", "1", "--out", root / "auto-single.png")
+    assert (root / "auto.npy").read_bytes() == (root / "auto-single.npy").read_bytes()
+
     # Interrupt a separate process while it is rendering job two.
     queue = root / "restart.queue"
     queue.write_text(f'scenes/ab_spheres.vx --out "{root}/still.png"\n'

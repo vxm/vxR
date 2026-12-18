@@ -18,7 +18,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grids, studs and cylinders | UV and vertex colors, tangent normal maps, filtering, displacement, subdivision, mesh bevels and contact shading |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
 | Denoising and color | OIDN albedo and normal guides, filmic display and sRGB | Depth guide evaluation, exposure controls and selectable view transforms |
-| Sampling | Worker scheduling, mesh BVH cache, voxel occupancy skipping and roulette inside scattering solids | General path roulette, adaptive sampling and firefly bias tests |
+| Sampling | Worker scheduling, mesh BVH cache, voxel occupancy skipping, adaptive sampling and roulette inside scattering solids | General path roulette and firefly bias tests |
 | Spectral transport | Measured conductor tables integrated into RGB | External spectra, spectral lights and materials, wavelength sampling, XYZ output and reference validation |
 | Blender | Separate F12 extension, scene camera and limited active camera, viewport references and attribute editing | Blender-authored triangles in memory, persistent scene reuse, compositor passes and previews |
 | Specialized lighting | HDR dome sampling and sun extraction | Atmospheric scattering and caustics |
@@ -94,7 +94,7 @@ First-hit albedo and world normal guides are implemented. Evaluate a depth pass 
 - **Ground detail.** Pair procedural roughness with subtle color variation and contact shading.
 - **Camera.** The renderer includes optional circular aperture sampling and a planar focus target with `thinLens = 1`. Validate blur diameter against a focus chart and consider optical vignetting and measured lens profiles.
 - **Shadow rays with a real tMax to the light** — sharper contact, fewer lights leaking through.
-- **Russian roulette + adaptive spp** — spend samples on the silhouette and sun highlights, not the empty sky.
+- **Adaptive sampling** is [implemented](README.md#adaptive-sampling) with an independent pilot and per-channel error targets. General path roulette and improved detection of rare highlights remain open.
 
 ## Spectral data and transport
 

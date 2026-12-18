@@ -310,6 +310,7 @@ struct RunOptions
 	unsigned resX{0}; // 0 keeps the scene value.
 	unsigned resY{0};
 	unsigned samples{0};
+	scalar adaptive = 0;
 };
 
 // Number of arguments taken by a render option (itself included) or 0 when
@@ -317,7 +318,7 @@ struct RunOptions
 static int renderOptionArgs(const char *arg)
 {
 	for (const auto *name : {"--accel", "--seed", "--threads", "--stats-out",
-							 "--out", "--res", "--samples"})
+							 "--out", "--res", "--samples", "--adaptive"})
 	{
 		if (name == std::string(arg))
 		{
@@ -419,6 +420,12 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 		{
 			ok = parseUnsigned(value, number) && number > 0 && number <= 1024;
 			opt.threads = static_cast<unsigned>(number);
+		}
+		else if (arg == "--adaptive")
+		{
+			char *end = nullptr;
+			opt.adaptive = std::strtod(value.c_str(), &end);
+			ok = end != value.c_str() && *end == 0 && opt.adaptive > 0 && opt.adaptive <= 1;
 		}
 		else if (arg == "--samples")
 		{
@@ -536,6 +543,8 @@ public:
 			<< o.seed << ' ' << o.resX << ' ' << o.resY << ' ' << o.samples << ' '
 			<< o.denoise << ' ' << o.mis << ' ' << std::quoted(o.out) << ' '
 			<< std::quoted(o.statsOut);
+		if (o.adaptive > 0)
+			key << " adaptive " << std::hexfloat << o.adaptive;
 		signature = key.str();
 	}
 
@@ -754,6 +763,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			rp.setVisSamples(samples);
 			rp.setRayDepth(rayDepth);
 			rp.setSamples(samples);
+			rp.setAdaptiveTolerance(opt.adaptive);
 			rp.setDenoise(opt.denoise);
 			rp.setMis(opt.mis);
 
@@ -769,6 +779,9 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			{
 				return 1;
 			}
+			if (opt.adaptive > 0)
+				std::cout << "Mean primary samples per pixel (including pilot): "
+						  << scalar(rp.primarySamples()) / renderProperties->numPixels() << std::endl;
 			PerfStats::setPhase(Phase::kRenderWall, rp.renderSeconds());
 			{
 				char seconds[32];
@@ -879,6 +892,8 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					info.width = renderProperties->rx();
 					info.height = renderProperties->ry();
 					info.pixelSamples = samples;
+					info.adaptiveTolerance = opt.adaptive;
+					info.primarySamples = rp.primarySamples();
 					info.rayDepth = rayDepth;
 					info.threads = rp.activeThreads();
 					info.hardwareThreads = std::thread::hardware_concurrency();
@@ -1073,6 +1088,7 @@ int printHelp()
 			  << "\t   --seed <n>          reproducible render, same image for any thread count" << std::endl
 			  << "\t   --threads <n>       render threads (default: min(cores, 6))" << std::endl
 			  << "\t   --res <W>x<H>       override scene resolution" << std::endl
+			  << "\t   --adaptive <0..1>   positive RGB error target, --samples caps total work" << std::endl
 			  << "\t   --samples <n>       override scene pixelSamples" << std::endl
 			  << "\t   --out <file>       display .jpg/.png or dolly sequence .exr." << std::endl
 			  << "\t                     An absolute path is used as given. A relative" << std::endl

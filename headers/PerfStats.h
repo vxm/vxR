@@ -101,6 +101,12 @@ struct PerfRunInfo
 	unsigned width{0};
 	unsigned height{0};
 	unsigned pixelSamples{0};
+	double adaptiveTolerance{0};
+	std::uint64_t primarySamples{0};
+	std::uint64_t expectedPrimary() const
+	{
+		return adaptiveTolerance > 0 ? primarySamples : std::uint64_t(width) * height * pixelSamples;
+	}
 	unsigned rayDepth{0};
 	unsigned threads{0};
 	unsigned hardwareThreads{0};

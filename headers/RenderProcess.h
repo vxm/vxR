@@ -65,6 +65,8 @@ private:
 	std::atomic<bool> m_stochasticGuides{false};
 	///
 	unsigned int m_samples = 1u;
+	scalar m_adaptiveTolerance = 0;
+	std::atomic<std::uint64_t> m_primarySamples{0};
 	///
 	/// \brief m_rayDepth
 	///
@@ -224,6 +226,8 @@ public:
 	/// \param samples
 	///
 	void setSamples(unsigned int samples);
+	void setAdaptiveTolerance(scalar value) { m_adaptiveTolerance = value; }
+	std::uint64_t primarySamples() const { return m_primarySamples.load(); }
 	///
 	/// \brief properties
 	/// \return

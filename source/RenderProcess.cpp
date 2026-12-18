@@ -10,6 +10,7 @@
 
 #include "tinyexr.h"
 
+#include "AdaptiveSampling.h"
 #include "Camera.h"
 #include "CompensatedSum.h"
 #include "Denoise.h"
@@ -108,6 +109,7 @@ Status RenderProcess::setDatabase(std::shared_ptr<SceneParser>)
 Status::code RenderProcess::execute()
 {
 	m_completedPixels = 0;
+	m_primarySamples = 0;
 	m_renderNs = 0;
 	const auto camera = m_scene ? m_scene->camera() : nullptr;
 	const unsigned count = m_properties ? m_properties->numPixels() : 0;
@@ -796,6 +798,9 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 {
 	const unsigned width = m_properties->rx();
 	const unsigned height = m_properties->ry();
+	const unsigned pilotCount = m_adaptiveTolerance > 0 &&
+		m_samples > AdaptivePilot::trials + AdaptivePilot::minimum ? AdaptivePilot::trials : 0;
+	std::uint64_t spanSamples = 0;
 	for (unsigned id = begin; id < end; ++id)
 	{
 		RadianceSum radiance;
@@ -809,7 +814,9 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			MU::seedRand(m_seed, id);
 		}
 
-		for (auto s = 0u; s < m_samples; s++)
+		AdaptivePilot pilot;
+		unsigned budget = m_samples;
+		for (auto s = 0u; s < budget; s++)
 		{
 			const auto ray = camera.ray(hitCoordinates, sampler);
 			// What this pixel sees: the traced color, or the visible dome
@@ -843,7 +850,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			};
 
 			PERF_COUNT(kRayPrimary);
-			Color localColor = seen(ray, m_denoise);
+			Color localColor = seen(ray, m_denoise && s >= pilotCount);
 			// Lens scatter. A second ray leaves the same point on the lens
 			// in a nearby direction. Its radiance is the real scene energy,
 			// so a sun disk blooms and a dim wall does not.
@@ -853,25 +860,36 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 				localColor += seen(camera.glowRay(ray), false) * camera.glow();
 			}
 
+			if (s < pilotCount)
+			{
+				pilot.add(localColor);
+				if (s + 1 == pilotCount)
+					budget = pilot.budget(m_samples, m_adaptiveTolerance);
+				sampler.next();
+				continue;
+			}
 			radiance.add(localColor);
 			alpha.add(localColor.alpha());
 			sampler.next();
 		}
 
 		sampler.resetIterator();
-		Color firstHitColor = radiance.mean(m_samples);
-		firstHitColor.setA(alpha.value() / m_samples);
+		spanSamples += budget;
+		const unsigned kept = budget - pilotCount;
+		Color firstHitColor = radiance.mean(kept);
+		firstHitColor.setA(alpha.value() / kept);
 		if (m_denoise)
 		{
-			auto alb = albedoSum / scalar(m_samples);
+			auto alb = albedoSum / scalar(kept);
 			m_albedo[id] = Color(std::min(alb.r(), scalar(1.0)),
 								 std::min(alb.g(), scalar(1.0)),
 								 std::min(alb.b(), scalar(1.0)), scalar(1.0));
-			m_normal[id] = normalSum / scalar(m_samples);
+			m_normal[id] = normalSum / scalar(kept);
 		}
 
 		m_contactBuffer.pixel(id) = firstHitColor;
 	}
+	m_primarySamples.fetch_add(spanSamples, std::memory_order_relaxed);
 }
 
 void RenderProcess::setDenoise(bool denoise) { m_denoise = denoise; }

@@ -433,13 +433,14 @@ std::vector<std::string> PerfStats::validate(const PerfRunInfo &info)
 		fail("the main thread holds counts that were never merged");
 	}
 
-	const std::uint64_t expectedPrimary = std::uint64_t(info.width) *
-										  std::uint64_t(info.height) *
-										  std::uint64_t(info.pixelSamples);
+	const auto expectedPrimary = info.expectedPrimary();
+	if (expectedPrimary > std::uint64_t(info.width) * info.height * info.pixelSamples ||
+		expectedPrimary < std::uint64_t(info.width) * info.height)
+		fail("primary sample budget out of range");
 	if (at(t, Stat::kRayPrimary) != expectedPrimary)
 	{
 		fail("primary rays " + std::to_string(at(t, Stat::kRayPrimary)) +
-			 " != width*height*samples " + std::to_string(expectedPrimary));
+			 " != expected primary rays " + std::to_string(expectedPrimary));
 	}
 
 	const auto kinds = at(t, Stat::kRayPrimary) + at(t, Stat::kRayReflection) +
@@ -652,6 +653,11 @@ bool PerfStats::writeJson(const std::string &path, const PerfRunInfo &info)
 	j.uint("width", info.width);
 	j.uint("height", info.height);
 	j.uint("pixel_samples", info.pixelSamples);
+	if (info.adaptiveTolerance > 0)
+	{
+		j.num("adaptive_tolerance", info.adaptiveTolerance);
+		j.num("mean_primary_spp", double(info.primarySamples) / (double(info.width) * info.height));
+	}
 	j.uint("ray_depth", info.rayDepth);
 	if (info.seeded)
 	{
@@ -699,8 +705,7 @@ bool PerfStats::writeJson(const std::string &path, const PerfRunInfo &info)
 	j.open("checks");
 	j.uint("threads_merged", g_flushed.size());
 	j.uint("threads_expected", info.threads);
-	j.uint("primary_rays_expected", std::uint64_t(info.width) * info.height *
-										info.pixelSamples);
+	j.uint("primary_rays_expected", info.expectedPrimary());
 	j.boolean("all_ok", problems.empty());
 	std::string failures = "[";
 	for (std::size_t i = 0; i < problems.size(); i++)

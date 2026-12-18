@@ -15,6 +15,7 @@
 #include "ContactBuffer.h"
 #include "Cylinder.h"
 #include "Denoise.h"
+#include "AdaptiveSampling.h"
 #include "Ggx.h"
 #include "Light.h"
 #include "MathUtils.h"
@@ -109,7 +110,21 @@ void testRadiancePrecision()
 		fail("RGB64 master changed channel values, order or array shape");
 }
 
-void testRenderWorkers(unsigned width, unsigned height)
+void testAdaptiveBudget()
+{
+	AdaptivePilot flat, noisy, moderate;
+	for (unsigned i = 0; i < AdaptivePilot::trials; ++i)
+	{
+		flat.add(Color(3, 2, 1, 1));
+		noisy.add(Color(0, 0, i == 0 ? 100 : 0, 1));
+		moderate.add(Color(i % 2 ? 0.5 : 1.5, 0, 0, 1));
+	}
+	if (flat.budget(192, 0.05) != 64 || noisy.budget(192, 0.05) != 192 ||
+		moderate.budget(192, 0.05) != 119 || moderate.budget(192, 0.1) != 64)
+		fail("adaptive trial variance, color channel, cap or sample floor");
+}
+
+void testRenderWorkers(unsigned width, unsigned height, bool adaptive = false)
 {
 	// With no geometry or lighting map, every primary ray visits the visible
 	// dome exactly once. A repeated pixel can have the right RGB but extra rays.
@@ -138,6 +153,11 @@ void testRenderWorkers(unsigned width, unsigned height)
 	vxCompute::RenderProcess renderer(props, 8);
 	renderer.setScene(&scene);
 	renderer.setSeed(6191);
+	if (adaptive)
+	{
+		renderer.setSamples(96);
+		renderer.setAdaptiveTolerance(0.1);
+	}
 	std::string reference;
 	for (unsigned workers : {1u, 6u, 3u})
 	{
@@ -150,7 +170,9 @@ void testRenderWorkers(unsigned width, unsigned height)
 			fail("worker test could not render the linear master");
 			return;
 		}
-		if (sky->visits != width * height * renderer.samples() || renderer.progress() != 100)
+		if (sky->visits != renderer.primarySamples() || renderer.progress() != 100 ||
+			(!adaptive && sky->visits != width * height * renderer.samples()) ||
+			(adaptive && (sky->visits < width * height * 64 || sky->visits >= width * height * 96)))
 			fail("workers skipped or duplicated samples or miscounted progress");
 		if (workers == 1)
 			reference = out.str();
@@ -1099,6 +1121,8 @@ int ShaderUnitTest::run()
 	std::cout << "== shaders: color, reflection, GGX, white furnace, lights\n";
 	g_fails = 0;
 	testRadiancePrecision();
+	testAdaptiveBudget();
+	testRenderWorkers(67, 13, true);
 	testRenderWorkers(2, 17);   // More workers than columns.
 	testRenderWorkers(67, 13);  // Partial final spans.
 	testGgx();

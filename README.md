@@ -24,7 +24,7 @@ Keep scene values, lighting, shading and linear RGB samples in IEEE 754 binary64
 
 Use multithreading and SIMD where they preserve the calculation. Workers claim contiguous ranges of pixels. One worker evaluates every sample of a pixel in sequence, so a change in scheduling cannot reorder its sum. SIMD can process independent channels or rays in parallel. Preserve the order of operations within each channel and the compensation terms in light sums.
 
-To check an optimization, render the same scene with a fixed `--seed` using one worker and several workers. Compare the `.npy` files byte for byte on the same build and check the primary ray count with `--stats`. It must equal width × height × samples per pixel. The `-at` suite covers narrow frames, partial work ranges and repeated renders.
+To check an optimization, render the same scene with a fixed `--seed` using one worker and several workers. Compare the `.npy` files byte for byte on the same build and check the primary ray count with `--stats`. For fixed sampling it must equal width × height × samples per pixel. Adaptive runs compare the ray counter to the sum of pixel budgets, including pilot rays. The `-at` suite covers narrow frames, partial work ranges and repeated renders.
 
 | File | Contents |
 | --- | --- |
@@ -60,6 +60,7 @@ All renderer builds disable fast math and floating-point contraction (`-fno-fast
 | `--threads <n>` | Maximum render workers in Debug and Release. The default is `min(cores, 6)`. Workers are capped at the hardware thread count and the number of pixels. |
 | `--res <W>x<H>` | Override the scene resolution. |
 | `--samples <n>` | Override `pixelSamples`. |
+| `--adaptive <tolerance>` | Enable [adaptive sampling](#adaptive-sampling) with a target in (0, 1]. |
 | `--no-mis` | Sample the dome through the BRDF alone for GGX. Legacy shaders use the original GI ray and direct sun term. Skips the HDR sampling table. |
 | `--no-denoise` | Skip filtering the EXR and display image. The `.npy` master is always unfiltered. |
 | `--out <file.jpg>` or `--out <file.png>` | Display path. The `.npy` and `.exr` files use the same stem. Absolute paths are kept. A relative path is written under the main checkout's `images/`. With no `--out`, the file is `images/<scene>/<scene>.jpg`. |
@@ -74,6 +75,24 @@ All renderer builds disable fast math and floating-point contraction (`-fno-fast
 `scenes/demo.vx` is the fuller example. `scenes/single.vx` is a smaller one. `scenes/cam_identity.vx`, `cam_orbit.vx`, `cam_roll.vx`, `cam_translated.vx`, and `obj_*.vx` are cheap 320x180 checks of camera and object 4x4s. `scenes/juan_kloofendal.vx` lights a mesh from an OpenEXR sky, with `intensity` and `lightClamp` on the dome. `scenes/bg_kloofendal.vx`, `scenes/bg_dof.vx`, `scenes/bg_panther.vx`, and `scenes/bg_statue.vx` are smaller setups of the same kind. The Kloofendal scenes point at a local `.exr` outside this repository; change `imagePath` before rendering them. Other paths inside a scene, including PLY and image files, are resolved relative to the scene file.
 
 For a 4K showcase, see [The Lunar Court](scenes/lunar_court/README.md). It combines a smooth porcelain rabbit, a voxelized copper casting and a carved jade sphere under natural HDR light. The scene notes cover the external panorama, preview settings and all twelve grids.
+
+## Adaptive sampling
+
+Fixed sampling remains the default. Try `--samples 192 --adaptive 0.085`. The sample count is a hard per-pixel cap including the pilot. Smaller tolerances ask for more precision. At caps of 64 or less vxR uses the original fixed sampler.
+
+At each pixel, 16 trial paths estimate variance in linear RGB with Welford's algorithm. For each channel, vxR estimates the number of paths needed for a standard error of `tolerance × (abs(mean) + 0.02)`. It takes the largest channel requirement and clamps it between 48 and the remaining budget. Only fresh paths contribute to the compensated RGB mean, opacity and denoising guides. This separates budget selection from the final estimate. The target is a heuristic. Rare highlights can evade a short pilot, and pixels at the cap have 16 fewer paths in the final average.
+
+The [comparison queue](queues/adaptive.queue) uses identical camera, geometry, seed and lighting for both variants. Run from the checkout root with the Garden Court assets available. Render a higher-sample reference with a separate seed for quality comparisons.
+
+```sh
+./build/vxR -r -scene scenes/garden_depth.vx --res 3840x2160 --threads 16 --accel bvh --quiet --seed 839123 --samples 384 --out adaptive/reference.png --stats-out images/adaptive/reference.json
+./build/vxR --queue queues/adaptive.queue --res 3840x2160 --threads 16 --accel bvh --quiet --seed 271828 --samples 192
+python3 tools/compare_sampling.py
+```
+
+The comparison script needs NumPy and Pillow. It reports raw linear errors and denoised display errors separately. The reference still contains sampling noise. JSON stats include the primary ray count and, for adaptive runs, the tolerance and mean samples per pixel.
+
+In one 3840×2160 Garden Court comparison on 16 workers, fixed 192 took 34m41s and adaptive 0.085 took 25m00s at 116.71 mean primary samples including pilots. Against an independent 384-sample reference, linear RGB RMSE rose from 0.3944 to 0.4831 and denoised PNG PSNR fell from 38.45 to 38.00 dB. These are scene-specific results. Open the [comparison slider](scenes/garden/sampling.html) after rendering to inspect details.
 
 ## Render queue
 
