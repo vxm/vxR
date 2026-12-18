@@ -11,19 +11,28 @@ mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--indirect", action="store_true", help="Compare fixed and split glass renders")
 mode.add_argument("--highlights", action="store_true", help="Compare the old and new adaptive runs to a fresh fixed render")
 mode.add_argument("--caustics", action="store_true", help="Compare glass targeting on Garden Relief")
+mode.add_argument("--manifold", action="store_true", help="Compare sphere cone and manifold proposals")
 args = parser.parse_args()
-targeted = args.indirect or args.caustics
+targeted = args.indirect or args.caustics or args.manifold
 highlights = args.highlights
 names = ("control", "previous", "guarded", "reference") if highlights else ("fixed", "variable", "reference")
 if args.indirect:
     names = ("control", "split", "reference")
 if args.caustics:
     names = ("relief", "caustic", "relief_ref")
+if args.manifold:
+    names = ("caustic", "manifold", "relief_ref")
 reference = names[-1]
 runs = {name: json.loads((root / f"{name}.json").read_text()) for name in names}
 if targeted:
     a, b = (runs[n] for n in names[:2])
-    if args.caustics:
+    if args.manifold:
+        if (not all(run["config"]["split_glass"] for run in runs.values())
+                or not all(run["config"]["caustics"] for run in (a, b))
+                or a["config"].get("manifold") or not b["config"]["manifold"]
+                or runs[reference]["config"].get("caustics")):
+            raise ValueError("Expected cone control, manifold test and independent split reference")
+    elif args.caustics:
         if (not all(run["config"]["split_glass"] for run in runs.values())
                 or a["config"].get("caustics") or not b["config"]["caustics"]
                 or runs[reference]["config"].get("caustics")):

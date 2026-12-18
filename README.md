@@ -147,6 +147,32 @@ python3 tools/compare_sampling.py --caustics
 
 The base window includes all light paths in x=[2570,3000), y=[1700,1810). With this seed pair the extra cost did not improve that region. The reference is noisy and rare peaks strongly influence RMSE. Targeting remains off by default.
 
+### Sphere manifold sampling
+
+`--manifold` includes `--caustics` and adds a proposal connecting a GGX receiver to the detected HDR sun disk through two smooth refractions on a glass sphere. Use it with `--split-glass`. The solver assumes air outside a sphere of index 1.5. Rotational symmetry reduces Snell's constraints to one signed angular equation. The sampler brackets the fold, picks uniformly among up to three solutions and applies the solid-angle Jacobian and root probability to the MIS density. Actual scene traversal evaluates visibility and radiance. No sun or no eligible sphere leaves the cone estimator unchanged. Arbitrary meshes, multiple glass objects along the solved chain and reflective chains remain open.
+
+The [caustics queue](queues/caustics.queue) includes the manifold job. Run `python3 tools/compare_sampling.py --manifold` to measure it against the same independent 384-sample reference. [Compare the images](scenes/garden/sampling.html#manifold).
+
+| Garden Relief, 192 samples | Total | Raw frame RMSE | Raw base MAE | Pixels above 10 absolute channel error | PNG PSNR |
+|---|---:|---:|---:|---:|---:|
+| Cone | 49m08s | .18975 | .02060 | 179 | 38.60 dB |
+| Cone and manifold | 54m34s | .17957 | .02078 | 185 | 38.52 dB |
+
+The earlier cone and reference renders were reused. Preview renders and tests briefly overlapped the manifold run. One seed pair and a noisy reference give weak evidence for rare paths. Keep this optional until a diffuse receiver study demonstrates a repeatable improvement.
+
+## Garden Harvest
+
+[Harvest](scenes/garden_harvest.vx) adds a folded bronze sprig, four lapis stones and a lobed ceramic pomegranate to Garden Relief. The [rough version](scenes/garden_harvest_rough.vx) changes only the bisque material. Regenerate the pair with `python3 -B scenes/garden/harvest.py`.
+
+On an opaque GGX shader, `diffuseSigma` is the RMS slope angle in radians from 0 to π/2. Zero retains Lambert. Positive values use the qualitative Oren–Nayar model for the diffuse component, independent of microfacet roughness. This approximation omits diffuse interreflection. Cosine sampling, specular response, pure metals and subsurface transport are unchanged.
+
+```sh
+./build/vxR --queue queues/harvest.queue --quiet --threads 16 --accel bvh --res 3840x2160
+python3 tools/compare_harvest.py
+```
+
+[Compare the 4K renders](scenes/garden/sampling.html#harvest). At 192 samples the mean linear luminance in a central 120×120 patch of clay fell from .15683 to .13137 at sigma .58. This describes an appearance change, not a reference error. The runs took 35m29s and 46m44s with identical ray counts. Six interleaved 640×360 runs at 32 samples reversed the timing order. Median render time was 18.14 seconds for Lambert and 16.12 seconds for Oren–Nayar. No consistent shader timing penalty was established.
+
 ## Render queue
 
 From the checkout root, run the [two-job preview](queues/preview.queue) with one command.

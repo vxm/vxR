@@ -386,6 +386,12 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	m_diffuse = m_albedo * ((1 - metal) * trans * trans * (m_matched ? 1 : 1 - grazing));
 	if (material.subsurfaceMeanFreePath > 0)
 		m_diffuse = Color::zero;
+	else if (material.diffuseSigma > 0 && metal < 1)
+	{
+		const scalar variance = material.diffuseSigma * material.diffuseSigma;
+		m_diffuseA = 1 - .5 * variance / (variance + .33);
+		m_diffuseB = .45 * variance / (variance + .09);
+	}
 	if (material.multipleScattering && valid())
 	{
 		const auto &table = escapeTable();
@@ -579,7 +585,14 @@ GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light) const
 	Color specular = fresnel(m_v.dot(h)) * (distribution * visibility);
 	if (m_compensate)
 		specular += m_multiple * escapeTable().at(m_alpha, nl);
-	const Color diffuse = m_diffuse * ((m_matched ? 1 : 1 - schlickWeight(nl)) / MU::PI);
+	Color diffuse = m_diffuse * ((m_matched ? 1 : 1 - schlickWeight(nl)) / MU::PI);
+	if (m_diffuseB > 0)
+	{
+		// Qualitative Oren-Nayar. The tangent dot product supplies both
+		// sines, avoiding undefined azimuth at normal incidence.
+		const scalar azimuth = std::max(scalar(0), m_v.dot(light) - m_nv*nl);
+		diffuse *= m_diffuseA + m_diffuseB * azimuth / std::max(m_nv, nl);
+	}
 
 	// Visible-normal density divided by the reflection Jacobian 4 V.H.
 	const scalar pdfSpec = distribution / (2 * (m_nv + m_viewRoot));

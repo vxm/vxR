@@ -9,6 +9,7 @@
 
 #include "Camera.h"
 #include "CausticCone.h"
+#include "SphereManifold.h"
 #include "Collision.h"
 #include "Color.h"
 #include "CompensatedSum.h"
@@ -151,6 +152,57 @@ void testAdaptiveBudget()
 	}
 	if (std::abs(expected - 1) > 1e-12)
 		fail("rare-event adaptive estimator changed mean energy");
+}
+
+void testSphereManifold()
+{
+	// Independently trace a unit sphere with vector Snell refraction.
+	auto outgoing = [](scalar k, const v3s &dir) {
+		auto bend = [](const v3s &d, const v3s &n, scalar ratio) {
+			const auto tangent = (d - n*d.dot(n))*ratio;
+			return tangent - n*std::sqrt(1 - tangent.dot(tangent));
+		};
+		const scalar z = k*dir.z();
+		const auto entry = dir*(z - std::sqrt(1 - k*k + z*z)) - v3s::constZ*k;
+		const auto inside = bend(dir, entry, 1./1.5);
+		const auto exit = entry - inside*(2*inside.dot(entry));
+		return bend(inside, exit.inverted(), 1.5);
+	};
+	const scalar area = 5.8e-5;
+	for (scalar k : {1.2, 2.0})
+	{
+		const int count = k < 1.5 ? 3 : 1;
+		const scalar angle = .04;
+		const v3s light(std::sin(angle), 0, std::cos(angle));
+		SphereManifold proposal;
+		if (!proposal.prepare(v3s::constZ, k, light, area))
+			fail("reachable sun rejected");
+		v3s directions[3];
+		for (int j = 0; j < count; ++j)
+		{
+			auto &dir = directions[j];
+			if (!proposal.solve(light, (j+.5)/count, dir) ||
+				(outgoing(k, dir) - light).length() > 1e-11)
+			{
+				fail("manifold path missed sampled light");
+				return;
+			}
+			for (int h = 0; h < j; ++h)
+				if ((dir - directions[h]).length() < 1e-6)
+					fail("repeated manifold root");
+			// Solid angle change from the two orthogonal directional derivatives.
+			auto differential = [&](const v3s &t) {
+				const auto delta = t*1e-6;
+				return (outgoing(k, (dir+delta).unit()) - outgoing(k, (dir-delta).unit()))*5e5;
+			};
+			const auto jac = differential(v3s::constY).cross(differential(dir.cross(v3s::constY))).length();
+			if (std::abs(proposal.pdf(dir)*area*count - jac) > 1e-7)
+				fail("incorrect manifold density or root probability");
+		}
+		if (proposal.prepare(v3s::constZ, k, v3s::constZ.inverted(), area) ||
+			proposal.pdf(directions[0]) != 0)
+			fail("unreachable sun retained proposal density");
+	}
 }
 
 void testCausticCone()
@@ -460,6 +512,22 @@ void testGgx()
 		!near(copper.pdf, 4 / MU::PI))
 		fail("GGX normal incidence reflectance or PDF");
 
+	GgxMaterial clay;
+	clay.ior = 1;
+	clay.diffuseSigma = .58;
+	const scalar variance = clay.diffuseSigma * clay.diffuseSigma;
+	const scalar A = 1 - .5*variance/(variance+.33);
+	const scalar B = .45*variance/(variance+.09);
+	const v3s eye(.8,.6,0), illumination(.6,.8,0);
+	const auto rough = GgxBrdf(clay, base, n, eye).evaluate(illumination);
+	const auto clayReverse = GgxBrdf(clay, base, n, illumination).evaluate(eye);
+	if (!near(rough.projected.r(), .8*.8*(A+B*.6)/MU::PI) ||
+		!near(rough.projected.r()/.8, clayReverse.projected.r()/.6) ||
+		!near(rough.pdf, .8/MU::PI))
+		fail("Oren-Nayar response, reciprocity or PDF");
+	clay.diffuseSigma = 0;
+	if (!near(GgxBrdf(clay, base, n, eye).evaluate(illumination).projected.r(), .8*.8/MU::PI))
+		fail("zero diffuse sigma must recover Lambert");
 	const GgxBrdf smooth({0.15, 1, 1.5}, base, n, n);
 	const auto side = v3s(0.6, 0.8, 0);
 	if (!(smooth.evaluate(n).projected.r() > copper.projected.r() &&
@@ -1186,6 +1254,7 @@ int ShaderUnitTest::run()
 	g_fails = 0;
 	testRadiancePrecision();
 	testAdaptiveBudget();
+	testSphereManifold();
 	testCausticCone();
 	testRenderWorkers(67, 13, true);
 	testRenderWorkers(2, 17);   // More workers than columns.

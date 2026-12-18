@@ -16,13 +16,14 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation | Full-resolution sky distribution and finite shadow-ray limits |
 | GGX | Visible normals, anisotropy, optional multiple scattering, measured copper, bronze and gold Fresnel | Standalone rough glass, mesh UV tangents and anisotropic multiple-scattering compensation |
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grids, studs and cylinders | UV and vertex colors, tangent normal maps, filtering, displacement, subdivision, mesh bevels and contact shading |
+| [Volumetric fog](#volumetric-fog-and-density-grids) | Solid grid traversal and occupancy skipping available for reuse | Uniform media, discrete density grids, HDR in-scattering and sparse storage |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
 | Denoising and color | OIDN albedo and normal guides, filmic display and sRGB | Depth guide evaluation, exposure controls and selectable view transforms |
 | Sampling | Worker scheduling, mesh BVH cache, voxel occupancy skipping, adaptive sampling and roulette inside scattering solids | General path roulette and firefly bias tests |
 | Spectral transport | Measured conductor tables integrated into RGB | External spectra, spectral lights and materials, wavelength sampling, XYZ output and reference validation |
 | Blender | Separate F12 extension, scene camera and limited active camera, viewport references and attribute editing | Blender-authored triangles in memory, persistent scene reuse, compositor passes and previews |
-| Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths) plus [sphere targeting](README.md#caustic-sampling) | Atmospheric scattering, mesh caustics and solving specular paths to small lights |
-| Diffuse research | Lambertian base | Oren–Nayar, EON and Burley comparisons, basalt turntable and layered patina study |
+| Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths), [sphere targeting](README.md#caustic-sampling) and [sphere manifold sampling](README.md#sphere-manifold-sampling) | Atmospheric scattering, mesh caustics and multi-object specular chains |
+| Diffuse research | Lambert and [qualitative Oren–Nayar](README.md#garden-harvest) | EON and Burley comparisons, basalt turntable and layered patina study |
 | Neural research | Research plan | Learned patina, unresolved normal distributions and directional models with analytic fallbacks |
 
 ## Render Wrangler
@@ -96,6 +97,17 @@ First-hit albedo and world normal guides are implemented. Evaluate a depth pass 
 - **Shadow rays with a real tMax to the light** — sharper contact, fewer lights leaking through.
 - **Adaptive sampling** is [implemented](README.md#adaptive-sampling) with per-channel error targets, a fixed-weight pilot and full sampling for rare peaks and high-risk reflective surfaces. General path roulette and detecting rare indirect paths missed by the pilot remain open.
 
+## Volumetric fog and density grids
+
+**Planned.** The first Garden Harvest study should put a thin bank of mist behind the bunny. Keep the foreground clear and let the same HDR sun pass through the off-camera leaves. Look for gaps between shafts of light and a gradual loss of contrast toward the fence. Keep the camera, exposure, leaf geometry and HDR map fixed.
+
+1. **Uniform bounded medium.** Clip every ray segment to the medium bounds and the nearer surface or light. Begin with pure absorption. For each RGB channel, extinction per world unit is the sum of absorption and scattering. Check transmittance against `T = exp(-sigma_t * distance)` for known slab thicknesses, rays starting inside and grazing rays. Camera, indirect, refracted and shadow paths must all account for the medium. Zero density must reproduce the clear render exactly.
+2. **Discrete voxel densities.** Reuse grid bounds, cell traversal and empty-space skipping. Give a volume its own nonnegative binary64 density field, separate from solid occupancy, palette indices, studs and surface shading. A ray visits every crossed cell until the segment ends. Accumulate `tau = sum(density_i * sigma_t * length_i)` per channel and evaluate `exp(-tau)` once. Use actual world-space lengths and handle simultaneous boundary crossings. Test a stepped wedge against analytic optical depths and compare accelerated traversal with a simple cell walk. A constant grid must match the uniform medium at every resolution.
+3. **Light scattered into the camera.** Sample scattering distance by inverting accumulated optical depth, with the no-event probability included. Start with neutral extinction and isotropic scattering. Sample the HDR sun and sky, include visibility and transmittance along each light connection, and combine with phase sampling using MIS. Then test forward scattering with Henyey–Greenstein. Validate against a homogeneous single-scattering slab and keep energy accounting separate from subsurface scattering inside solids.
+4. **Scale only after measuring.** A dense 512³ binary64 density field needs 1 GiB before acceleration data. Compare sparse bricks, constant-density blocks and the dense reference on the same field. Freeze data before worker launch. Preserve deterministic seeds and strict floating-point settings. Evaluate interpolation, multiple scattering, overlapping media and imported volume fields separately.
+
+For each step, save the 4K linear RGB64 masters and matched display images. Record wall time, peak memory, cells visited, error against the analytic or high-sample reference and variation across seeds. Compare clear air, uniform fog and layered density at equal optical depth along a chosen sight line for the two fog cases. Include a second view through a perforated grid to check shadow detail. Advance to more expensive sampling only when the measured difference justifies it.
+
 ## Spectral data and transport
 
 [Measured conductors](README.md#measured-conductors) are implemented for copper, Cu90Sn10 bronze and gold. The [compiled tables and provenance](data/spectra/README.md) cover complex refractive indices, the CIE 1931 2° observer and daylight D65. GGX uses an angular cache of the integrated conductor Fresnel response. Tests check optical references, the cache against direct integration, and a [mixed-grid scene](scenes/ggx_conductors.vx) with an optional HDR dome. Light transport remains binary64 RGB.
@@ -110,17 +122,16 @@ The next milestones extend the material calculation to wavelength-resolved light
 ## Later / specialized
 
 - **Subsurface** — [GGX wax](README.md#subsurface-scattering) supports [heterogeneous extinction and absorption with Henyey–Greenstein scattering](README.md#heterogeneous-wax-and-directional-scattering). [Rough dielectric boundaries and subsurface-aware OIDN guides](README.md#rough-dielectric-subsurface-boundaries) are optional. Nested media, measured scattering coefficients and imported volume fields remain open.
-- **Volume / aerial perspective** — cheap exponential fog toward the HDR horizon.
-- **Caustics.** Dome MIS is in place. Build a glass or water reference after validating transmission, then compare sampling methods for focused light.
+- **Caustics.** Validate the sphere manifold solver on an isolated glass-and-diffuse receiver across seeds before generalizing to meshes.
 - **Firefly control.** Assess outlier handling against an unclamped reference and quantify any radiance bias.
 
 ## Research after the current milestones
 
-These are experiments to consider after the existing work. No new shader modes, dependencies or scene syntax are scheduled yet. Start with rough diffuse reflection, then use that reference to judge whether a learned material adds useful detail.
+Use the rough diffuse study as a baseline for judging whether a learned material adds useful detail.
 
 ### Diffuse reflection under moving light
 
-The current opaque GGX shader combines specular reflection with a Lambertian base attenuated at the interface. Keep that as the baseline. Compare classic Oren–Nayar with [EON, an energy-preserving rough diffuse model](https://jcgt.org/published/0014/01/06/). Include Burley diffuse as an artistic comparison. Control diffuse roughness separately from highlight width and bump amplitude so we can tell which effect changes the appearance.
+Garden Harvest compares Lambert and qualitative Oren–Nayar under identical illumination. Compare these with [EON, an energy-preserving rough diffuse model](https://jcgt.org/published/0014/01/06/). Include Burley diffuse as an artistic comparison. Control diffuse roughness separately from highlight width and bump amplitude so we can tell which effect changes the appearance.
 
 **The basalt turntable.** Lock the camera on one fractured rock. Move a small area light from behind the camera to grazing incidence, then repeat under a rotating HDR dome. Compare the illuminated ridges, shadow boundary and brightness when light and view align. Repeat with a smooth sphere of the same material to separate shape from scattering. Keep geometry, albedo, specular response, seed and exposure fixed. A white plaster cast and a dark stone should reveal different failure modes.
 

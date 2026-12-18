@@ -660,6 +660,7 @@ bool PerfStats::writeJson(const std::string &path, const PerfRunInfo &info)
 		j.num("mean_primary_spp", double(info.primarySamples) / (double(info.width) * info.height));
 	}
 	j.uint("ray_depth", info.rayDepth);
+	j.boolean("manifold", info.manifold);
 	j.boolean("caustics", info.caustics);
 	j.boolean("split_glass", info.splitGlass);
 	if (info.seeded)

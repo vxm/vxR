@@ -82,6 +82,7 @@ private:
 	/// Balance-heuristic MIS for the dome sun and sky. On by default.
 	bool m_mis = true;
 	bool m_splitGlass = false;
+	bool m_manifold = false;
 	bool m_caustics = false;
 	std::vector<const Sphere *> m_glassTargets;
 	std::atomic<std::int64_t> m_renderNs{0};
@@ -127,6 +128,7 @@ public:
 	/// When set, dome sun and sky are shared by a BRDF sample, a sun-disk
 	/// shadow ray, and a sky shadow ray. GGX uses only its BRDF sample when off.
 	void setMis(bool mis);
+	void setManifold(bool enabled) { m_manifold = enabled; }
 	void setCaustics(bool enabled) { m_caustics = enabled; }
 	void setSplitGlass(bool enabled) { m_splitGlass = enabled; }
 	///

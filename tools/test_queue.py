@@ -127,4 +127,8 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
     run("-r", "-scene", glass, *shared, "--threads", "1", "--split-glass", "--caustics",
         "--out", root / "single.png")
     assert targeted == (root / "single.npy").read_bytes()
+    # Without a detected HDR sun, the manifold option reduces to the cone.
+    assert "Skipping completed" not in run(*resume, "--split-glass", "--manifold")
+    assert raw.read_bytes() == targeted
+    assert "Skipping completed" in run(*resume, "--split-glass", "--manifold")
 print("Render queue tests passed")

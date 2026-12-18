@@ -2,3 +2,4 @@
 scenes/garden_relief.vx --split-glass --seed 271828 --samples 192 --out adaptive/relief.png --stats-out images/adaptive/relief.json
 scenes/garden_relief.vx --split-glass --caustics --seed 271828 --samples 192 --out adaptive/caustic.png --stats-out images/adaptive/caustic.json
 scenes/garden_relief.vx --split-glass --seed 839123 --samples 384 --out adaptive/relief_ref.png --stats-out images/adaptive/relief_ref.json
+scenes/garden_relief.vx --split-glass --manifold --seed 271828 --samples 192 --out adaptive/manifold.png --stats-out images/adaptive/manifold.json

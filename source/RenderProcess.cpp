@@ -13,6 +13,7 @@
 #include "AdaptiveSampling.h"
 #include "Camera.h"
 #include "CausticCone.h"
+#include "SphereManifold.h"
 #include "CompensatedSum.h"
 #include "Denoise.h"
 #include "Grid.h"
@@ -666,8 +667,13 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 			if (cone.consider(sphere->transform().origin() - origin, sphere->radius(), n))
 				target = sphere;
 
-	// At the depth
-	// limit it still samples direct environment light, including sharp glints.
+	SphereManifold manifold;
+	const bool solveSun = m_manifold && target && dome && dome->hasSun() &&
+		target->shader()->getRefractionRadius() == 0 &&
+		manifold.prepare(cone.axis, (target->transform().origin() - origin).length() / target->radius(),
+						 dome->sunDirection(), dome->sunSolidAngle());
+
+	// At the depth limit still sample direct environment light.
 	enum class Path { shadow, diffuse, specular, caustic };
 	auto trace = [&](const v3s &dir, Path path = Path::shadow) -> Color {
 		const auto e = brdf.evaluate(dir);
@@ -694,7 +700,7 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 			const bool onGlass = target && hit.m_geo == target;
 			if (path == Path::caustic && !onGlass)
 				return Color::zero;
-			const scalar density = e.pdf + (onGlass ? cone.pdf(dir) : 0);
+			const scalar density = e.pdf + (onGlass ? cone.pdf(dir) + manifold.pdf(dir) : 0);
 			return shadeHit(next, hit, bounces - 1) * e.projected / density;
 		}
 		if (!dome || path == Path::caustic)
@@ -719,6 +725,13 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 	{
 		const scalar u = MU::getRand();
 		result.add(trace(cone.sample(u, MU::getRand()), Path::caustic));
+	}
+	if (solveSun)
+	{
+		const auto light = sampleDome(*dome, n, true);
+		v3s dir;
+		if (manifold.solve(light, MU::getRand(), dir))
+			result.add(trace(dir, Path::caustic));
 	}
 	const auto sample = transmitted ? GgxBrdf::Sample{*transmitted, true} : brdf.sample();
 	result.add(trace(sample.direction, sample.specular ? Path::specular : Path::diffuse));

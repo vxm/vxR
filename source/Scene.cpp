@@ -869,6 +869,12 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				(name == "anisotropy" && std::abs(field) > 1))
 				throw std::invalid_argument(node.name() + ": invalid " + name);
 		}
+		else if (name == "diffuseSigma")
+		{
+			auto &sigma = material.diffuseSigma;
+			if (!readNumber(sigma) || !std::isfinite(sigma) || sigma < 0 || sigma > std::acos(-1.)/2)
+				throw std::invalid_argument(node.name() + ": invalid diffuseSigma");
+		}
 		else if (name == "roughness")
 			readNumber(material.roughness);
 		else if (name == "metallic")

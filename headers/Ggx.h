@@ -55,6 +55,7 @@ struct GgxMaterial
 	scalar subsurfaceVeinWidth = 0; // normalized noise bandwidth, zero disables seams
 	scalar subsurfaceScale = 0.05;
 	std::uint32_t subsurfaceSeed = 0;
+	scalar diffuseSigma = 0; // Oren-Nayar RMS slope angle in radians
 	scalar mediumField(const v3s &point) const;
 
 	bool hasCurvature() const { return curvatureStrength > 0 && curvatureScale > 0; }
@@ -133,6 +134,7 @@ private:
 	v3s m_surfaceN, m_n, m_v;
 	Color m_albedo, m_f0, m_diffuse;
 	scalar m_nv = 0, m_alpha = 0, m_viewRoot = 0;
+	scalar m_diffuseA = 1, m_diffuseB = 0;
 	scalar m_specularProbability = 0;
 	scalar m_f90 = 1;
 	v3s m_tangent, m_bitangent;

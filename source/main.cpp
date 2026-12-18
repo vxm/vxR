@@ -308,6 +308,7 @@ struct RunOptions
 	bool mis{true};
 	bool splitGlass{false};
 	bool caustics{false};
+	bool manifold{false};
 	std::string out;
 	unsigned resX{0}; // 0 keeps the scene value.
 	unsigned resY{0};
@@ -327,7 +328,7 @@ static int renderOptionArgs(const char *arg)
 			return 2;
 		}
 	}
-	for (const auto *name : {"--stats", "--resume", "--quiet", "--no-denoise", "--no-mis", "--split-glass", "--caustics"})
+	for (const auto *name : {"--stats", "--resume", "--quiet", "--no-denoise", "--no-mis", "--split-glass", "--caustics", "--manifold"})
 	{
 		if (name == std::string(arg))
 		{
@@ -379,6 +380,8 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 			{
 				opt.quiet = true;
 			}
+			else if (arg == "--manifold")
+				opt.manifold = opt.caustics = true;
 			else if (arg == "--caustics")
 				opt.caustics = true;
 			else if (arg == "--split-glass")
@@ -551,6 +554,8 @@ public:
 			<< std::quoted(o.statsOut);
 		if (o.adaptive > 0)
 			key << " adaptive-v2 " << std::hexfloat << o.adaptive;
+		if (o.manifold)
+			key << " manifold-v1";
 		if (o.caustics)
 			key << " caustics-v1";
 		if (o.splitGlass)
@@ -776,6 +781,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			rp.setAdaptiveTolerance(opt.adaptive);
 			rp.setDenoise(opt.denoise);
 			rp.setMis(opt.mis);
+			rp.setManifold(opt.manifold);
 			rp.setCaustics(opt.caustics);
 			rp.setSplitGlass(opt.splitGlass);
 
@@ -908,6 +914,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					info.highlightPixels = rp.highlightPixels();
 					info.primarySamples = rp.primarySamples();
 					info.rayDepth = rayDepth;
+					info.manifold = opt.manifold && opt.mis;
 					info.caustics = opt.caustics && opt.mis;
 					info.splitGlass = opt.splitGlass && opt.mis;
 					info.threads = rp.activeThreads();
@@ -1116,6 +1123,7 @@ int printHelp()
 			  << "\t   --stats-out <file>  write them as JSON (implies --stats)" << std::endl
 			  << "\t   --quiet             skip the per ray debug print" << std::endl
 			  << "\t   --no-denoise        skip filtering EXR and display (NPY is always raw)" << std::endl
+			  << "\t   --manifold          solve smooth sphere paths to the HDR sun (includes --caustics)" << std::endl
 			  << "\t   --caustics          sample glass spheres from GGX receivers (MIS only)" << std::endl
 			  << "\t   --split-glass       trace both legacy glass lobes at the first three vertices (MIS only)" << std::endl
 			  << "\t   --no-mis            BRDF-only dome sampling for GGX, legacy GI and sun otherwise" << std::endl

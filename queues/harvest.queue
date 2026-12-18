@@ -1,0 +1,3 @@
+# Identical settings and geometry. Only the bisque diffuse sigma changes.
+scenes/garden_harvest.vx --split-glass --seed 271828 --samples 192 --out adaptive/lambert.png --stats-out images/adaptive/lambert.json
+scenes/garden_harvest_rough.vx --split-glass --seed 271828 --samples 192 --out adaptive/oren.png --stats-out images/adaptive/oren.json
