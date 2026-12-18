@@ -277,6 +277,7 @@ public:
   /// \brief grids
   /// \return
   ///
+  const std::vector<GeometryHandle> &geometries() const { return m_geometries; }
   std::vector<std::shared_ptr<Grid>> &grids();
   ///
   /// \brief shaders

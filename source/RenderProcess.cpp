@@ -12,6 +12,7 @@
 
 #include "AdaptiveSampling.h"
 #include "Camera.h"
+#include "CausticCone.h"
 #include "CompensatedSum.h"
 #include "Denoise.h"
 #include "Grid.h"
@@ -119,6 +120,13 @@ Status::code RenderProcess::execute()
 		std::cerr << "A render needs a camera, a nonempty image and at least one sample per pixel\n";
 		return Status::code::kError;
 	}
+	m_glassTargets.clear();
+	if (m_caustics && m_mis)
+		for (const auto &geo : m_scene->geometries())
+			if (const auto *sphere = dynamic_cast<const Sphere *>(geo.get()))
+				if (const auto sh = sphere->shader(); sh && !sh->ggx() && sh->getRefractionCoefficent() > 0)
+					m_glassTargets.push_back(sphere);
+
 	const auto start = std::chrono::system_clock::now();
 	ScopedPhase executePhase(Phase::kRenderExecute);
 	if (m_mis && m_scene->dome())
@@ -650,9 +658,17 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 
 	const auto &n = brdf.normal();
 	const auto origin = brdf.rayOrigin(col.position());
-	// Only a BRDF sample can continue to another surface. At the depth
+	// Reserve three continuations for receiver -> entry -> exit -> environment.
+	CausticCone cone;
+	const Sphere *target = nullptr;
+	if (!transmitted && bounces >= 3)
+		for (const auto *sphere : m_glassTargets)
+			if (cone.consider(sphere->transform().origin() - origin, sphere->radius(), n))
+				target = sphere;
+
+	// At the depth
 	// limit it still samples direct environment light, including sharp glints.
-	enum class Path { shadow, diffuse, specular };
+	enum class Path { shadow, diffuse, specular, caustic };
 	auto trace = [&](const v3s &dir, Path path = Path::shadow) -> Color {
 		const auto e = brdf.evaluate(dir);
 		if (!(e.pdf > 0))
@@ -673,9 +689,15 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		{
 			if (!continuation)
 				return Color::zero;
-			return shadeHit(next, hit, bounces - 1) * e.projected / e.pdf;
+			// The cone estimator integrates only paths whose first hit is the
+			// chosen glass. Blockers retain their full BRDF weight.
+			const bool onGlass = target && hit.m_geo == target;
+			if (path == Path::caustic && !onGlass)
+				return Color::zero;
+			const scalar density = e.pdf + (onGlass ? cone.pdf(dir) : 0);
+			return shadeHit(next, hit, bounces - 1) * e.projected / density;
 		}
-		if (!dome)
+		if (!dome || path == Path::caustic)
 			return Color::zero;
 
 		// All proposals see the same radiance and the same mixture density.
@@ -692,6 +714,11 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		if (dome->hasSun() && n.dot(dome->sunDirection()) > 0)
 			result.add(trace(sampleDome(*dome, n, true)));
 		result.add(trace(sampleDome(*dome, n, false)));
+	}
+	if (target)
+	{
+		const scalar u = MU::getRand();
+		result.add(trace(cone.sample(u, MU::getRand()), Path::caustic));
 	}
 	const auto sample = transmitted ? GgxBrdf::Sample{*transmitted, true} : brdf.sample();
 	result.add(trace(sample.direction, sample.specular ? Path::specular : Path::diffuse));

@@ -21,7 +21,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Sampling | Worker scheduling, mesh BVH cache, voxel occupancy skipping, adaptive sampling and roulette inside scattering solids | General path roulette and firefly bias tests |
 | Spectral transport | Measured conductor tables integrated into RGB | External spectra, spectral lights and materials, wavelength sampling, XYZ output and reference validation |
 | Blender | Separate F12 extension, scene camera and limited active camera, viewport references and attribute editing | Blender-authored triangles in memory, persistent scene reuse, compositor passes and previews |
-| Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths) | Atmospheric scattering and targeted caustic sampling |
+| Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths) plus [sphere targeting](README.md#caustic-sampling) | Atmospheric scattering, mesh caustics and solving specular paths to small lights |
 | Diffuse research | Lambertian base | Oren–Nayar, EON and Burley comparisons, basalt turntable and layered patina study |
 | Neural research | Research plan | Learned patina, unresolved normal distributions and directional models with analytic fallbacks |
 

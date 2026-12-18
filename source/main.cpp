@@ -307,6 +307,7 @@ struct RunOptions
 	bool denoise{true};
 	bool mis{true};
 	bool splitGlass{false};
+	bool caustics{false};
 	std::string out;
 	unsigned resX{0}; // 0 keeps the scene value.
 	unsigned resY{0};
@@ -326,7 +327,7 @@ static int renderOptionArgs(const char *arg)
 			return 2;
 		}
 	}
-	for (const auto *name : {"--stats", "--resume", "--quiet", "--no-denoise", "--no-mis", "--split-glass"})
+	for (const auto *name : {"--stats", "--resume", "--quiet", "--no-denoise", "--no-mis", "--split-glass", "--caustics"})
 	{
 		if (name == std::string(arg))
 		{
@@ -378,6 +379,8 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 			{
 				opt.quiet = true;
 			}
+			else if (arg == "--caustics")
+				opt.caustics = true;
 			else if (arg == "--split-glass")
 				opt.splitGlass = true;
 			else if (arg == "--no-mis")
@@ -548,6 +551,8 @@ public:
 			<< std::quoted(o.statsOut);
 		if (o.adaptive > 0)
 			key << " adaptive-v2 " << std::hexfloat << o.adaptive;
+		if (o.caustics)
+			key << " caustics-v1";
 		if (o.splitGlass)
 			key << " split-glass-v1";
 		signature = key.str();
@@ -771,6 +776,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			rp.setAdaptiveTolerance(opt.adaptive);
 			rp.setDenoise(opt.denoise);
 			rp.setMis(opt.mis);
+			rp.setCaustics(opt.caustics);
 			rp.setSplitGlass(opt.splitGlass);
 
 			// create the render process
@@ -902,6 +908,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					info.highlightPixels = rp.highlightPixels();
 					info.primarySamples = rp.primarySamples();
 					info.rayDepth = rayDepth;
+					info.caustics = opt.caustics && opt.mis;
 					info.splitGlass = opt.splitGlass && opt.mis;
 					info.threads = rp.activeThreads();
 					info.hardwareThreads = std::thread::hardware_concurrency();
@@ -1109,6 +1116,7 @@ int printHelp()
 			  << "\t   --stats-out <file>  write them as JSON (implies --stats)" << std::endl
 			  << "\t   --quiet             skip the per ray debug print" << std::endl
 			  << "\t   --no-denoise        skip filtering EXR and display (NPY is always raw)" << std::endl
+			  << "\t   --caustics          sample glass spheres from GGX receivers (MIS only)" << std::endl
 			  << "\t   --split-glass       trace both legacy glass lobes at the first three vertices (MIS only)" << std::endl
 			  << "\t   --no-mis            BRDF-only dome sampling for GGX, legacy GI and sun otherwise" << std::endl
 			  << "\t env VXR_MESH=bvh      per-mesh triangle BVH (closest-hit, default)"

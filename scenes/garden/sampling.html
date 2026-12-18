@@ -23,8 +23,8 @@ a{color:#bad9e6}small{display:block;margin-top:2em}
 <div id="old"><img src="../../images/adaptive/previous.png" alt="Fixed sampling"></div>
 </section>
 <input type="range" value="50" aria-label="Left image coverage">
-<footer><label>Left <select id="left"><option value="previous">Original adaptive · 192 cap</option><option value="control">Fixed · 192</option><option value="reference">Reference · 384</option><option value="guarded">Highlight-aware · 192 cap</option><option value="split">Split glass · 192</option></select></label>
-<label>Right <select id="right"><option value="guarded">Highlight-aware · 192 cap</option><option value="control">Fixed · 192</option><option value="reference">Reference · 384</option><option value="split">Split glass · 192</option></select></label></footer>
+<footer><label>Left <select id="left"><option value="previous">Original adaptive · 192 cap</option><option value="control">Fixed · 192</option><option value="reference">Reference · 384</option><option value="guarded">Highlight-aware · 192 cap</option><option value="split">Split glass · 192</option><option value="relief">Relief · split glass</option><option value="caustic">Relief · targeted</option><option value="relief_ref">Relief · reference</option></select></label>
+<label>Right <select id="right"><option value="guarded">Highlight-aware · 192 cap</option><option value="control">Fixed · 192</option><option value="reference">Reference · 384</option><option value="split">Split glass · 192</option><option value="relief">Relief · split glass</option><option value="caustic">Relief · targeted</option><option value="relief_ref">Relief · reference</option></select></label></footer>
 <small>Venus de Milo, Juno Ludovisi and Greek vase by Scan the World.
 <a href="companion-credits.txt">Scan credits</a> · <a href="venus-credit.txt">Venus credit</a></small>
 </main>
@@ -37,9 +37,10 @@ for(const [id,selector] of [['left','#old img'],['right','section > img']]){
   im.src='../../images/adaptive/'+control.value+'.png';
   im.alt=control.selectedOptions[0].text;
  };
+ if(location.hash==='#caustics')control.value=id==='left'?'relief':'caustic';
  control.onchange();
 }
-const views={'Full scene':[0,0,3840,2160],Venus:[555,90,820,1510],Bunny:[1390,485,1260,900],Juno:[2910,540,925,990],Clock:[1580,70,660,420],Glass:[2410,1070,655,680],Floor:[150,1730,1220,430]};
+const views={'Full scene':[0,0,3840,2160],Venus:[555,90,820,1510],Bunny:[1390,485,1260,900],Juno:[2910,540,925,990],Clock:[1580,70,660,420],Glass:[2410,1070,655,680],'Glass base':[2480,1600,620,260],Floor:[150,1730,1220,430]};
 for(const [name,[x,y,w,h]] of Object.entries(views)){
  const b=document.createElement('button');
  b.textContent=name;

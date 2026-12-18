@@ -127,6 +127,26 @@ One 4K run compared with the independent 384-sample image gave these results. Th
 
 The sphere crop includes its lower rim. The base crop measures all illumination there, including reflections. Three pixels account for over 68% of squared error in both runs. The noisy reference and a single seed pair limit conclusions about rare events.
 
+### Caustic sampling
+
+With MIS enabled, `--caustics` adds one direction at eligible GGX receivers with at least three bounces left. It selects the largest apparent legacy refractive sphere within eight radii whose cone reaches above the tangent plane. The sampler draws uniformly in that solid angle. When the sphere is the first hit, the BRDF and cone proposals share a balance denominator. Blocked cone samples contribute zero and leave ordinary BRDF paths to blockers at full weight. Use `--split-glass` as well to trace both branches at early interfaces.
+
+This targets paths that reach glass. It does not solve for the direction that refracts to the sun, sample glass meshes or change how the dome is evaluated. Targeting may waste work on occluded spheres or very glossy receivers.
+
+```sh
+./build/vxR --queue queues/caustics.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+python3 tools/compare_sampling.py --caustics
+```
+
+[Compare Garden Relief](scenes/garden/sampling.html#caustics) at 192 samples against a separate 384-sample reference. The original split-glass render was reused. All three used 16 workers. Error is measured on scene-linear RGB64 before denoising, except PNG PSNR.
+
+| Method | Total | Frame RMSE | Base MAE | Base RMSE | Pixels above 10 absolute channel error | PNG PSNR |
+|---|---:|---:|---:|---:|---:|---:|
+| Split glass | 38m32s | .19919 | .02018 | .37739 | 217 | 38.56 dB |
+| Split glass + cone | 49m08s | .18975 | .02060 | .52323 | 179 | 38.60 dB |
+
+The base window includes all light paths in x=[2570,3000), y=[1700,1810). With this seed pair the extra cost did not improve that region. The reference is noisy and rare peaks strongly influence RMSE. Targeting remains off by default.
+
 ## Render queue
 
 From the checkout root, run the [two-job preview](queues/preview.queue) with one command.

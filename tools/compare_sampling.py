@@ -10,15 +10,25 @@ parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--indirect", action="store_true", help="Compare fixed and split glass renders")
 mode.add_argument("--highlights", action="store_true", help="Compare the old and new adaptive runs to a fresh fixed render")
+mode.add_argument("--caustics", action="store_true", help="Compare glass targeting on Garden Relief")
 args = parser.parse_args()
+targeted = args.indirect or args.caustics
 highlights = args.highlights
 names = ("control", "previous", "guarded", "reference") if highlights else ("fixed", "variable", "reference")
 if args.indirect:
     names = ("control", "split", "reference")
+if args.caustics:
+    names = ("relief", "caustic", "relief_ref")
+reference = names[-1]
 runs = {name: json.loads((root / f"{name}.json").read_text()) for name in names}
-if args.indirect:
+if targeted:
     a, b = (runs[n] for n in names[:2])
-    if a["config"].get("split_glass") or not b["config"]["split_glass"]:
+    if args.caustics:
+        if (not all(run["config"]["split_glass"] for run in runs.values())
+                or a["config"].get("caustics") or not b["config"]["caustics"]
+                or runs[reference]["config"].get("caustics")):
+            raise ValueError("Expected split glass throughout and targeting only in the test run")
+    elif a["config"].get("split_glass") or not b["config"]["split_glass"]:
         raise ValueError("Expected a baseline and split glass run")
     if a["counters"]["ray_primary"] != b["counters"]["ray_primary"]:
         raise ValueError("Different primary ray budgets")
@@ -30,7 +40,7 @@ for info in runs.values():
             raise ValueError(f"Mismatched {key}")
     if info["scene"]["fnv1a64"] != runs[names[0]]["scene"]["fnv1a64"]:
         raise ValueError("Different scenes")
-if runs["reference"]["config"]["seed"] in [runs[n]["config"]["seed"] for n in names[:-1]]:
+if runs[reference]["config"]["seed"] in [runs[n]["config"]["seed"] for n in names[:-1]]:
     raise ValueError("Use an independent reference seed")
 
 def linear(name):
@@ -43,15 +53,15 @@ def display(name):
     with Image.open(root / f"{name}.png") as im:
         return np.asarray(im.convert("RGB"), dtype=np.float64)
 
-ref = linear("reference")
-rgb = display("reference")
+ref = linear(reference)
+rgb = display(reference)
 result = {}
 for name, info in runs.items():
     rays = info["counters"]["ray_primary"]
     row = result[name] = dict(total_sec=info["timings_sec"]["total"],
                               render_sec=info["timings_sec"]["render_wall"],
                               rays=rays, mean_spp=rays / (ref.shape[0] * ref.shape[1]))
-    if name == "reference":
+    if name == reference:
         continue
     if info["config"]["seed"] != runs[names[0]]["config"]["seed"]:
         raise ValueError("Benchmark seeds must match")
@@ -61,10 +71,10 @@ for name, info in runs.items():
     diff = data - ref
     row["linear_mae"] = float(np.mean(np.abs(diff)))
     row["linear_rmse"] = float(np.sqrt(np.mean(diff ** 2)))
-    if args.indirect:
+    if targeted:
         for counter in ("ray_reflection", "ray_refraction"):
             row[counter] = info["counters"][counter]
-    if highlights or args.indirect:
+    if highlights or targeted:
         row["mean_linear_rgb"] = float(np.mean(data))
         row["peak_linear_channel"] = float(data.max())
         row["guarded_pixels"] = info["config"].get("highlight_guard_pixels", 0)
@@ -77,7 +87,7 @@ for name, info in runs.items():
         if data.shape == (2160, 3840, 3):
             # Fixed screen region enclosing the glass sphere in Garden Court.
             glass = diff[1180:1580, 2570:3000]
-            if args.indirect:
+            if targeted:
                 glass = diff[1270:1700, 2570:3000]
                 row["glass_linear_mae"] = float(np.mean(np.abs(glass)))
                 below = diff[1700:1810, 2570:3000]

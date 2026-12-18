@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "Camera.h"
+#include "CausticCone.h"
 #include "Collision.h"
 #include "Color.h"
 #include "CompensatedSum.h"
@@ -150,6 +151,41 @@ void testAdaptiveBudget()
 	}
 	if (std::abs(expected - 1) > 1e-12)
 		fail("rare-event adaptive estimator changed mean energy");
+}
+
+void testCausticCone()
+{
+	CausticCone cone;
+	const auto n = v3s::constZ;
+	if (cone.consider(n, 2, n) || cone.consider(n * -3, 1, n) ||
+		cone.consider(n * 9, 1, n) || !cone.consider(n * 2, 1, n) ||
+		cone.consider(n * 3, 1, n) || cone.pdf(v3s::constY) != 0)
+		fail("glass cone visibility or selection");
+
+	// Constant radiance through a coaxial sphere covers sin^2(theta)
+	// of a cosine hemisphere. Integrate both balance-weighted proposals.
+	scalar energy = 0;
+	constexpr int count = 16384;
+	for (int i = 0; i < count; ++i)
+	{
+		const scalar u = (i + .5) / count;
+		const auto dir = cone.sample(u, u * 31);
+		const scalar q = cone.pdf(dir);
+		const scalar p = n.dot(dir) / MathUtils::PI;
+		if (!(q > 0) || std::abs(dir.length() - 1) > 1e-12)
+		{
+			fail("glass cone sampled outside support");
+			return;
+		}
+		energy += p / (p + q);
+		const v3s cosineDir(std::sqrt(u), 0, std::sqrt(1 - u));
+		const scalar other = cone.pdf(cosineDir);
+		const scalar cosinePdf = cosineDir.z() / MathUtils::PI;
+		if (other > 0)
+			energy += cosinePdf / (cosinePdf + other);
+	}
+	if (std::abs(energy / count - .25) > 1e-8)
+		fail("glass cone balance weights changed irradiance");
 }
 
 void testRenderWorkers(unsigned width, unsigned height, bool adaptive = false)
@@ -1150,6 +1186,7 @@ int ShaderUnitTest::run()
 	g_fails = 0;
 	testRadiancePrecision();
 	testAdaptiveBudget();
+	testCausticCone();
 	testRenderWorkers(67, 13, true);
 	testRenderWorkers(2, 17);   // More workers than columns.
 	testRenderWorkers(67, 13);  // Partial final spans.

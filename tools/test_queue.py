@@ -117,4 +117,14 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
     run("-r", "-scene", glass, *shared, "--threads", "1", "--split-glass",
         "--out", root / "single.png")
     assert split == (root / "single.npy").read_bytes()
+    glass.write_text(glass.read_text().replace("rayDepth = 2", "rayDepth = 4").replace(
+        'name = "shader_a"', 'name = "shader_a"\n    brdf = "ggx"\n    roughness = 0.4'))
+    run(*resume, "--split-glass")
+    untargeted = raw.read_bytes()
+    assert "Skipping completed" not in run(*resume, "--split-glass", "--caustics")
+    targeted = raw.read_bytes()
+    assert targeted != untargeted
+    run("-r", "-scene", glass, *shared, "--threads", "1", "--split-glass", "--caustics",
+        "--out", root / "single.png")
+    assert targeted == (root / "single.npy").read_bytes()
 print("Render queue tests passed")
