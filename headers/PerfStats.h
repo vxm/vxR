@@ -102,6 +102,7 @@ struct PerfRunInfo
 	unsigned height{0};
 	unsigned pixelSamples{0};
 	double adaptiveTolerance{0};
+	unsigned highlightPixels{0};
 	std::uint64_t primarySamples{0};
 	std::uint64_t expectedPrimary() const
 	{

@@ -119,9 +119,37 @@ void testAdaptiveBudget()
 		noisy.add(Color(0, 0, i == 0 ? 100 : 0, 1));
 		moderate.add(Color(i % 2 ? 0.5 : 1.5, 0, 0, 1));
 	}
-	if (flat.budget(192, 0.05) != 64 || noisy.budget(192, 0.05) != 192 ||
-		moderate.budget(192, 0.05) != 119 || moderate.budget(192, 0.1) != 64)
+	if (flat.budget(192, 0.05) != 80 || noisy.budget(192, 0.05) != 192 ||
+		moderate.budget(192, 0.05) != 108 || moderate.budget(192, 0.1) != 80)
 		fail("adaptive trial variance, color channel, cap or sample floor");
+	if (flat.highlightRisk() || !noisy.highlightRisk() || noisy.budget(192, 1) != 192)
+		fail("rare blue highlight must trigger full sampling even at loose tolerance");
+	flat.markSpecularRisk();
+	if (flat.budget(192, 0.1) != 192)
+		fail("unobserved glint on a specular surface");
+	for (unsigned budget : {80u, 108u, 192u})
+	{
+		const scalar weight = AdaptivePilot::freshWeight(192, budget);
+		if (std::abs(AdaptivePilot::trials + weight * (budget - AdaptivePilot::trials) - 192) > 1e-12)
+			fail("adaptive weights must preserve constant radiance");
+	}
+	// Enumerate all pilot outcomes for a rare emitter. The conditional mean
+	// of the independent continuation is known exactly for each budget.
+	scalar probability = std::pow(127.0 / 128, AdaptivePilot::trials), expected = 0;
+	for (unsigned hits = 0; hits <= AdaptivePilot::trials; ++hits)
+	{
+		AdaptivePilot pilot;
+		for (unsigned i = 0; i < AdaptivePilot::trials; ++i)
+		{
+			pilot.add(Color(i < hits ? 128 : 0, 0, 0, 1));
+		}
+		const auto budget = pilot.budget(192, 0.085);
+		const scalar fresh = AdaptivePilot::freshWeight(192, budget) * (budget - AdaptivePilot::trials);
+		expected += probability * (128 * hits + fresh) / 192;
+		probability *= scalar(AdaptivePilot::trials - hits) / ((hits + 1) * 127);
+	}
+	if (std::abs(expected - 1) > 1e-12)
+		fail("rare-event adaptive estimator changed mean energy");
 }
 
 void testRenderWorkers(unsigned width, unsigned height, bool adaptive = false)
@@ -172,7 +200,7 @@ void testRenderWorkers(unsigned width, unsigned height, bool adaptive = false)
 		}
 		if (sky->visits != renderer.primarySamples() || renderer.progress() != 100 ||
 			(!adaptive && sky->visits != width * height * renderer.samples()) ||
-			(adaptive && (sky->visits < width * height * 64 || sky->visits >= width * height * 96)))
+			(adaptive && (sky->visits < width * height * 80 || sky->visits >= width * height * 96)))
 			fail("workers skipped or duplicated samples or miscounted progress");
 		if (workers == 1)
 			reference = out.str();

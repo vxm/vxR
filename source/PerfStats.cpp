@@ -656,6 +656,7 @@ bool PerfStats::writeJson(const std::string &path, const PerfRunInfo &info)
 	if (info.adaptiveTolerance > 0)
 	{
 		j.num("adaptive_tolerance", info.adaptiveTolerance);
+		j.uint("highlight_guard_pixels", info.highlightPixels);
 		j.num("mean_primary_spp", double(info.primarySamples) / (double(info.width) * info.height));
 	}
 	j.uint("ray_depth", info.rayDepth);

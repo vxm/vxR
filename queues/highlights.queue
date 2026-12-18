@@ -1,0 +1,3 @@
+# Separate output names preserve the original adaptive study.
+scenes/garden_depth.vx --out adaptive/guarded.png --stats-out images/adaptive/guarded.json --adaptive 0.085
+scenes/garden_depth.vx --out adaptive/control.png --stats-out images/adaptive/control.json

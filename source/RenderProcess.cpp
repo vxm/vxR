@@ -110,6 +110,7 @@ Status::code RenderProcess::execute()
 {
 	m_completedPixels = 0;
 	m_primarySamples = 0;
+	m_highlightPixels = 0;
 	m_renderNs = 0;
 	const auto camera = m_scene ? m_scene->camera() : nullptr;
 	const unsigned count = m_properties ? m_properties->numPixels() : 0;
@@ -801,6 +802,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 	const unsigned pilotCount = m_adaptiveTolerance > 0 &&
 		m_samples > AdaptivePilot::trials + AdaptivePilot::minimum ? AdaptivePilot::trials : 0;
 	std::uint64_t spanSamples = 0;
+	unsigned guarded = 0;
 	for (unsigned id = begin; id < end; ++id)
 	{
 		RadianceSum radiance;
@@ -816,6 +818,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 
 		AdaptivePilot pilot;
 		unsigned budget = m_samples;
+		scalar weight = 1;
 		for (auto s = 0u; s < budget; s++)
 		{
 			const auto ray = camera.ray(hitCoordinates, sampler);
@@ -833,24 +836,36 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 					m_scene->domeThrowRay(in, seenCol);
 					return seenCol.color();
 				}
+				// A direct view of glass or a narrow glossy lobe can look
+				// quiet until a rare path connects to the sun. Guard even
+				// a partial camera footprint at a silhouette.
+				if (s < pilotCount)
+				{
+					const auto *shader = getShader(seenCol);
+					const auto &ggx = shader->ggx();
+					if (ggx ? ggx->roughness <= 0.25 :
+						(shader->getRefractionCoefficent() > 0 ||
+						 (shader->getReflectionCoefficent() > 0 && shader->getReflectionRadius() <= 0.05)))
+						pilot.markSpecularRisk();
+				}
 				if (guides)
 				{
 					albedoSum += Color(std::max(raw.r(), scalar(0.0)),
 									   std::max(raw.g(), scalar(0.0)),
-									   std::max(raw.b(), scalar(0.0)), scalar(1.0));
+									   std::max(raw.b(), scalar(0.0)), scalar(1.0)) * weight;
 					if (n.length() > scalar(1e-8))
 					{
 						n = n.unit();
 						if (n.dot(in.direction()) > 0.0)
 							n = n.inverted();
-						normalSum = normalSum + n;
+						normalSum = normalSum + n * weight;
 					}
 				}
 				return energy;
 			};
 
 			PERF_COUNT(kRayPrimary);
-			Color localColor = seen(ray, m_denoise && s >= pilotCount);
+			Color localColor = seen(ray, m_denoise);
 			// Lens scatter. A second ray leaves the same point on the lens
 			// in a nearby direction. Its radiance is the real scene energy,
 			// so a sun disk blooms and a dim wall does not.
@@ -860,22 +875,25 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 				localColor += seen(camera.glowRay(ray), false) * camera.glow();
 			}
 
+			radiance.add(localColor * weight);
+			alpha.add(localColor.alpha() * weight);
 			if (s < pilotCount)
 			{
 				pilot.add(localColor);
 				if (s + 1 == pilotCount)
+				{
 					budget = pilot.budget(m_samples, m_adaptiveTolerance);
-				sampler.next();
-				continue;
+					guarded += pilot.highlightRisk();
+					weight = AdaptivePilot::freshWeight(m_samples, budget);
+				}
 			}
-			radiance.add(localColor);
-			alpha.add(localColor.alpha());
 			sampler.next();
 		}
 
 		sampler.resetIterator();
 		spanSamples += budget;
-		const unsigned kept = budget - pilotCount;
+		// Pilot and fresh weights always sum to the original cap.
+		const unsigned kept = m_samples;
 		Color firstHitColor = radiance.mean(kept);
 		firstHitColor.setA(alpha.value() / kept);
 		if (m_denoise)
@@ -890,6 +908,8 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 		m_contactBuffer.pixel(id) = firstHitColor;
 	}
 	m_primarySamples.fetch_add(spanSamples, std::memory_order_relaxed);
+	if (guarded)
+		m_highlightPixels.fetch_add(guarded, std::memory_order_relaxed);
 }
 
 void RenderProcess::setDenoise(bool denoise) { m_denoise = denoise; }

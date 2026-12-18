@@ -67,6 +67,7 @@ private:
 	unsigned int m_samples = 1u;
 	scalar m_adaptiveTolerance = 0;
 	std::atomic<std::uint64_t> m_primarySamples{0};
+	std::atomic<unsigned> m_highlightPixels{0};
 	///
 	/// \brief m_rayDepth
 	///
@@ -227,6 +228,7 @@ public:
 	///
 	void setSamples(unsigned int samples);
 	void setAdaptiveTolerance(scalar value) { m_adaptiveTolerance = value; }
+	unsigned highlightPixels() const { return m_highlightPixels.load(); }
 	std::uint64_t primarySamples() const { return m_primarySamples.load(); }
 	///
 	/// \brief properties

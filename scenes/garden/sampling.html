@@ -19,12 +19,12 @@ a{color:#bad9e6}small{display:block;margin-top:2em}
 <main>
 <header><h1>Garden Court</h1><nav aria-label="Compare details"></nav></header>
 <section style="--split:50%">
-<img src="../../images/adaptive/variable.png" alt="Adaptive sampling">
-<div id="old"><img src="../../images/adaptive/fixed.png" alt="Fixed sampling"></div>
+<img src="../../images/adaptive/guarded.png" alt="Adaptive sampling">
+<div id="old"><img src="../../images/adaptive/previous.png" alt="Fixed sampling"></div>
 </section>
 <input type="range" value="50" aria-label="Left image coverage">
-<footer><label>Left <select id="left"><option value="fixed">Fixed · 192</option><option value="reference">Reference · 384</option></select></label>
-<label>Right <select id="right"><option value="variable">Adaptive · 192 cap</option><option value="fixed">Fixed · 192</option><option value="reference">Reference · 384</option></select></label></footer>
+<footer><label>Left <select id="left"><option value="previous">Original adaptive · 192 cap</option><option value="control">Fixed · 192</option><option value="reference">Reference · 384</option><option value="guarded">Highlight-aware · 192 cap</option></select></label>
+<label>Right <select id="right"><option value="guarded">Highlight-aware · 192 cap</option><option value="control">Fixed · 192</option><option value="reference">Reference · 384</option></select></label></footer>
 <small>Venus de Milo, Juno Ludovisi and Greek vase by Scan the World.
 <a href="companion-credits.txt">Scan credits</a> · <a href="venus-credit.txt">Venus credit</a></small>
 </main>

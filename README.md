@@ -78,21 +78,34 @@ For a 4K showcase, see [The Lunar Court](scenes/lunar_court/README.md). It combi
 
 ## Adaptive sampling
 
-Fixed sampling remains the default. Try `--samples 192 --adaptive 0.085`. The sample count is a hard per-pixel cap including the pilot. Smaller tolerances ask for more precision. At caps of 64 or less vxR uses the original fixed sampler.
+Fixed sampling remains the default. Try `--samples 192 --adaptive 0.085`. The sample count is a hard per-pixel cap including the pilot. Smaller tolerances ask for more precision. At caps of 80 or less vxR uses the original fixed sampler.
 
-At each pixel, 16 trial paths estimate variance in linear RGB with Welford's algorithm. For each channel, vxR estimates the number of paths needed for a standard error of `tolerance × (abs(mean) + 0.02)`. It takes the largest channel requirement and clamps it between 48 and the remaining budget. Only fresh paths contribute to the compensated RGB mean, opacity and denoising guides. This separates budget selection from the final estimate. The target is a heuristic. Rare highlights can evade a short pilot, and pixels at the cap have 16 fewer paths in the final average.
+At each pixel, 32 pilot paths estimate variance in each linear RGB channel with Welford's algorithm. The pixel gets the full budget when any pilot channel peaks above both 1 and six times its absolute mean plus a 0.02 floor (that is, `peak > 6 × (abs(mean) + 0.02)`). A pilot ray that sees a refractive legacy shader, a legacy reflection with radius at most 0.05, or GGX base roughness at most 0.25 also reserves the full budget. These first-hit checks protect narrow highlights even if the pilot misses the light source. They are conservative heuristics. Rare indirect paths can still escape detection.
 
-The [comparison queue](queues/adaptive.queue) uses identical camera, geometry, seed and lighting for both variants. Run from the checkout root with the Garden Court assets available. Render a higher-sample reference with a separate seed for quality comparisons.
+Each pilot sample keeps weight `1 / cap`, independent of what it sees. For the remaining weight, vxR averages at least 48 fresh paths. If the cap is C and k fresh paths are taken, the estimated variance of the weighted mean is `variance × (32 + (C − 32)² / k) / C²`. The largest per-channel requirement for a standard error of `tolerance × (abs(mean) + 0.02)` determines k, subject to the cap. RGB, alpha and denoising guides use the same weights. No highlights are clipped. Full-budget pixels follow the fixed sampler exactly.
+
+### Comparing sampling methods
+
+Run from the checkout root with the Garden Court assets available. The [highlight queue](queues/highlights.queue) writes a new adaptive image and a fixed control. Render a higher-sample reference with another seed for comparison.
 
 ```sh
 ./build/vxR -r -scene scenes/garden_depth.vx --res 3840x2160 --threads 16 --accel bvh --quiet --seed 839123 --samples 384 --out adaptive/reference.png --stats-out images/adaptive/reference.json
-./build/vxR --queue queues/adaptive.queue --res 3840x2160 --threads 16 --accel bvh --quiet --seed 271828 --samples 192
-python3 tools/compare_sampling.py
+./build/vxR --queue queues/highlights.queue --res 3840x2160 --threads 16 --accel bvh --quiet --seed 271828 --samples 192
 ```
 
-The comparison script needs NumPy and Pillow. It reports raw linear errors and denoised display errors separately. The reference still contains sampling noise. JSON stats include the primary ray count and, for adaptive runs, the tolerance and mean samples per pixel.
+For the three-way comparison, use a binary built from commit `e6984cf` to render the prior sampler with `-r -scene scenes/garden_depth.vx --res 3840x2160 --threads 16 --accel bvh --quiet --seed 271828 --samples 192 --adaptive 0.085 --out adaptive/previous.png --stats-out images/adaptive/previous.json`. Run `python3 tools/compare_sampling.py --highlights` with NumPy and Pillow. The [viewer](scenes/garden/sampling.html) compares the PNGs interactively. The original [two-job queue](queues/adaptive.queue) and the script without flags still support a two-way comparison.
 
-In one 3840×2160 Garden Court comparison on 16 workers, fixed 192 took 34m41s and adaptive 0.085 took 25m00s at 116.71 mean primary samples including pilots. Against an independent 384-sample reference, linear RGB RMSE rose from 0.3944 to 0.4831 and denoised PNG PSNR fell from 38.45 to 38.00 dB. These are scene-specific results. Open the [comparison slider](scenes/garden/sampling.html) after rendering to inspect details.
+The script measures unfiltered binary64 errors separately from denoised display errors. The reference still contains noise. A few rare paths can dominate RMSE, so also check mean absolute error, high percentiles and the fraction of squared error in the three largest pixels. JSON stats report `highlight_guard_pixels` for pixels flagged by either risk test, including those that variance alone would have sent to the cap.
+
+One Garden Court run at 3840×2160, 16 workers and a 192-ray cap produced the following results against the independent 384-sample reference. Times include loading, denoising and writing files. The original adaptive run overlapped compilation and tests briefly. Times vary with system load.
+
+| Method | Time | Mean primary samples | Linear RGB RMSE | Linear RGB MAE | Pixels with any absolute channel error above 10 | Display PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 32m51s | 192.00 | 0.39439 | 0.03184 | 196 | 38.45 dB |
+| Original adaptive | 29m48s | 116.71 | 0.48315 | 0.03534 | 253 | 38.00 dB |
+| Adaptive with highlight detection | 30m15s | 137.03 | 0.39674 | 0.03358 | 208 | 38.28 dB |
+
+Three pixels contributed about 72% of the revised sampler's squared error. Treat this as a single-scene comparison and use independent seeds before drawing conclusions about other shots.
 
 ## Render queue
 

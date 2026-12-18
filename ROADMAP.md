@@ -94,7 +94,7 @@ First-hit albedo and world normal guides are implemented. Evaluate a depth pass 
 - **Ground detail.** Pair procedural roughness with subtle color variation and contact shading.
 - **Camera.** The renderer includes optional circular aperture sampling and a planar focus target with `thinLens = 1`. Validate blur diameter against a focus chart and consider optical vignetting and measured lens profiles.
 - **Shadow rays with a real tMax to the light** — sharper contact, fewer lights leaking through.
-- **Adaptive sampling** is [implemented](README.md#adaptive-sampling) with an independent pilot and per-channel error targets. General path roulette and improved detection of rare highlights remain open.
+- **Adaptive sampling** is [implemented](README.md#adaptive-sampling) with per-channel error targets, a fixed-weight pilot and full sampling for rare peaks and high-risk reflective surfaces. General path roulette and detecting rare indirect paths missed by the pilot remain open.
 
 ## Spectral data and transport
 

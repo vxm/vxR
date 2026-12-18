@@ -544,7 +544,7 @@ public:
 			<< o.denoise << ' ' << o.mis << ' ' << std::quoted(o.out) << ' '
 			<< std::quoted(o.statsOut);
 		if (o.adaptive > 0)
-			key << " adaptive " << std::hexfloat << o.adaptive;
+			key << " adaptive-v2 " << std::hexfloat << o.adaptive;
 		signature = key.str();
 	}
 
@@ -893,6 +893,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					info.height = renderProperties->ry();
 					info.pixelSamples = samples;
 					info.adaptiveTolerance = opt.adaptive;
+					info.highlightPixels = rp.highlightPixels();
 					info.primarySamples = rp.primarySamples();
 					info.rayDepth = rayDepth;
 					info.threads = rp.activeThreads();
