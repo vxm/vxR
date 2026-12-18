@@ -109,6 +109,7 @@ struct PerfRunInfo
 		return adaptiveTolerance > 0 ? primarySamples : std::uint64_t(width) * height * pixelSamples;
 	}
 	unsigned rayDepth{0};
+	bool splitGlass{false};
 	unsigned threads{0};
 	unsigned hardwareThreads{0};
 	bool seeded{false};

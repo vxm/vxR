@@ -107,6 +107,26 @@ One Garden Court run at 3840×2160, 16 workers and a 192-ray cap produced the fo
 
 Three pixels contributed about 72% of the revised sampler's squared error. Treat this as a single-scene comparison and use independent seeds before drawing conclusions about other shots.
 
+### Indirect glass paths
+
+Use `--split-glass` with default MIS to trace both reflection and refraction at legacy shaders with both coefficients positive. Each branch receives the probability previously used for its random decision. The first three surface vertices qualify, allowing a bounce before glass entry and exit. Later vertices retain stochastic choices. This preserves the existing material model and leaves GGX, subsurface interfaces and `--no-mis` unchanged. Paths still have to find the glass. Focused caustics from small sources remain difficult.
+
+Repeat the [highlight queue](queues/highlights.queue) control and independent reference above, then run
+
+```sh
+./build/vxR -r -scene scenes/garden_depth.vx --res 3840x2160 --threads 16 --accel bvh --quiet --seed 271828 --samples 192 --split-glass --out adaptive/split.png --stats-out images/adaptive/split.json
+python3 tools/compare_sampling.py --indirect
+```
+
+One 4K run compared with the independent 384-sample image gave these results. The control was reused. The split render overlapped two small scene previews and tests, so timing is approximate.
+
+| 192 samples | Total | Linear RGB64 MAE | Glass MAE | Base MAE | Linear RMSE | Pixels above 10 absolute channel error | PNG PSNR |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Control | 32m51s | .031842 | .019231 | .020113 | .39439 | 196 | 38.45 dB |
+| Split | 39m00s | .031704 | .013847 | .019408 | .33948 | 242 | 38.47 dB |
+
+The sphere crop includes its lower rim. The base crop measures all illumination there, including reflections. Three pixels account for over 68% of squared error in both runs. The noisy reference and a single seed pair limit conclusions about rare events.
+
 ## Render queue
 
 From the checkout root, run the [two-job preview](queues/preview.queue) with one command.
@@ -172,6 +192,8 @@ Common types:
 | `vxImage` | Image for a dome or an image-based light. `.exr` is read as linear HDR. JPEG, PNG, and the other formats stb_image supports are read as 8-bit. `gamma` and `gain` are applied when the image is sampled; use `gamma = 1.0` for an EXR sky. |
 
 ## Daylight Court
+
+[Garden relief](scenes/garden_relief.vx) retains the Garden Depth camera, lighting and object transforms. It adds a fluted copper bud vase, carved marble cup and ten 60³ or 72³ floor grids. Regenerate with `python3 -B scenes/garden/relief.py`. On a `vxGrid`, optional `fillColumns = 1` extends occupied voxels downward after mesh and fractal placement, carrying the nearest occupied palette above into each gap. Use this for solid reliefs where no overhangs are needed.
 
 The [4K sculpture gallery](scenes/lunar_court/README.md#daylight-court) combines a wax rabbit, measured metals, glass, smooth meshes and mixed voxel densities under a single natural HDR sky. See the scene notes for local asset requirements.
 

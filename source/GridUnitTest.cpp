@@ -133,6 +133,13 @@ void testVoxelization()
 			grid.active(8, 8, 4) || grid.active(3, 3, 5))
 			fail("mesh voxelization missed a face interior or filled its bounds");
 	}
+	grid.vxAt(3, 3, 6).setByte(15);
+	grid.vxAt(3, 1, 6).setByte(7);
+	grid.fillColumns();
+	if ((grid.vxAt(3, 2, 6).byte() & 0x7f) != 15 ||
+		(grid.vxAt(3, 0, 6).byte() & 0x7f) != 7 ||
+		grid.active(3, 0, 5) || grid.active(3, 9, 6))
+		fail("column fill crossed a boundary or lost a palette index");
 }
 
 void testFractal()

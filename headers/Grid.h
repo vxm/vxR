@@ -605,6 +605,7 @@ public:
 	void fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
 				  scalar mouthRadius, scalar skylightRadius,
 				  unsigned char colorIndex, scalar floorY = -1.0e20);
+	void fillColumns();
 	/// Highest exposed surface under the footprint that sits near nearY,
 	/// including the stud. False when nothing qualifies.
 	bool floorUnder(scalar minX, scalar maxX, scalar minZ, scalar maxZ,

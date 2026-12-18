@@ -881,6 +881,29 @@ void Grid::createSphere(const v3s &center, const scalar radio,
 	}
 }
 
+// Extend the highest occupied cell down to the grid floor, preserving
+// existing materials throughout the column. Run before occupancy is built.
+void Grid::fillColumns()
+{
+	for (long z = 0; z < m_resolution; ++z)
+		for (long x = 0; x < m_resolution; ++x)
+		{
+			unsigned char material = 0;
+			bool found = false;
+			for (long y = m_resolution; y-- > 0;)
+			{
+				auto &cell = vxAt(x, y, z);
+				if (cell.active())
+				{
+					material = cell.byte();
+					found = true;
+				}
+				else if (found)
+					cell.setByte(material);
+			}
+		}
+}
+
 void Grid::fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
 				   scalar mouthRadius, scalar skylightRadius,
 				   unsigned char colorIndex, scalar floorY)

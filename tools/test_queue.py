@@ -103,4 +103,18 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
     run(*resume)
     scene.write_text(scene.read_text().replace("dollyEnd = 0.2", "dollyEnd = 0.3") + "\n")
     assert "Skipping completed" not in run(*resume)
+    glass = root / "glass.vx"
+    glass.write_text(Path("scenes/ab_spheres.vx").read_text().replace(
+        "refractionCoefficent = 0.0", "refractionCoefficent = 0.8"))
+    queue.write_text(f'"{glass}" --out "{root}/glass.png"\n')
+    run(*resume)
+    raw = root / "glass.npy"
+    baseline = raw.read_bytes()
+    assert "Skipping completed" not in run(*resume, "--split-glass")
+    split = raw.read_bytes()
+    assert split != baseline
+    assert "Skipping completed" in run(*resume, "--split-glass")
+    run("-r", "-scene", glass, *shared, "--threads", "1", "--split-glass",
+        "--out", root / "single.png")
+    assert split == (root / "single.npy").read_bytes()
 print("Render queue tests passed")

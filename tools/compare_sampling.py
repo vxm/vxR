@@ -7,10 +7,21 @@ from PIL import Image
 
 root = Path("images/adaptive")
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--highlights", action="store_true", help="Compare the old and new adaptive runs to a fresh fixed render")
-highlights = parser.parse_args().highlights
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--indirect", action="store_true", help="Compare fixed and split glass renders")
+mode.add_argument("--highlights", action="store_true", help="Compare the old and new adaptive runs to a fresh fixed render")
+args = parser.parse_args()
+highlights = args.highlights
 names = ("control", "previous", "guarded", "reference") if highlights else ("fixed", "variable", "reference")
+if args.indirect:
+    names = ("control", "split", "reference")
 runs = {name: json.loads((root / f"{name}.json").read_text()) for name in names}
+if args.indirect:
+    a, b = (runs[n] for n in names[:2])
+    if a["config"].get("split_glass") or not b["config"]["split_glass"]:
+        raise ValueError("Expected a baseline and split glass run")
+    if a["counters"]["ray_primary"] != b["counters"]["ray_primary"]:
+        raise ValueError("Different primary ray budgets")
 for info in runs.values():
     if not info["checks"]["all_ok"] or info["build"]["fast_math"]:
         raise ValueError("Failed renderer checks or unsafe math settings")
@@ -50,7 +61,10 @@ for name, info in runs.items():
     diff = data - ref
     row["linear_mae"] = float(np.mean(np.abs(diff)))
     row["linear_rmse"] = float(np.sqrt(np.mean(diff ** 2)))
-    if highlights:
+    if args.indirect:
+        for counter in ("ray_reflection", "ray_refraction"):
+            row[counter] = info["counters"][counter]
+    if highlights or args.indirect:
         row["mean_linear_rgb"] = float(np.mean(data))
         row["peak_linear_channel"] = float(data.max())
         row["guarded_pixels"] = info["config"].get("highlight_guard_pixels", 0)
@@ -63,6 +77,12 @@ for name, info in runs.items():
         if data.shape == (2160, 3840, 3):
             # Fixed screen region enclosing the glass sphere in Garden Court.
             glass = diff[1180:1580, 2570:3000]
+            if args.indirect:
+                glass = diff[1270:1700, 2570:3000]
+                row["glass_linear_mae"] = float(np.mean(np.abs(glass)))
+                below = diff[1700:1810, 2570:3000]
+                row["below_linear_mae"] = float(np.mean(np.abs(below)))
+                row["below_linear_rmse"] = float(np.sqrt(np.mean(below ** 2)))
             row["glass_linear_rmse"] = float(np.sqrt(np.mean(glass ** 2)))
         del peak_error, sq
     del diff

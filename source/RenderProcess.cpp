@@ -475,14 +475,18 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 	// reflection can consume random numbers before the GI coin is drawn.
 	const bool doDiffuse =
 		MU::getBoolRand(sh->getDiffuseCoeficent()) || bounces == 0;
+	// Include entry and exit after one indirect bounce. Bounding the depth
+	// caps the split at eight descendants even between facing interfaces.
+	const bool split = m_splitGlass && bounces > 0 && m_rayDepth - bounces < 3 &&
+					   sh->getReflectionCoefficent() > 0 && sh->getRefractionCoefficent() > 0;
 	bool doReflect = false;
 	bool doRefract = false;
 	bool doSss = false;
 	bool doGI = false;
 	if (bounces > 0)
 	{
-		doReflect = MU::getBoolRand(sh->getReflectionCoefficent());
-		doRefract = MU::getBoolRand(sh->getRefractionCoefficent());
+		doReflect = split || MU::getBoolRand(sh->getReflectionCoefficent());
+		doRefract = split || MU::getBoolRand(sh->getRefractionCoefficent());
 		doSss = MU::getBoolRand(sh->getSscCoefficent());
 		doGI = MU::getBoolRand(sh->getGiCoeficent());
 	}
@@ -496,12 +500,16 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 
 	if (doReflect)
 	{
-		retColor.add(baseColor * computeReflection(ray, ref, bounces));
+		// Replace the Bernoulli decision by its expectation.
+		const scalar weight = split ? std::min(scalar(1), sh->getReflectionCoefficent()) : 1;
+		retColor.add(baseColor * computeReflection(ray, ref, bounces) * weight);
 	}
 
 	if (doRefract)
 	{
-		retColor.add(baseColor * computeRefraction(ray, ref, bounces));
+		// Replace the Bernoulli decision by its expectation.
+		const scalar weight = split ? std::min(scalar(1), sh->getRefractionCoefficent()) : 1;
+		retColor.add(baseColor * computeRefraction(ray, ref, bounces) * weight);
 	}
 
 	if (doSss)

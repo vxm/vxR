@@ -468,6 +468,9 @@ void Scene::buildGrids()
 				grid->addFractal(readFractal(*shape));
 		}
 
+		if (hasAttr("fillColumns") && node->getInt("fillColumns") != 0)
+			grid->fillColumns();
+
 		auto na = grid->numActiveVoxels();
 		auto totals = grid->getNumberOfVoxels();
 		std::cout << "Number of active voxels " << na << " of " << totals
