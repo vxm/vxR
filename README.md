@@ -683,3 +683,17 @@ VXR_AT_HDR=/path/to/daylight.exr ./build/vxR -at
 ## Background
 
 vxR started in 2002 as a personal renderer, after an attempt to implement subsurface scattering inside a shader network that did not expose enough render data. It has stayed a study project for C++ and rendering math. The legacy shader stores one hit inside the surface. GGX now supports a volumetric random walk.
+
+### Copper history experiment
+
+Run from the repository root with NumPy and the Garden Antiquities Pretoria Gardens HDR. The generator writes four scenes, meshes, a learned decoder and face statistics under `images/copper`. Use a fresh output directory for a new run.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python3 tools/copper_history.py
+./build/vxR --queue images/copper/history.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+python3 tools/compare_copper.py
+```
+
+The procedural reference gives the exterior a full exposure. Recesses receive the fraction remaining after the cut. A two-dimensional embedding per exposure history and a shared 24-unit network learn nine synthetic histories from three depths at 64². Both methods receive cut membership, a fixed moisture field and depth. The test uses familiar histories at an unseen depth and 144² resolution on the same spiral family. It measures approximation of a specified rule. It cannot establish how real copper corrodes or infer the order from geometry alone.
+
+Both methods threshold coverage against identical random numbers per boundary quad, then bake the mesh into copper and oxide groups. Coverage metrics weight each quad equally, including vertical walls. The learned model runs offline in binary64. The renderer uses the same physical shading in every case. Image error includes sampling noise. Compare the learned field against the synthetic reference before interpreting image differences.
