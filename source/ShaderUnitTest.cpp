@@ -240,7 +240,7 @@ void testCausticCone()
 		fail("glass cone balance weights changed irradiance");
 }
 
-void testRenderWorkers(unsigned width, unsigned height, bool adaptive = false)
+void testRenderWorkers(unsigned width, unsigned height, bool adaptive = false, bool stable = false)
 {
 	// With no geometry or lighting map, every primary ray visits the visible
 	// dome exactly once. A repeated pixel can have the right RGB but extra rays.
@@ -269,6 +269,7 @@ void testRenderWorkers(unsigned width, unsigned height, bool adaptive = false)
 	vxCompute::RenderProcess renderer(props, 8);
 	renderer.setScene(&scene);
 	renderer.setSeed(6191);
+	renderer.setStableSamples(stable);
 	if (adaptive)
 	{
 		renderer.setSamples(96);
@@ -1309,6 +1310,7 @@ int ShaderUnitTest::run()
 	testSphereManifold();
 	testCausticCone();
 	testRenderWorkers(67, 13, true);
+	testRenderWorkers(67, 13, false, true);
 	testRenderWorkers(2, 17);   // More workers than columns.
 	testRenderWorkers(67, 13);  // Partial final spans.
 	testGgx();

@@ -78,6 +78,7 @@ private:
 	/// with (m_seed, pixel id), so the render is reproducible and does not
 	/// depend on the number of threads.
 	bool m_seeded = false;
+	bool m_stableSamples = false;
 	std::uint64_t m_seed = 0u;
 	/// Balance-heuristic MIS for the dome sun and sky. On by default.
 	bool m_mis = true;
@@ -176,6 +177,7 @@ public:
 	/// \brief setSeed
 	/// Makes the render reproducible.
 	void setSeed(std::uint64_t seed);
+	void setStableSamples(bool enabled) { m_stableSamples = enabled; }
 	///
 	/// \brief renderSeconds
 	/// Wall time from dispatch through completion of the last render worker.

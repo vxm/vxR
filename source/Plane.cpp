@@ -77,6 +77,7 @@ int Plane::throwRay(const Ray &ray, Collision &collide) const
 			collide.setPosition(p + ray.origin());
 			const auto axis = (m_pointB - m_pointA).unit();
 			const auto local = collide.position() - m_pointA;
+			collide.m_plane = this;
 			collide.setUV({local.dot(axis), local.dot(n.cross(axis))});
 			collide.setColor(m_color);
 			collide.m_shader = m_shader;

@@ -129,3 +129,29 @@ with tempfile.TemporaryDirectory() as tmp:
     mesh(.5,.25)
     assert "Skipping completed" not in resume()
     print("UV tests passed")
+
+    # Odd-sized image, minified well past the last level. A white stripe
+    # across the top averages to 1/3 in linear light. A footprint long only
+    # in U must preserve that stripe when it is constant along the long axis.
+    path.write_bytes(b"P6\n5 3\n255\n"+bytes([255]*15+[0]*30))
+    tri = mapped.replace("albedoMap", 'textureFilter = "trilinear"\n    albedoMap')
+    aniso = tri.replace("trilinear", "anisotropic")
+    render("unknown", tri.replace("trilinear", "invalid"), invalid=True)
+
+    def stretch(u, v):
+        mesh(0, 0)
+        p = root/"triangle.ply"
+        s = p.read_text().replace("-2 0 0 0 -2", f"-2 {-u} 0 {5/6-v} -2")
+        s = s.replace("0 0 0 0 2", f"0 0 0 {5/6+v} 2")
+        s = s.replace("2 0 0 0 -2", f"2 {u} 0 {5/6-v} -2")
+        p.write_text(s)
+
+    stretch(1e10, 1e10)
+    for name, scene in (("iso", tri), ("oblique", aniso)):
+        np.testing.assert_allclose(render(name, scene), black+(white-black)/3, atol=1e-11)
+    stretch(3e7, 0)
+    np.testing.assert_allclose(render("long", tri), black+(white-black)/3, atol=1e-11)
+    directional = render("directional", aniso)
+    np.testing.assert_allclose(directional, white, atol=1e-10)
+    np.testing.assert_array_equal(directional, render("workers", aniso, threads=3))
+    print("Texture filter tests passed")

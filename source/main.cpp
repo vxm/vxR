@@ -626,7 +626,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 		std::cerr << "Missing render settings in " << scenePath << '\n';
 		return 1;
 	}
-	bool dolly = false;
+	bool dolly = false, stableSamples = false;
 	scalar from = 0, to = 0, focus = 0;
 	v3s origin, forward;
 	int frameStart = 0;
@@ -637,6 +637,16 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 		frameEnd = timeOption->getScalar("end");
 		for (const auto &[key, value] : timeOption->attributes())
 		{
+			if (key == "stableSamples")
+			{
+				if (value.valueType != ValueType::kInt || (value.asInt() != 0 && value.asInt() != 1))
+				{
+					std::cerr << "stableSamples must be 0 or 1\n";
+					return 1;
+				}
+				stableSamples = value.asInt() == 1;
+				continue;
+			}
 			if (key != "dollyStart" && key != "dollyEnd")
 				continue;
 			if (value.valueType != ValueType::kScalar && value.valueType != ValueType::kInt)
@@ -798,6 +808,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 				std::cout << "Frame " << i << " dolly " << offset << " focus " << focus - offset << std::endl;
 			}
 
+			rp.setStableSamples(stableSamples);
 			rp.setScene(m_scene.get());
 			rp.setDatabase(sceneParser);
 			rp.setGIMultiplier(giMultiplier);

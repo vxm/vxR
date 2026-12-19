@@ -1070,13 +1070,24 @@ void Scene::buildShaders()
 		{
 			shader->setGgx(*ggx);
 			for (const auto &[key, value] : node->attributes())
+				if (key == "textureFilter")
+				{
+					if (value.valueType != ValueType::kString)
+						throw std::invalid_argument("textureFilter needs a string");
+					const auto mode = value.asString();
+					if (mode == "bilinear") shader->textureTaps = 0;
+					else if (mode == "trilinear") shader->textureTaps = 1;
+					else if (mode == "anisotropic") shader->textureTaps = 16;
+					else throw std::invalid_argument("Unknown textureFilter " + mode);
+				}
+			for (const auto &[key, value] : node->attributes())
 			{
 				if (key != "albedoMap" && key != "roughnessMap") continue;
 				if (value.valueType != ValueType::kString || value.asString().empty())
 					throw std::invalid_argument(node->name() + " needs a texture path for " + key);
 				const bool color = key == "albedoMap";
 				(color ? shader->albedoMap : shader->roughnessMap) =
-					std::make_shared<SurfaceTexture>(FileUtils::resolve(value.asString()), color);
+					std::make_shared<SurfaceTexture>(FileUtils::resolve(value.asString()), color, shader->textureTaps);
 			}
 			node->bind(shader);
 			continue;
@@ -1426,6 +1437,7 @@ int Scene::throwRay(const Ray &ray, Collision &collide) const
 	collide.m_primitiveId = Collision::noPrimitive;
 	collide.m_geo = nullptr;
 	collide.m_shader = nullptr;
+	collide.m_plane = nullptr;
 
 	PERF_COUNT(kAccelCast);
 

@@ -171,6 +171,7 @@ public:
 	/// \brief setResolution
 	/// \param resolution
 	///
+	scalar voxelWidth() const { return m_c_voxelSize; }
 	void setResolution(long resolution);
 	///
 	/// \brief setSize

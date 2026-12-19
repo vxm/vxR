@@ -66,6 +66,7 @@ public:
 	///
 	Shader();
 	std::shared_ptr<const SurfaceTexture> albedoMap, roughnessMap;
+	int textureTaps = 0;
 	const std::optional<GgxMaterial> &ggx() const { return m_ggx; }
 	void setGgx(const GgxMaterial &material) { m_ggx = material; }
 	Color getLightLoop(const Ray &ray, const Collision &collision,

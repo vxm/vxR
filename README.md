@@ -364,6 +364,8 @@ active = "true"
 
 Add `dollyStart` and `dollyEnd` to a `vxClock` for a static scene with a moving camera. Offsets are world units along the initial viewing direction, positive toward the subject. The camera eases between the endpoints from `start` inclusive to `end` exclusive, preserving the focus point and focal length. The renderer loads the grid once and skips the legacy voxel simulation. Use one render settings node per shot.
 
+For improved frame coherence, add `stableSamples = 1` to `vxClock` and use a fixed `--seed` (defaults to zero in this mode). Each pixel and sample index starts an independent repeatable random stream. A change in path length then cannot shift all subsequent samples for that pixel. This adds generator setup time and cannot eliminate visibility changes or independent denoising artifacts. The default is off. Use a fresh output folder when switching modes. The painted Garden generator writes a separate `stable_dolly.vx` for this purpose.
+
 With a dolly, `--out shot.exr` writes numbered float32 EXRs only. Lighting and accumulation use binary64. The default denoiser uses float32 and operates independently on each frame. Use `--no-denoise` for raw linear EXRs. A JPEG or PNG output instead produces display proofs with NPY and EXR sidecars. For a short preview, make a copy of the scene in the same folder and set `end = 3` with `--res 960x540 --samples 20`.
 
 EXRs are renamed from temporary files after encoding. Use `--resume` only with unchanged settings and inputs. It trusts existing nonempty frames and renders missing ones. Choose a new folder for a different shot or sample count.
@@ -546,13 +548,14 @@ active = "true"
     brdf = "ggx"
     albedoMap = "pigment.png"
     roughnessMap = "glaze.png"
+    textureFilter = "anisotropic"
 }
 ```
 
 - ASCII PLY meshes use named vertex properties `u v`, `s t` or `texture_u texture_v`. Duplicate vertices along a seam so each side has its own UVs. Use triangle or quad index lists. Per-face UV lists and automatic unwrapping are unsupported. Smooth normals can span split vertices. UVs are interpolated independently inside each triangle.
 - Spheres use longitude and latitude. Cylinders use their built-in side and cap coordinates. A horizontal plane uses world X and Z, one repeat per world unit. On a free plane the A–B direction defines U.
 - UV (0, 0) is the lower left. Bilinear sampling repeats across both axes. PNG, JPEG and PPM pigment is decoded from sRGB before filtering. EXR is linear. Albedo multiplies the object's base color, so use white for an untinted result. A measured conductor retains its measured reflection.
-- Roughness uses the linear red channel and replaces the shader's base roughness before procedural variation. Alpha is ignored. Samples are clamped to [0, 1], stored and filtered in binary64. Mipmaps, anisotropic texture filtering and tangent-space normal maps remain pending. Fine patterns may shimmer when distant.
+- Roughness uses the linear red channel and replaces the shader's base roughness before procedural variation. Alpha is ignored. Samples are clamped to [0, 1], stored and filtered in binary64. Tangent-space normal maps remain pending.
 - Queue resume checks map contents and, for textured jobs, PLY contents.
 
 Run the small tests with NumPy and generate a three-frame ceramic study with the Pretoria Gardens HDR in the same location as Garden Antiquities.
@@ -561,6 +564,43 @@ Run the small tests with NumPy and generate a three-frame ceramic study with the
 python3 tools/test_uv.py
 python3 tools/uv_study.py
 ./build/vxR --queue images/uv/study.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+```
+
+### Texture filtering
+
+Choose `textureFilter` on each mapped GGX shader. This setting controls image sampling independently of GGX reflection anisotropy.
+
+| Mode | Sampling |
+| --- | --- |
+| `"bilinear"` (default) | Four neighboring texels at the original resolution. |
+| `"trilinear"` | Blend adjacent mip levels selected by the longest projected footprint axis. |
+| `"anisotropic"` | Select levels using the shorter axis and average up to 16 trilinear samples along the longer axis. Beyond 16:1 the filter widens the short axis to limit aliasing. |
+
+The renderer builds the pyramid once in linear binary64, including fractional area weights for odd dimensions. It averages the perceptual roughness channel directly. It estimates the camera pixel footprint on the surface tangent plane and differentiates UVs before wrapping. Primary hits on planes, triangles, spheres, cylinders and voxel faces use this estimate. Secondary hits use bilinear sampling. Lens blur still uses aperture sampling. The footprint is approximate near silhouettes, poles, bevels and curved surfaces.
+
+The Garden Antiquities study adds a fine crossed inlay to the floor and keeps the original geometry, camera, Pretoria Gardens HDR and low mist. Run from the repository root with NumPy and the Garden assets available.
+
+```sh
+python3 tools/test_uv.py
+python3 tools/garden_filter.py
+./build/vxR --queue images/filter/garden.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+python3 tools/compare_filters.py
+```
+
+For the painted sphere, scarlet fence and pale clay dogs, run the following after generating the first study.
+
+```sh
+python3 tools/garden_enamel.py
+./build/vxR --queue images/filter/enamel.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+python3 tools/compare_filters.py --enamel
+```
+
+Open `images/filter/enamel_index.html` for the painted scene or `images/filter/index.html` to wipe between frames and inspect the floor at native resolution. The comparison uses unfiltered RGB64 NPY arrays. Neighbor differences measure local contrast, which includes both detail and noise.
+
+The painted scene generator also writes `images/filter/dolly.vx`. This 180-frame shot at 60 fps moves the camera forward 0.65 world units with eased endpoints and a fixed focal length. Render the linear float32 EXRs with the same binary64 integrator settings as the stills. Use a fresh frame folder if any inputs have changed.
+
+```sh
+./build/vxR -r -scene images/filter/dolly.vx --resume --threads 16 --res 3840x2160 --samples 192 --seed 271828 --split-glass --accel bvh --quiet --out garden-dolly/garden.exr
 ```
 
 ### Procedural roughness

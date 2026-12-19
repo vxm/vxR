@@ -12,6 +12,9 @@
 
 #include "AdaptiveSampling.h"
 #include "Camera.h"
+#include "Plane.h"
+#include "Cylinder.h"
+#include "TriangleMesh.h"
 #include "CausticCone.h"
 #include "SphereManifold.h"
 #include "CompensatedSum.h"
@@ -544,20 +547,89 @@ static v3s sampleDome(const Dome &dome, const v3s &normal, bool sun)
 	return Mis::sampleSunDisk(dome.sunDirection(), dome.sunSolidAngle(), pdf);
 }
 
+// Project one pixel of the camera gate onto the hit tangent plane, keeping
+// the aperture sample fixed. Differentiate UVs locally, before wrapping.
+static UvFootprint textureFootprint(const Camera &camera, unsigned width, unsigned height,
+									const Ray &ray, const Collision &hit)
+{
+	const auto n = hit.normal();
+	v3s normal = n, gu, gv;
+	if (auto *mesh = dynamic_cast<TriangleMesh *>(hit.m_geo))
+	{
+		if (hit.m_primitiveId >= mesh->triangles().size()) return {};
+		const auto &t = mesh->triangles()[hit.m_primitiveId];
+		const auto a=t.p2-t.p1, b=t.p3-t.p1;
+		normal = a.cross(b);
+		const scalar area2 = normal.dot(normal);
+		if (!(area2 > 0)) return {};
+		const auto da=b.cross(normal)/area2, db=normal.cross(a)/area2;
+		gu = da*(t.uv2.x()-t.uv1.x()) + db*(t.uv3.x()-t.uv1.x());
+		gv = da*(t.uv2.y()-t.uv1.y()) + db*(t.uv3.y()-t.uv1.y());
+	}
+	else if (auto *sphere = dynamic_cast<Sphere *>(hit.m_geo))
+	{
+		const scalar r = sphere->radius();
+		const scalar h = std::max(1e-12, std::hypot(n.x(),n.z()));
+		gu = v3s(-n.z(),0,n.x())/(2*MU::PI*r*h*h);
+		gv = v3s::constY/(MU::PI*r*h);
+	}
+	else if (auto *cylinder = dynamic_cast<Cylinder *>(hit.m_geo))
+	{
+		const scalar r = cylinder->radius();
+		gu = n.y()==0 ? v3s(-n.z(),0,n.x())/(2*MU::PI*r) : v3s::constX/(2*r);
+		gv = n.y()==0 ? v3s::constY/cylinder->height() : v3s::constZ/(2*r);
+	}
+	else if (auto *grid = dynamic_cast<Grid *>(hit.m_geo))
+	{
+		const scalar x=std::abs(n.x()), y=std::abs(n.y()), z=std::abs(n.z());
+		gu = (x>=y && x>=z ? v3s::constZ : v3s::constX)/grid->voxelWidth();
+		gv = (y>x && y>=z ? v3s::constZ : v3s::constY)/grid->voxelWidth();
+	}
+	else if (hit.m_plane)
+	{
+		gu = (hit.m_plane->pointB()-hit.m_plane->pointA()).unit();
+		gv = n.cross(gu);
+	}
+	else if (!hit.m_geo)
+	{
+		gu = v3s::constX;
+		gv = v3s::constZ;
+	}
+	else return {};
+
+	const auto d = ray.direction();
+	const scalar cosine = normal.dot(d);
+	if (cosine == 0) return {};
+	const auto transform = camera.transform();
+	const scalar k = std::sqrt(.5);
+	const auto forward = transform.transformVector({k,0,k}).unit();
+	const scalar scale = (hit.position()-ray.origin()).dot(forward)/camera.focalLength();
+	auto step = [&](const v3s &axis, scalar aperture, unsigned resolution) {
+		const auto delta = transform.transformVector(axis)*(scale*2*std::tan(aperture*.5)/resolution);
+		const auto p = delta-d*(normal.dot(delta)/cosine);
+		return v2s(gu.dot(p),gv.dot(p));
+	};
+	return {step({k,0,-k},camera.verticalAperture(),width),
+			step(v3s::constY,camera.horizontalAperture(),height)};
+}
+
 Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 							  const Shader &shader, unsigned int bounces,
 							  v3s *shadingNormal, Color *shadingAlbedo)
 {
 	const auto &base = *shader.ggx();
+	UvFootprint footprint;
+	if (shader.textureTaps && bounces == m_rayDepth)
+		footprint = textureFootprint(*m_scene->camera(), m_properties->rx(), m_properties->ry(), ray, col);
 	std::optional<GgxMaterial> mapped;
 	if (shader.roughnessMap)
 	{
 		mapped.emplace(base);
-		mapped->roughness = shader.roughnessMap->sample(col.u(), col.v()).r();
+		mapped->roughness = shader.roughnessMap->sample(col.u(), col.v(), footprint).r();
 	}
 	const auto &material = mapped ? *mapped : base;
 	const Color pigment = shader.albedoMap ?
-		col.color() * shader.albedoMap->sample(col.u(), col.v()) : col.color();
+		col.color() * shader.albedoMap->sample(col.u(), col.v(), footprint) : col.color();
 	// All light proposals and first-hit guides share the same material sample.
 	const scalar curvature = material.hasCurvature() && col.m_geo
 		? col.m_geo->curvatureMask(col, material.curvatureScale) : 0;
@@ -876,7 +948,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 		v3s normalSum(0, 0, 0);
 		const v2s hitCoordinates((id / width) / scalar(height), (id % width) / scalar(width));
 
-		if (m_seeded)
+		if (m_seeded && !m_stableSamples)
 		{
 			MU::seedRand(m_seed, id);
 		}
@@ -886,6 +958,10 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 		scalar weight = 1;
 		for (auto s = 0u; s < budget; s++)
 		{
+			// Keep variable path lengths from shifting subsequent lens,
+			// sky and BSDF draws. Reuse the same streams across poses.
+			if (m_stableSamples)
+				MU::seedRand(m_seed, (std::uint64_t(s) << 32) | id);
 			const auto ray = camera.ray(hitCoordinates, sampler);
 			// What this pixel sees: the traced color, or the visible dome
 			// when the ray misses. The dome sample stays unclamped.

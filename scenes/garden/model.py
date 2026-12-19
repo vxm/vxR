@@ -60,7 +60,7 @@ def timber(height=3.2, pitch=.37, gap=.027):
     pins.save(ROOT / 'pins.ply')
 
 
-def foliage(seed=73, density=1, crown=False):
+def foliage(seed=73, density=1, crown=False, foreground=None):
     # Lay out shoots in projected coordinates on the ground, then lift the
     # vertices along the direction of the sun in Pretoria Gardens at yaw 132.
     rng = Random(seed)
@@ -96,6 +96,11 @@ def foliage(seed=73, density=1, crown=False):
                   (1.1,6,-1.65),(-1,6,-1.14)]
     if crown:
         roots = [(-5,z,a) for z,a in [(-2,.28),(-.6,.2),(1,-.18),(2.7,.2),(4,-.14),(5,.04)]]
+    if foreground is not None:
+        shoot(-1.48,-3.55,4.2,.45,1.65,.014,2)
+        shoot(.91,-3.65,4.35,2.35,1.23,.012,2)
+        mesh.save(foreground)
+        return
     for x,z,a in roots:
         shoot(x,z,rng.uniform(5.2,6.3),a,rng.uniform(3.1,4.1),.046,3)
     mesh.save(ROOT/f'leaves{seed}.ply')
