@@ -91,15 +91,16 @@ def mesh(z):
     return q, np.array(owners), np.array(cuts)
 
 
-def write_scene(name, q, mask):
+def write_scene(name, q, mask, *, out=out, metal='conductor = "copper"',
+                tint="220 95 54", oxide="13 83 66"):
     base = Path('scenes/ms_metals_1.vx').read_text().split('name = "jade"')[0]
     garden = Path('scenes/garden_multiple.vx').read_text()
     scene = base + 'name = "sky"' + garden.split('name = "sky"')[1].split('node\n{\nname = "miniature"')[0]
     scene = scene.replace("2.86 -6.85", "3.96 -6.85").replace("focalLength = 3.35", "focalLength = 2.18")
     scene = scene.replace('../../../HDRI/', '../../../../HDRI/')
     for key, select, shader, color in [
-        ('metal', ~mask, 'conductor = "copper"\n    roughness = 0.32', '220 95 54'),
-        ('oxide', mask, 'roughness = 0.69\n    albedoVariation = 0.3\n    albedoScale = 0.075', '13 83 66')]:
+        ('metal', ~mask, metal+'\n    roughness = 0.32', tint),
+        ('oxide', mask, 'roughness = 0.69\n    albedoVariation = 0.3\n    albedoScale = 0.075', oxide)]:
         vertices = q[select].reshape(-1, 3)
         path = out/f'{name}_{key}.ply'
         with path.open('w') as file:

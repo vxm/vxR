@@ -697,3 +697,19 @@ python3 tools/compare_copper.py
 The procedural reference gives the exterior a full exposure. Recesses receive the fraction remaining after the cut. A two-dimensional embedding per exposure history and a shared 24-unit network learn nine synthetic histories from three depths at 64². Both methods receive cut membership, a fixed moisture field and depth. The test uses familiar histories at an unseen depth and 144² resolution on the same spiral family. It measures approximation of a specified rule. It cannot establish how real copper corrodes or infer the order from geometry alone.
 
 Both methods threshold coverage against identical random numbers per boundary quad, then bake the mesh into copper and oxide groups. Coverage metrics weight each quad equally, including vertical walls. The learned model runs offline in binary64. The renderer uses the same physical shading in every case. Image error includes sampling noise. Compare the learned field against the synthetic reference before interpreting image differences.
+
+### Copper history transfer to bronze and brass
+
+Run the copper generator above once to save the decoder. These commands keep its weights and embedding table frozen. Use a fresh output directory under `images/alloys`.
+
+```sh
+python3 -B tools/alloy_transfer.py
+python3 -B tools/alloy_transfer.py --anchored
+./build/vxR --queue images/alloys/transfer.queue --threads 16 --res 3840x2160 --accel bvh --quiet
+./build/vxR --queue images/alloys/anchored.queue --threads 16 --res 3840x2160 --accel bvh --quiet
+python3 tools/compare_alloys.py
+```
+
+Open `images/alloys/index.html` for the frames and raw arrays. The model takes no alloy identity. Adding the difference between endpoint codes to the fresh code recovers the original copper weathered code. The resulting coverage is identical across alloys. The calibrated variant adds the decoded change from half exposure to a full per-face procedural half-exposure map for each alloy and clips to [0, 1]. This gives it additional information. Neither variant fits new weights.
+
+The two target curves are synthetic sensitivity tests. Bronze uses the measured conductor and brass uses a chosen Schlick metal tint. Each alloy keeps its own oxide color across all methods. Comparisons share one random threshold per quad within this study. The score is mean absolute RGB difference divided by mean reference RGB on the central 1440 × 1440 pixels, before display mapping or denoising.
