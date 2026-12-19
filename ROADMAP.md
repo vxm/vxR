@@ -16,7 +16,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation | Full-resolution sky distribution and finite shadow-ray limits |
 | GGX | Visible normals, anisotropy, optional multiple scattering, measured copper, bronze and gold Fresnel | Standalone rough glass, mesh UV tangents and anisotropic multiple-scattering compensation |
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grids, studs and cylinders | UV and vertex colors, tangent normal maps, filtering, displacement, subdivision, mesh bevels and contact shading |
-| [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and single scattering under HDR light](README.md#volumetric-fog) | Sparse traversal, interpolation, additional light types and multiple scattering |
+| [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and bounded multiple scattering under HDR light](README.md#volumetric-fog) | Sparse traversal, interpolation, additional light types and convergence studies |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
 | Denoising and color | OIDN albedo and normal guides, filmic display and sRGB | Depth guide evaluation, exposure controls and selectable view transforms |
 | Sampling | Worker scheduling, mesh BVH cache, voxel occupancy skipping, adaptive sampling and roulette inside scattering solids | General path roulette and firefly bias tests |
@@ -135,6 +135,35 @@ Garden Harvest compares Lambert and qualitative Oren–Nayar under identical ill
 **Copper in transition.** Revisit the 8K vessel. Evaluate a continuous, filterable oxidation mask at the surface hit so the patina boundary can cross a triangle. Use the measured conductor for exposed metal and a rough dielectric for weathered areas. Mix complete material responses by coverage. Keep bare copper free of diffuse scattering. Compare close-ups at three distances and a slow focus pull for crawling edges. Treat this as patchy coverage. A translucent oxide film would require a separate layered model.
 
 **Checks.** Integrate the combined response over the hemisphere, test reciprocity and grazing angles, and check the smooth limit against the baseline. Use a white furnace to distinguish expected absorption from energy gain. Compare cosine sampling against numerical integration before adding a specialized sampler. Ensure light and material sampling evaluate the same response and use consistent PDFs.
+
+### Demonstration plan — one garden, changing light
+
+**What should a viewer be able to verify?** A mark on a sculpture stays in place through a camera move, changes appearance when light passes through it and survives a local edit to the scene. Show the same take twice with one requested change. The useful promise to an artist is that everything else stays under their control.
+
+1. **Make the reference shot first.** Start from Garden Antiquities. Move from the copper eagle toward Venus over six seconds. Keep the geometry, exposure and focus marks fixed between takes. Sweep the HDR dome from side light toward backlight. Check framing in 24 evenly spaced previews before committing to 360 frames at 4K. Track a vein on Venus, a highlight crossing the eagle and the moving leaf shadows. Save the camera path, dome rotations, seeds, scene hash and linear RGB64 frames.
+2. **Show a precise revision.** Repeat with one translucent seam widened in object space. Show the two takes in sync and inspect the seam in reflection and at grazing angles. Compare two independent seeds to estimate the noise floor. Allow indirect illumination and reflections to change where physics predicts it. Watch for texture drift, flicker and unrelated changes to the silhouettes.
+3. **Give learned materials one job.** Fit patina on a real copper sample under calibrated light. Reserve one view and one light direction before fitting. Compare a procedural fit and a learned field against the same withheld photographs, then transfer the finish to the eagle. Show the failures alongside the best angle. Advance only if the learned version improves held-out linear RGB error beyond capture uncertainty and stays stable in motion at a recorded cost.
+4. **Add surface image textures.** Today image files feed lighting. Start with an albedo image and a scalar roughness map on a UV-mapped test mesh. Decode color to linear RGB and keep roughness linear. Check UV seams, tile wrapping, mip filtering and grazing angles in motion. For museum scans without UVs, compare object-space triplanar projection against a dedicated unwrap. Add tangent-space normal maps once the tangent basis handles mirrored UVs. Preserve procedural inputs and binary64 shading.
+5. **Test generative diffusion as an authoring tool.** Let an artist sketch a mineral vein or corrosion mask. Generate a fixed set of object-space material maps once, save them with the scene and allow local repainting. Reuse the exact maps for every frame. Compare time to an approved revision against hand-authored maps. Reject baked highlights, inconsistent seams and edits that leak outside the mask.
+
+**Next decision.** Review the reference shot and the one-seam revision before training anything. If the marble fails under backlighting, investigate thickness, optical coefficients and boundary transport first. Keep the copper capture experiment separate from claims about measured marble.
+
+### Embedding experiments
+
+**Lead experiment — what appears when we carve?** Use a single material volume and expose new sections by removing voxels. Compare two operations in reverse order. Weather the copper and then cut it to expose fresh metal. Cut first and then weather it to allow patina inside the recess. The final geometry is identical. Can a learned representation preserve that difference while a marble vein crossing the same cut stays continuous?
+
+Build paired histories from controlled synthetic fields. Keep original coordinates, exposure history and cut time available to both the procedural baseline and learned model. Hold out cut depths and grid resolutions. Compare hidden cross-sections to ground truth, measure vein alignment across matching halves and verify that untouched regions stay stable. Repeat with the history input removed. A single photograph cannot determine a hidden interior uniquely. With real scans, present plausible alternatives and their uncertainty.
+
+**Decision rule.** Show both histories side by side under moving light. Keep the simpler field if it matches the result. A useful embedding should enable a transferable edit or predict held-out structure better at equal storage. Treat the experiments below as optional diagnostic tools.
+
+Keep this track independent of image textures. Use the existing procedural shaders to generate known targets. Save a small bank of named vectors, their source examples, decoder version and the camera and illumination held out for evaluation. Keep artist-proposed concepts in the same test set.
+
+- **What lives in the vector?** Learn 4-, 8- and 16-dimensional material embeddings with a shared decoder. Feed it the vector, object-space coordinates and curvature. Predict bounded coverage, roughness and pigment. Compare with the same number of editable scalar controls. Hold back one combination of wear and roughness to test generalization.
+- **Can a concept travel?** Estimate a direction from clean to weathered across several paired examples. Apply it to a withheld finish on the eagle and then to a second shape. Inspect seven steps including slight extrapolation. Measure whether coverage increases, how much the unworn pigment drifts and whether highlights follow the moving light. Repeat with shuffled pairs as a control.
+- **Can two concepts be edited independently?** Sweep patina and polishing on a 5 × 5 contact sheet. Measure unwanted changes along each axis. Compare global vectors with a spatial field of local embeddings for a masked edit. Test stability under a dolly and changes in scale.
+- **Does language help?** Compare an artist-selected exemplar with text or image embedding retrieval from the same library. Keep the selected vector editable and render it under unseen HDR lighting. Record which concepts fail, including ambiguous prompts. Treat semantic similarity and physical accuracy as separate scores.
+
+Start with saved vectors and an offline decoder. Only integrate inference in the renderer after a repeatable improvement over the procedural controls. Preserve the raw per-channel results and the exact vector for each sample.
 
 ### Neural shaders
 

@@ -8,7 +8,7 @@ An example render with depth of field: [sample image](https://drive.google.com/f
 
 ## What it renders
 
-- **[Volumetric fog](#volumetric-fog).** Bounded homogeneous and discrete-density media with RGB absorption and single scattering from the HDR environment.
+- **[Volumetric fog](#volumetric-fog).** Bounded homogeneous and discrete-density media with RGB absorption and single or multiple scattering from the HDR environment.
 - **Voxel grid.** A uniform grid of active voxels. Resolution and size come from the scene. Without a `fill` attribute the grid builds a ground and a random sprinkle below `y = -0.57`. `fill = "sphere"` builds a ball of voxels around the grid center instead.
 - **Primitives.** Spheres, finite cylinders with both end caps, and planes. A ray starting inside a sphere or cylinder can hit the exit surface.
 - **Environment dome.** `imageNode` supplies the visible background. `lightImageNode` supplies the illumination. `intensity` scales the light only. `lightClamp` caps the brightest channel of a sky sample while preserving its hue. A value of `0` disables the clamp. For a compact sun disk, the clamp applies to the integrated light of the disk.
@@ -200,7 +200,8 @@ active = "true"
 - The optional density file is relative to the scene. Supply exactly X × Y × Z whitespace-separated nonnegative finite values, X varying fastest, then Y, then Z. The first cell touches `boundsMin`. Each cell has constant density. A dense field uses eight bytes per value. It is loaded once before rendering and shared read-only across workers.
 - Extinction is absorption plus scattering. Camera, reflection, refraction, indirect and shadow segments accumulate transmittance through each intersected box. Each covered cell contributes its actual traversed length times its density to a compensated sum. The renderer applies Beer–Lambert attenuation per channel. Solid voxel palettes and the density field are independent.
 - The single-scattering estimator samples a distance by inverting optical depth along the clipped segment. It integrates direct dome illumination with a phase sample and a detected sun-disk sample, including shadow visibility and attenuation toward the sky. The surface and sky beyond the segment keep their transmitted contributions. Overlapping boxes add extinction. They continue through overlapping geometry, so place them according to the intended medium boundaries.
-- This approximation suits thin atmospheric layers. Explicit lamps receive attenuation but do not illuminate the fog directly. A directionless legacy ambient term stays local. There is no repeated volume scattering, sparse density hierarchy, emission or refraction of volume shadow rays through glass.
+- Set `scatterOrders = 8` on a scattering volume to include up to eight scattering events. Accepted integers are 1 (default) through 16. The first sampled medium sets the limit for that chain. Each phase direction gathers direct sky and may continue to another event before the nearest surface. Continuations use Russian roulette with inverse probability weighting. The order limit truncates long paths and can underestimate brightness in thick fog.
+- This approximation suits thin atmospheric layers. Explicit lamps receive attenuation but do not illuminate the fog directly. A directionless legacy ambient term stays local. There is no sparse density hierarchy, emission or refraction of volume shadow rays through glass.
 
 ### Garden Harvest atmosphere study
 
@@ -232,6 +233,15 @@ Measured at 3840 × 2160, 192 samples per pixel, seed 271828, split glass, BVH a
 [Garden Antiquities](scenes/garden_antiquities.vx) replaces the generated foreground pieces with three [credited museum scans](scenes/garden/scan-credits.txt). The scene uses the same low mist, weathered wall and carved terraces. Regenerate the placement with `python3 -B scenes/garden/antiquities.py`, then render [the queue](queues/antiquities.queue) with the same 4K options. [Compare the sculptures](scenes/garden/sampling.html#scans).
 
 The stats counters `volume_segments`, `volume_cells` and `volume_scatter` count clipped integration passes, cell visits and scattering samples. Inverting depth makes an additional integration pass. Complete renders with a fixed seed and worker count are reproducible. Scattering consumes additional random draws, so its individual paths differ from the absorption controls.
+
+### Garden Antiquities multiple scattering
+
+Use the same options for both queues. The second scene only adds `scatterOrders = 8`. [Compare the frames](scenes/garden/sampling.html#multiple) or inspect the raw linear RGB64 arrays in `images/adaptive/{antiquities,multiple}.npy`.
+
+```sh
+./build/vxR --queue queues/antiquities.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+./build/vxR --queue queues/multiple.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+```
 
 ## Render queue
 

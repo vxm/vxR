@@ -44,6 +44,11 @@ Color Scene::transmit(Color energy, const Ray &ray, scalar limit) const
 Color Scene::propagate(const Color &energy, const Ray &ray, scalar limit) const
 {
 	if (!hasVolumes()) return energy;
+	return propagateOrders(energy, ray, limit, 0);
+}
+
+Color Scene::propagateOrders(const Color &energy, const Ray &ray, scalar limit, int remaining) const
+{
 	Color background = energy;
 	RadianceSum air;
 	for (const auto &medium : m_volumes)
@@ -65,11 +70,27 @@ Color Scene::propagate(const Color &energy, const Ray &ray, scalar limit) const
 		const auto point = ray.origin() + direction*distance;
 		// The phase proposal covers the whole sphere, even below the horizon.
 		// Both proposals use the extracted sun radiance inside its disk.
-		auto gather = [&](const v3s &toLight) {
+		auto gather = [&](const v3s &toLight, bool phaseSample) {
 			const Ray shadow(point, toLight, VisionType::kOpaque);
 			Collision blocker;
 			PERF_COUNT(kRayShadow);
-			if (throwRay(shadow, blocker)) return;
+			const bool blocked = throwRay(shadow, blocker);
+			// Only the phase proposal continues. Its PDF cancels the phase
+			// function. A black endpoint excludes the direct sky counted below.
+			const int orders = remaining ? remaining : medium.orders();
+			if (phaseSample && orders > 1)
+			{
+				const scalar keep = std::min(scalar(0.95), std::max(scalar(0.1),
+					std::max(weight.r(), std::max(weight.g(), weight.b()))));
+				if (MU::getRand() < keep)
+				{
+					const scalar end = blocked ? (blocker.position() - point).length()
+						: std::numeric_limits<scalar>::infinity();
+					const Color indirect = propagateOrders(Color::zero, shadow, end, orders - 1);
+					air.add(weight * indirect / keep);
+				}
+			}
+			if (blocked) return;
 			PERF_COUNT(kDomeLookup);
 			const scalar phase = medium.phase(direction.dot(toLight));
 			const scalar solar = sky.hasSun() ?
@@ -80,9 +101,9 @@ Color Scene::propagate(const Color &energy, const Ray &ray, scalar limit) const
 		if (sky.hasSun())
 		{
 			scalar pdf;
-			gather(Mis::sampleSunDisk(sky.sunDirection(), sky.sunSolidAngle(), pdf));
+			gather(Mis::sampleSunDisk(sky.sunDirection(), sky.sunSolidAngle(), pdf), false);
 		}
-		gather(Subsurface::scatter(direction, medium.anisotropy()));
+		gather(Subsurface::scatter(direction, medium.anisotropy()), true);
 	}
 	const auto source = air.value();
 	return background + Color(source.r(), source.g(), source.b(), 0);

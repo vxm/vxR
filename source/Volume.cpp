@@ -73,6 +73,10 @@ Volume Volume::read(const Node &node)
 	Volume volume(vector("boundsMin"), vector("boundsMax"), vector("absorption"), number("density", 1));
 	if (find("scattering") || find("anisotropy"))
 		volume.setScattering(vector("scattering"), number("anisotropy", 0));
+	const scalar orders = number("scatterOrders", 1);
+	if (!(orders >= 1 && orders <= 16 && orders == std::floor(orders)))
+		throw std::invalid_argument("vxVolume scatterOrders must be an integer from 1 to 16");
+	volume.m_orders = static_cast<int>(orders);
 	const auto *file = find("densityFile");
 	if (!file && !find("resolution")) return volume;
 	if (!file || file->valueType != ValueType::kString)

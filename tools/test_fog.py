@@ -82,10 +82,10 @@ active = "true"
 """
 
 
-def render(name, medium="", *, workers=2, invalid=False):
+def render(name, medium="", *, workers=2, invalid=False, samples=2):
     scene = root / f"{name}.vx"
     scene.write_text(fixture + medium)
-    proc = subprocess.run([binary, "-r", "-scene", scene, "--res", "32x24", "--samples", "2",
+    proc = subprocess.run([binary, "-r", "-scene", scene, "--res", "32x24", "--samples", str(samples),
                            "--threads", str(workers), "--seed", "42", "--no-denoise",
                            "--quiet", "--out", scene.with_suffix(".png")],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -146,3 +146,40 @@ with tempfile.TemporaryDirectory(prefix="vxR fog ") as tmp:
     field.write_text("1 1 1 1 1 1 1 -1")
     render("negative_cell", grid, invalid=True)
 print("Volume absorption tests passed")
+
+# In a constant sky, conservative scattering must recover the sky radiance.
+with tempfile.TemporaryDirectory(prefix="vxR furnace ") as tmp:
+    root = Path(tmp)
+    (root / "sky.ppm").write_bytes(b"P6\n16 8\n255\n" + bytes([180])*16*8*3)
+    fixture = fixture.split('name = "matte"')[0] + """name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "sky.ppm"
+    gain = 0
+    gamma = 1
+}
+
+node
+{
+name = "dome"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    intensity = 1
+    radius = 1000
+}
+"""
+    sky = render("sky").mean()
+    assert sky > 0
+    medium = slab("scattering = 0.45 0.45 0.45").replace("0.125 0.25 0.375", "0 0 0")
+    first = render("first", medium)
+    np.testing.assert_array_equal(first, render("explicit", medium.replace("scattering", "scatterOrders = 1\n    scattering")))
+    deep = medium.replace("scattering", "scatterOrders = 12\n    scattering")
+    result = render("deep", deep, samples=64)
+    np.testing.assert_array_equal(result, render("serial", deep, workers=1, samples=64))
+    print("Single and multiple relative to uniform sky", first.mean()/sky, result.mean()/sky)
+    assert first.mean() < 0.95*sky
+    assert abs(result.mean()/sky - 1) < 0.02
+    for value in ("0", "1.5", "17"):
+        render("invalid"+value, slab("scatterOrders = "+value), invalid=True)

@@ -17,6 +17,7 @@ class Volume
 	scalar m_density;
 	v3s m_scattering = v3s::zero;
 	scalar m_g = 0;
+	int m_orders = 1;
 	std::array<int,3> m_size{};
 	std::vector<scalar> m_cells;
 	scalar integrate(const Ray &ray, scalar limit, scalar *target) const;
@@ -24,6 +25,7 @@ class Volume
 public:
 	Volume(v3s low, v3s high, v3s absorption, scalar density = 1);
 	void setScattering(v3s coefficient, scalar g);
+	int orders() const { return m_orders; }
 	bool scatters() const { return m_scattering.dot(m_scattering) > 0; }
 	scalar anisotropy() const { return m_g; }
 	scalar phase(scalar cosine) const;

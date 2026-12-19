@@ -109,6 +109,9 @@ public:
     if (!hasVolumes()) return energy;
     return transmit(energy, ray, limit);
   }
+  private:
+  Color propagateOrders(const Color &energy, const Ray &ray, scalar limit, int remaining) const;
+public:
   // Path segments gather airlight. Shadow connections only lose energy.
   Color propagate(const Color &energy, const Ray &ray,
                   scalar limit = std::numeric_limits<scalar>::infinity()) const;
