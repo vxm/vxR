@@ -847,11 +847,17 @@ void Scene::buildGeometries()
 		}
 
 		auto plyReader = std::make_shared<PLYImporter>(geo);
+		const auto shader = geo->shader();
+		const bool mapped = shader && (shader->albedoMap || shader->roughnessMap);
 		if (plyReader->processPLYFile(path))
 		{
+			if (mapped && !geo->uvsCount())
+				throw std::invalid_argument("Textured mesh needs vertex UVs in " + path);
 			geo->updateBoundingBox();
 			node->bind(geo);
 		}
+		else if (mapped)
+			throw std::invalid_argument("Cannot load textured mesh " + path);
 	}
 }
 
@@ -895,6 +901,8 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 		};
 		if (name == "brdf" && value.valueType == ValueType::kString)
 			model = value.asString();
+		else if (name == "albedoMap" || name == "roughnessMap")
+			hasParameters = true;
 		else if (name == "roughBoundary" || name == "subsurfaceGuides")
 		{
 			if (value.valueType != ValueType::kInt || (value.asInt() != 0 && value.asInt() != 1))
@@ -1061,6 +1069,15 @@ void Scene::buildShaders()
 		if (const auto ggx = readGgx(*node))
 		{
 			shader->setGgx(*ggx);
+			for (const auto &[key, value] : node->attributes())
+			{
+				if (key != "albedoMap" && key != "roughnessMap") continue;
+				if (value.valueType != ValueType::kString || value.asString().empty())
+					throw std::invalid_argument(node->name() + " needs a texture path for " + key);
+				const bool color = key == "albedoMap";
+				(color ? shader->albedoMap : shader->roughnessMap) =
+					std::make_shared<SurfaceTexture>(FileUtils::resolve(value.asString()), color);
+			}
 			node->bind(shader);
 			continue;
 		}

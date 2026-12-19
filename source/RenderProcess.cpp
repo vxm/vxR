@@ -548,12 +548,21 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 							  const Shader &shader, unsigned int bounces,
 							  v3s *shadingNormal, Color *shadingAlbedo)
 {
-	const auto &material = *shader.ggx();
+	const auto &base = *shader.ggx();
+	std::optional<GgxMaterial> mapped;
+	if (shader.roughnessMap)
+	{
+		mapped.emplace(base);
+		mapped->roughness = shader.roughnessMap->sample(col.u(), col.v()).r();
+	}
+	const auto &material = mapped ? *mapped : base;
+	const Color pigment = shader.albedoMap ?
+		col.color() * shader.albedoMap->sample(col.u(), col.v()) : col.color();
 	// All light proposals and first-hit guides share the same material sample.
 	const scalar curvature = material.hasCurvature() && col.m_geo
 		? col.m_geo->curvatureMask(col, material.curvatureScale) : 0;
 	const auto *face = col.m_geo ? col.m_geo->geometricNormal(col) : nullptr;
-	const GgxBrdf brdf(material, col.color(), col.normal(), ray.direction().inverted(),
+	const GgxBrdf brdf(material, pigment, col.normal(), ray.direction().inverted(),
 					   col.position(), col.m_geo, curvature, face);
 	if (shadingAlbedo)
 		*shadingAlbedo = brdf.albedo();
@@ -899,7 +908,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 				{
 					const auto *shader = getShader(seenCol);
 					const auto &ggx = shader->ggx();
-					if (ggx ? ggx->roughness <= 0.25 :
+					if (ggx ? (shader->roughnessMap || ggx->roughness <= 0.25) :
 						(shader->getRefractionCoefficent() > 0 ||
 						 (shader->getReflectionCoefficent() > 0 && shader->getReflectionRadius() <= 0.05)))
 						pilot.markSpecularRisk();

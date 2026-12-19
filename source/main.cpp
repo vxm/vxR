@@ -563,9 +563,9 @@ public:
 		signature = key.str();
 	}
 
-	void densityDependency(const std::string &path)
+	void assetDependency(const std::string &path, const std::string &kind)
 	{
-		signature += " density-v1 " + std::to_string(PerfStats::fnv1aFile(path));
+		signature += " " + kind + "-v1 " + std::to_string(PerfStats::fnv1aFile(path));
 	}
 
 	bool begin(const std::string &unit)
@@ -662,7 +662,22 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 		for (const auto &volume : sceneParser->getNodesByType("vxVolume"))
 			for (const auto &[key,value] : volume->attributes())
 				if (key == "densityFile" && value.valueType == ValueType::kString)
-					checkpoint->densityDependency(FileUtils::resolve(value.asString()));
+					checkpoint->assetDependency(FileUtils::resolve(value.asString()), "density");
+
+	if (checkpoint)
+	{
+		bool textured = false;
+		for (const auto &shader : sceneParser->getNodesByType("vxShader"))
+			for (const auto &[key,value] : shader->attributes())
+				if ((key == "albedoMap" || key == "roughnessMap") && value.valueType == ValueType::kString)
+				{
+					textured = true;
+					checkpoint->assetDependency(FileUtils::resolve(value.asString()), key);
+				}
+		if (textured)
+			for (const auto &mesh : sceneParser->getNodesByType("vxGeometry"))
+				checkpoint->assetDependency(FileUtils::resolve(mesh->getString("filePath")), "mesh");
+	}
 
 	// Stateful animations must replay earlier simulation steps. Dolly poses
 	// are absolute, so each dolly frame can be checkpointed independently.

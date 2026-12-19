@@ -60,8 +60,7 @@ int Plane::throwRay(const Ray &ray, Collision &collide) const
 		{
 			collide.setNormal(v3s::constY);
 			collide.setPosition(p + ray.origin());
-			collide.setU((scalar)0.5);
-			collide.setV((scalar)0.5);
+			collide.setUV({collide.position().x(), collide.position().z()});
 			collide.setColor(m_color);
 			collide.m_shader = m_shader;
 			collide.setValid(true);
@@ -76,8 +75,9 @@ int Plane::throwRay(const Ray &ray, Collision &collide) const
 		{
 			collide.setNormal(n);
 			collide.setPosition(p + ray.origin());
-			collide.setU((scalar)0.5);
-			collide.setV((scalar)0.5);
+			const auto axis = (m_pointB - m_pointA).unit();
+			const auto local = collide.position() - m_pointA;
+			collide.setUV({local.dot(axis), local.dot(n.cross(axis))});
 			collide.setColor(m_color);
 			collide.m_shader = m_shader;
 			collide.setValid(true);

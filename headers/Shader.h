@@ -10,6 +10,7 @@
 #include "CirclesMap.h"
 #include "Collision.h"
 #include "Ggx.h"
+#include "SurfaceTexture.h"
 #include "Light.h"
 #include "Vector.h"
 
@@ -64,6 +65,7 @@ public:
 	/// \brief vxShader
 	///
 	Shader();
+	std::shared_ptr<const SurfaceTexture> albedoMap, roughnessMap;
 	const std::optional<GgxMaterial> &ggx() const { return m_ggx; }
 	void setGgx(const GgxMaterial &material) { m_ggx = material; }
 	Color getLightLoop(const Ray &ray, const Collision &collision,

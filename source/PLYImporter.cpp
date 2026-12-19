@@ -19,10 +19,15 @@ bool PLYImporter::processPLYFile(const std::string &fileName, TriangleMesh::Use 
 
 	std::ifstream iFile(fileName);
 	std::string line;
+	auto nextLine = [&]() {
+		if (!std::getline(iFile, line)) return false;
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		return true;
+	};
 
 	m_geo->clear();
 	// Not optional lines.
-	std::getline(iFile, line);
+	nextLine();
 	if (line != "ply")
 	{
 		std::cerr << "PLY: File " << fileName << " doesn't contain ply info"
@@ -31,23 +36,18 @@ bool PLYImporter::processPLYFile(const std::string &fileName, TriangleMesh::Use 
 	}
 
 	// checking if ASCII
-	std::getline(iFile, line);
+	nextLine();
 	if (line != "format ascii 1.0")
 	{
 		std::cerr << "PLY: File " << fileName << " is not ASCII" << std::endl;
 		return false;
 	}
 
-	// optional lines
-
-	// comments.
-	std::getline(iFile, line);
-	std::cout << "PLY: File Comments:: '" << line.substr(8) << "'" << std::endl;
-
-	// element vertex.
-	std::getline(iFile, line);
+	// Comments and object information are optional.
+	while (nextLine() &&
+		   (line.rfind("comment", 0) == 0 || line.rfind("obj_info", 0) == 0)) {}
 	auto vertexAmountTok = StringUtils::tokenizeSpace(line);
-	if (vertexAmountTok.size() != 3)
+	if (vertexAmountTok.size() != 3 || vertexAmountTok[0] != "element" || vertexAmountTok[1] != "vertex")
 	{
 		std::cerr << "PLY: vertex count is unexpected:: '" << line << "'"
 				  << std::endl;
@@ -58,29 +58,31 @@ bool PLYImporter::processPLYFile(const std::string &fileName, TriangleMesh::Use 
 	std::cout << "PLY: Num vertex: " << numVertex << std::endl;
 	unsigned int nFaces{0u};
 
-	std::map<std::string, std::string> properties;
+	std::map<std::string, size_t> properties;
+	bool vertices = true;
 	// reading properties.
 	do
 	{
-		std::getline(iFile, line);
+		if (!nextLine()) return false;
 
 		auto &&lineTokens = StringUtils::tokenizeSpace(line);
 		const auto ts = lineTokens.size();
 
 		if (ts > 1)
 		{
-			if (lineTokens[0] == "property" && lineTokens[1] != "list")
+			if (vertices && lineTokens[0] == "property" && lineTokens[1] != "list")
 			{
 				// Needs to be three but not in case is a list.
 				if (ts != 3)
 				{
 					std::cerr << "Property description is not correct." << std::endl;
+					return false;
 				}
 
-				std::cout << "PLY: paramter: " << lineTokens[2] << " of type, "
+				std::cout << "PLY: parameter: " << lineTokens[2] << " of type, "
 						  << lineTokens[1] << std::endl;
 
-				properties[lineTokens[2]] = lineTokens[1];
+				properties.emplace(lineTokens[2], properties.size());
 			}
 		}
 
@@ -88,6 +90,7 @@ bool PLYImporter::processPLYFile(const std::string &fileName, TriangleMesh::Use 
 		// another block face of properties
 		if (ts == 3 && lineTokens[0] == "element" && lineTokens[1] == "face")
 		{
+			vertices = false;
 			nFaces = std::stoi(lineTokens[2]);
 			std::cout << "PLY: num faces: " << nFaces << std::endl;
 		}
@@ -97,123 +100,52 @@ bool PLYImporter::processPLYFile(const std::string &fileName, TriangleMesh::Use 
 
 	std::cout << "Reading vertex data" << std::endl;
 
-	// Reading vertex data.
-	unsigned int k{0};
-	while (std::getline(iFile, line) && k < numVertex)
+	const auto missing = properties.size();
+	auto index = [&](const char *name) {
+		const auto it = properties.find(name);
+		return it == properties.end() ? missing : it->second;
+	};
+	const auto x = index("x"), y = index("y"), z = index("z");
+	const auto nx = index("nx"), ny = index("ny"), nz = index("nz");
+	if (x == missing || y == missing || z == missing) return false;
+	auto u = index("u"), v = index("v");
+	if (u == missing && v == missing) { u = index("s"); v = index("t"); }
+	if (u == missing && v == missing) { u = index("texture_u"); v = index("texture_v"); }
+	if ((u == missing) != (v == missing))
+		throw std::invalid_argument("Incomplete UV pair in " + fileName);
+	for (size_t k = 0; k < numVertex; ++k)
 	{
-		auto &&vts = StringUtils::tokenizeSpace(line);
-		if (vts.size() != properties.size())
-		{
-			std::cerr << "PLY: Line " << k << " could not be parsed as xyx scalar"
-					  << std::endl;
-			return false;
-		}
-		else
-		{
-			scalar x, y, z;
-			switch (properties.size())
-			{
-			case 3:
-				x = std::stod(vts[0]);
-				y = std::stod(vts[1]);
-				z = std::stod(vts[2]);
-				m_geo->addVertexTransformed({x, y, z});
-				m_geo->addUV({.5, .5});
-				break;
-			case 5:
-				// xyz plus unused channels, such as confidence and intensity.
-				x = std::stod(vts[0]);
-				y = std::stod(vts[1]);
-				z = std::stod(vts[2]);
-				m_geo->addVertexTransformed({x, y, z});
-				m_geo->addUV({.5, .5});
-				break;
-			case 6:
-				x = std::stod(vts[0]);
-				y = std::stod(vts[1]);
-				z = std::stod(vts[2]);
-				m_geo->addVertexTransformed({x, y, z});
-				x = std::stod(vts[3]);
-				y = std::stod(vts[4]);
-				z = std::stod(vts[5]);
-				m_geo->addVertexNormalTransformed({x, y, z});
-				x = MU::getRand();
-				y = MU::getRand();
-				m_geo->addUV({x, y});
-				break;
-			case 8:
-				x = std::stod(vts[0]);
-				y = std::stod(vts[1]);
-				z = std::stod(vts[2]);
-				m_geo->addVertexTransformed({x, y, z});
-				x = std::stod(vts[3]);
-				y = std::stod(vts[4]);
-				z = std::stod(vts[5]);
-				m_geo->addVertexNormalTransformed({x, y, z});
-				x = std::stod(vts[6]);
-				y = std::stod(vts[7]);
-				m_geo->addUV({x, y});
-				break;
-			default:
-				break;
-			}
-
-			if (x > 10.0)
-			{
-				std::cout << "big x value " << x << std::endl;
-			}
-		}
-
-		k++;
+		if (!nextLine()) return false;
+		auto values = StringUtils::tokenizeSpace(line);
+		if (values.size() != missing) return false;
+		auto read = [&](size_t i) {
+			const scalar value = std::stod(values[i]);
+			if (!std::isfinite(value)) throw std::invalid_argument("Invalid vertex in " + fileName);
+			return value;
+		};
+		m_geo->addVertexTransformed({read(x), read(y), read(z)});
+		if (nx != missing && ny != missing && nz != missing)
+			m_geo->addVertexNormalTransformed({read(nx), read(ny), read(nz)});
+		if (u != missing) m_geo->addUV({read(u), read(v)});
 	}
-
-	std::cout << "Reading face data" << std::endl;
-
-	auto capturedFaces{0};
-	// reading properties.
-	do
+	for (unsigned int k = 0; k < nFaces; ++k)
 	{
-		auto lineTokens = StringUtils::tokenizeSpace(line);
-		if (lineTokens.size() == 4 && lineTokens[0] == "3"s)
-		{
-			unsigned long a = std::stoul(lineTokens[1]);
-			unsigned long b = std::stoul(lineTokens[2]);
-			unsigned long c = std::stoul(lineTokens[3]);
-
-			auto &newTri = m_geo->addTriangle(a, b, c);
-			newTri.computeArea();
-
-			if (newTri.area() > 1.0)
-			{
-				std::cout << "big area " << newTri.area() << std::endl;
-			}
-
-			capturedFaces++;
-		}
-
-		if (lineTokens.size() == 5 && lineTokens[0] == "4"s)
-		{
-			std::cout << "Quads are not allowed right now." << std::endl;
-
-			unsigned long a = std::stoul(lineTokens[1]);
-			unsigned long b = std::stoul(lineTokens[2]);
-			unsigned long c = std::stoul(lineTokens[3]);
-			unsigned long d = std::stoul(lineTokens[4]);
-
-			auto &newTriA = m_geo->addTriangle(a, b, c);
-			newTriA.computeArea();
-
-			auto &newTriB = m_geo->addTriangle(d, a, c);
-			newTriB.computeArea();
-
-			capturedFaces += 2;
-		}
-
-		if (lineTokens.size() > 5)
-		{
-			std::cerr << "N-polygons are not added to geometry" << std::endl;
-		}
-	} while (std::getline(iFile, line));
+		if (!nextLine()) return false;
+		const auto tokens = StringUtils::tokenizeSpace(line);
+		if (tokens.empty()) return false;
+		const bool quad = tokens[0] == "4";
+		if ((!quad && tokens[0] != "3") || tokens.size() != (quad ? 5u : 4u))
+			throw std::invalid_argument("Expected triangle or quad indices in " + fileName);
+		auto vertex = [&](size_t i) {
+			const auto id = std::stoul(tokens[i]);
+			if (id >= numVertex) throw std::invalid_argument("Invalid vertex index in " + fileName);
+			return id;
+		};
+		const auto a = vertex(1), b = vertex(2), c = vertex(3);
+		m_geo->addTriangle(a, b, c).computeArea();
+		if (quad) m_geo->addTriangle(vertex(4), a, c).computeArea();
+	}
+	if (!m_geo->triangleCount()) return false;
 
 	std::cout << "PLY: file "s << fileName << " :: '"s << m_geo->vertexCount()
 			  << "' vertices "s

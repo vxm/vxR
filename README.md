@@ -533,6 +533,36 @@ The shader uses the complex refractive index at each wavelength to compute unpol
 
 For a color comparison replace each `conductor` line in the example with `metallic = 1`. That uses the RGB tints saved on the geometry. To isolate the angular difference from Schlick, also set each RGB tint to the corresponding [normal-incidence reflectance](data/spectra/README.md#from-a-spectrum-to-a-ggx-reflection) multiplied by 256. Keep the same seed, lighting, samples and camera.
 
+### UV texture mapping
+
+On a GGX shader, supply either or both paths relative to the scene file.
+
+```
+node
+{
+name = "ceramic"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    albedoMap = "pigment.png"
+    roughnessMap = "glaze.png"
+}
+```
+
+- ASCII PLY meshes use named vertex properties `u v`, `s t` or `texture_u texture_v`. Duplicate vertices along a seam so each side has its own UVs. Use triangle or quad index lists. Per-face UV lists and automatic unwrapping are unsupported. Smooth normals can span split vertices. UVs are interpolated independently inside each triangle.
+- Spheres use longitude and latitude. Cylinders use their built-in side and cap coordinates. A horizontal plane uses world X and Z, one repeat per world unit. On a free plane the A–B direction defines U.
+- UV (0, 0) is the lower left. Bilinear sampling repeats across both axes. PNG, JPEG and PPM pigment is decoded from sRGB before filtering. EXR is linear. Albedo multiplies the object's base color, so use white for an untinted result. A measured conductor retains its measured reflection.
+- Roughness uses the linear red channel and replaces the shader's base roughness before procedural variation. Alpha is ignored. Samples are clamped to [0, 1], stored and filtered in binary64. Mipmaps, anisotropic texture filtering and tangent-space normal maps remain pending. Fine patterns may shimmer when distant.
+- Queue resume checks map contents and, for textured jobs, PLY contents.
+
+Run the small tests with NumPy and generate a three-frame ceramic study with the Pretoria Gardens HDR in the same location as Garden Antiquities.
+
+```sh
+python3 tools/test_uv.py
+python3 tools/uv_study.py
+./build/vxR --queue images/uv/study.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+```
+
 ### Procedural roughness
 
 Run the [copper and glazed ceramic example](scenes/ggx_roughness.vx) with the bundled environment map. For a matching uniform render, set both `roughnessVariation` values to zero and use the same render seed.

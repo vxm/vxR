@@ -1,4 +1,5 @@
 #include "Image.h"
+#include "SurfaceTexture.h"
 #include "CompensatedSum.h"
 #include "stb_image.h"
 #include "tinyexr.h"
@@ -256,3 +257,62 @@ Color Image::compute(const Collision &collision) const
 std::string Image::path() const { return m_path; }
 
 void Image::setPath(const std::string &path) { m_path = path; }
+
+
+SurfaceTexture::SurfaceTexture(const std::string &path, bool albedo)
+	: channels(albedo ? 3 : 1)
+{
+	auto store = [&](const auto *src, scalar scale, bool srgb) {
+		const size_t count = size_t(width) * height;
+		pixels.resize(count * channels);
+		for (size_t i = 0; i < count; ++i)
+			for (int k = 0; k < channels; ++k)
+			{
+				scalar x = src[4*i+k] / scale;
+				if (!std::isfinite(x))
+					throw std::invalid_argument("Nonfinite texture sample in " + path);
+				if (srgb)
+					x = x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4);
+				pixels[i*channels+k] = std::clamp(x, 0.0, 1.0);
+			}
+	};
+	if (hasExtension(path, ".exr"))
+	{
+		ImageData data;
+		ImagePropertiesHandle prop;
+		if (!loadExr(path, data, prop))
+			throw std::invalid_argument("Cannot load texture " + path);
+		width = prop->rx();
+		height = prop->ry();
+		store(data.m_hdr.data(), 1, false);
+	}
+	else
+	{
+		int components;
+		std::unique_ptr<stbi_us, decltype(&stbi_image_free)> image(
+			stbi_load_16(path.c_str(), &width, &height, &components, 4), stbi_image_free);
+		if (!image)
+			throw std::invalid_argument("Cannot load texture " + path);
+		store(image.get(), 65535, albedo);
+	}
+}
+
+Color SurfaceTexture::sample(scalar u, scalar v) const
+{
+	if (!std::isfinite(u) || !std::isfinite(v)) return Color::zero;
+	// Bottom-left UV origin. Repeat across seams, including negative tiles.
+	const scalar x = (u - std::floor(u)) * width - 0.5;
+	const scalar y = (1 - (v - std::floor(v))) * height - 0.5;
+	const int i = int(std::floor(x)), j = int(std::floor(y));
+	const int x0 = i < 0 ? width-1 : i, x1 = (i+1)%width;
+	const int y0 = j < 0 ? height-1 : j, y1 = (j+1)%height;
+	auto channel = [&](int k) {
+		auto row = [&](int r) {
+			const auto *p = pixels.data() + size_t(r)*width*channels + k;
+			return p[x0*channels]*(1-(x-i)) + p[x1*channels]*(x-i);
+		};
+		return row(y0)*(1-(y-j)) + row(y1)*(y-j);
+	};
+	const scalar red = channel(0);
+	return channels == 1 ? Color(red, red, red, 1) : Color(red, channel(1), channel(2), 1);
+}

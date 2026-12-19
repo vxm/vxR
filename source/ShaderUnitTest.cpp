@@ -958,6 +958,8 @@ void testSmoothNormals()
 							  v3s::constX, v3s::zero, v3s::constZ,
 							  v3s::zero, v3s::constMinusY, v3s::constMinusZ})
 			mesh.addVertexTransformed(p);
+		for (unsigned i = 0; i < 9; ++i)
+			mesh.addUV({scalar(i == 1), scalar(i == 2)*2});
 		for (unsigned i = 0; i < 9; i += 3)
 			mesh.addTriangle(i, i + 1, i + 2).computeArea();
 		mesh.close();
@@ -968,6 +970,8 @@ void testSmoothNormals()
 			fail("missed a triangle at a smooth fold");
 			continue;
 		}
+		if (std::abs(hit.u() - 0.25) > 1e-12 || std::abs(hit.v() - 0.5) > 1e-12)
+			fail("UV interpolation across a smooth fold");
 		const auto w = 0.75 / std::sqrt(2.0);
 		const auto expected = angle >= 90 ? v3s(0, w, 0.25 + w).unit() : v3s::constZ;
 		const auto *face = mesh.geometricNormal(hit);
