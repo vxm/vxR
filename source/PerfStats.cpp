@@ -39,7 +39,8 @@ const char *const kStatNames[kNumStats] = {
 	"grid_voxel_steps",    "grid_voxel_box_tests", "grid_skips_l1",
 	"grid_skips_l2",       	"mesh_casts",
 	"mesh_bucket_lookups", "mesh_bvh_node_visits", "dome_lookups",
-	"ray_refraction",      "ray_sss",         "ray_glow"};
+	"ray_refraction",      "ray_sss",         "ray_glow",
+	"volume_segments", "volume_cells", "volume_scatter"};
 
 const char *const kPhaseNames[kNumPhases] = {
 	"scene_parse",    "scene_build",  "accel_build", "render_wall",
@@ -472,9 +473,10 @@ std::vector<std::string> PerfStats::validate(const PerfRunInfo &info)
 	return bad;
 }
 
-std::uint64_t PerfStats::fnv1a64(const void *data, std::size_t size)
+static constexpr std::uint64_t hashBasis = 1469598103934665603ull;
+
+static std::uint64_t extendHash(std::uint64_t h, const void *data, std::size_t size)
 {
-	std::uint64_t h = 1469598103934665603ull;
 	const auto *p = static_cast<const unsigned char *>(data);
 	for (std::size_t i = 0; i < size; i++)
 	{
@@ -484,16 +486,24 @@ std::uint64_t PerfStats::fnv1a64(const void *data, std::size_t size)
 	return h;
 }
 
+std::uint64_t PerfStats::fnv1a64(const void *data, std::size_t size)
+{
+	return extendHash(hashBasis, data, size);
+}
+
 std::uint64_t PerfStats::fnv1aFile(const std::string &path, std::uint64_t *bytes)
 {
+	// Density grids can be much larger than the scene description.
 	std::ifstream in(path, std::ios::binary);
-	std::string content((std::istreambuf_iterator<char>(in)),
-						std::istreambuf_iterator<char>());
-	if (bytes)
+	char block[32768];
+	std::uint64_t hash = hashBasis, length = 0;
+	while (in.read(block, sizeof block) || in.gcount())
 	{
-		*bytes = content.size();
+		hash = extendHash(hash, block, in.gcount());
+		length += in.gcount();
 	}
-	return fnv1a64(content.data(), content.size());
+	if (bytes) *bytes = length;
+	return hash;
 }
 
 void PerfStats::printSummary(std::ostream &os, const PerfRunInfo &info)

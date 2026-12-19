@@ -326,6 +326,9 @@ public:
 		std::vector<int> layerPalette;
 		int palette = 21;
 		int rimPalette = 4;
+		scalar noiseRelief = 0;
+		bool positive = false;
+		bool subtract = false;
 	};
 	void addFractal(const Fractal &shape);
 	///
@@ -606,6 +609,8 @@ public:
 				  scalar mouthRadius, scalar skylightRadius,
 				  unsigned char colorIndex, scalar floorY = -1.0e20);
 	void fillColumns();
+	/// Remove solids without a face-connected path to local y = 0.
+	void keepGrounded();
 	/// Highest exposed surface under the footprint that sits near nearY,
 	/// including the stud. False when nothing qualifies.
 	bool floorUnder(scalar minX, scalar maxX, scalar minZ, scalar maxZ,

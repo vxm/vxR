@@ -563,6 +563,11 @@ public:
 		signature = key.str();
 	}
 
+	void densityDependency(const std::string &path)
+	{
+		signature += " density-v1 " + std::to_string(PerfStats::fnv1aFile(path));
+	}
+
 	bool begin(const std::string &unit)
 	{
 		record = prefix.string() + "." + unit;
@@ -652,6 +657,12 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 		std::cerr << "Dolly needs --out and a valid frame range. --resume requires a dolly EXR, which does not support display stats.\n";
 		return 1;
 	}
+
+	if (checkpoint)
+		for (const auto &volume : sceneParser->getNodesByType("vxVolume"))
+			for (const auto &[key,value] : volume->attributes())
+				if (key == "densityFile" && value.valueType == ValueType::kString)
+					checkpoint->densityDependency(FileUtils::resolve(value.asString()));
 
 	// Stateful animations must replay earlier simulation steps. Dolly poses
 	// are absolute, so each dolly frame can be checkpointed independently.

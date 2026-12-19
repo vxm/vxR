@@ -297,6 +297,54 @@ void testRenderWorkers(unsigned width, unsigned height, bool adaptive = false)
 	}
 }
 
+void testFogTransport()
+{
+	struct Background : Image
+	{
+		Background() : Image("") {}
+		Color compute(const Collision &) const override { return Color(1); }
+	};
+	struct MistScene : Scene
+	{
+		MistScene(const ImagePropertiesHandle &props) : Scene(props)
+		{
+			setCamera(std::make_shared<Camera>(props));
+			auto white = std::make_shared<Background>();
+			m_domes.push_back(std::make_shared<Dome>(white));
+			m_domes.front()->setLightImage(white);
+			m_volumes.emplace_back(v3s(-100,-100,-100), v3s(100,100,100), v3s::zero);
+			m_volumes.back().setGrid({2,2,2}, {1,1,1,1,1,1,1,1});
+			m_volumes.back().setScattering({.003,.003,.003}, .55);
+		}
+	};
+	auto props = std::make_shared<ImageProperties>(10, 4);
+	MistScene scene(props);
+	const Ray ray(v3s::zero, v3s::constX);
+	const auto direct = scene.attenuate(Color(1), ray);
+	const auto combined = scene.propagate(Color(1), ray);
+	// Uniform lighting with positive attenuation along every light ray.
+	if (!near(direct.r(), std::exp(-.3)) || !(combined.r() > direct.r() && combined.r() < 1))
+		fail("fog source must include light-side attenuation");
+
+	vxCompute::RenderProcess renderer(props, 8);
+	renderer.setScene(&scene);
+	renderer.setSeed(8941);
+	renderer.setMis(false);
+	renderer.setDenoise(false);
+	std::string serial;
+	for (unsigned workers : {1u, 4u})
+	{
+		renderer.setNMaxThreads(workers);
+		std::ostringstream out;
+		if (renderer.execute() != Status::code::kSuccess || !renderer.writeLinearNpy(out))
+			fail("fog worker render failed");
+		if (workers == 1)
+			serial = out.str();
+		else if (out.str() != serial)
+			fail("worker count changed single scattering");
+	}
+}
+
 void testMedium()
 {
 	MU::seedRand(1249, 6);
@@ -1262,6 +1310,7 @@ int ShaderUnitTest::run()
 	testGgx();
 	testSubsurface();
 	testRoughBoundary();
+	testFogTransport();
 	testMedium();
 	testConductors();
 	testGgxRoughness();

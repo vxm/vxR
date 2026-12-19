@@ -1,0 +1,4 @@
+# Garden Harvest, fixed 192 spp. Reuse adaptive/oren as the clear control.
+# From the repo root use --res 3840x2160 --threads 16 --accel bvh --quiet.
+scenes/garden_fog_uniform.vx --split-glass --seed 271828 --samples 192 --out adaptive/fog_uniform.png --stats-out images/adaptive/fog_uniform.json
+scenes/garden_fog_grid.vx --split-glass --seed 271828 --samples 192 --out adaptive/fog_grid.png --stats-out images/adaptive/fog_grid.json

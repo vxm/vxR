@@ -1,0 +1,4 @@
+# From the repo root use --res 3840x2160 --threads 16 --accel bvh --quiet.
+scenes/garden_fog_tide.vx --split-glass --seed 271828 --samples 192 --out adaptive/fog_tide.png --stats-out images/adaptive/fog_tide.json
+scenes/garden_fog_mist.vx --split-glass --seed 271828 --samples 192 --out adaptive/fog_mist.png --stats-out images/adaptive/fog_mist.json
+scenes/garden_fog_bank.vx --split-glass --seed 271828 --samples 192 --out adaptive/fog_bank.png --stats-out images/adaptive/fog_bank.json

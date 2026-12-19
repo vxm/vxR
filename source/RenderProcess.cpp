@@ -304,13 +304,15 @@ Color RenderProcess::computeGI(const Ray &ray, const Collision &col,
 
 	PERF_COUNT(kRayGI);
 	auto sh = getShader(col);
-	const Color seen = computeEnergyAndColor(giRay, nextRound, bounces) *
+	const Color seen = computeEnergyAndColor(giRay, nextRound, bounces, nullptr, nullptr, true) *
 					   sh->getGiColorMultiplier();
 	// A miss is the dome. Weight it against the light samples. A geometry hit
 	// is indirect light; the light pdf of that direction is not applied.
-	if (weightDome && !nextRound.isValid())
+	if (!nextRound.isValid())
 	{
-		return weightDomeSample(n, giRay.direction(), seen);
+		// Only the endpoint radiance competes with dome light sampling.
+		const auto endpoint = weightDome ? weightDomeSample(n, giRay.direction(), seen) : seen;
+		return m_scene->propagate(endpoint, giRay);
 	}
 	return seen;
 }
@@ -408,7 +410,7 @@ Color RenderProcess::computeSubsurface(const Ray &ray, const Collision &col,
 
 Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 										   unsigned int bounces, v3s *shadingNormal,
-										   Color *shadingAlbedo)
+										   Color *shadingAlbedo, bool deferMiss)
 {
 	m_scene->throwRay(ray, col);
 
@@ -421,13 +423,13 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 	{
 		if (m_scene->domeComputeLight(ray, col))
 		{
-			return col.color();
+			return deferMiss ? col.color() : m_scene->propagate(col.color(), ray);
 		}
 
 		return Color::zero;
 	}
 
-	return shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo);
+	return m_scene->propagateHit(shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo), ray, col);
 }
 
 Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
@@ -644,12 +646,12 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		const Ray next(brdf.rayOrigin(col.position()), *transmitted, VisionType::kOpaque);
 		Collision hit;
 		if (m_scene->throwRay(next, hit))
-			return bounces ? shadeHit(next, hit, bounces - 1) : Color::zero;
+			return m_scene->propagateHit(bounces ? shadeHit(next, hit, bounces - 1) : Color::zero, next, hit);
 		const auto sky = m_scene->dome();
 		if (!sky)
 			return Color::zero;
-		return sky->sunPdf(*transmitted, brdf.normal()) > 0 ?
-			sky->sunDiskRadiance() : sky->lightRadiance(*transmitted);
+		return m_scene->propagate(sky->sunPdf(*transmitted, brdf.normal()) > 0 ?
+			sky->sunDiskRadiance() : sky->lightRadiance(*transmitted), next);
 	}
 	RadianceSum result;
 	result.add(shader.getLightLoop(ray, col, &brdf));
@@ -694,14 +696,20 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		if (m_scene->throwRay(next, hit))
 		{
 			if (!continuation)
+			{
+				// The last BRDF sample still sees air up to the blocker.
+				// Blocked light proposals never estimate this contribution.
+				if (path != Path::shadow && m_scene->hasScattering())
+					return m_scene->propagateHit(Color::zero, next, hit) * e.projected / e.pdf;
 				return Color::zero;
+			}
 			// The cone estimator integrates only paths whose first hit is the
 			// chosen glass. Blockers retain their full BRDF weight.
 			const bool onGlass = target && hit.m_geo == target;
 			if (path == Path::caustic && !onGlass)
 				return Color::zero;
 			const scalar density = e.pdf + (onGlass ? cone.pdf(dir) + manifold.pdf(dir) : 0);
-			return shadeHit(next, hit, bounces - 1) * e.projected / density;
+			return m_scene->propagateHit(shadeHit(next, hit, bounces - 1), next, hit) * e.projected / density;
 		}
 		if (!dome || path == Path::caustic)
 			return Color::zero;
@@ -712,7 +720,7 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		const scalar sunPdf = dome->sunPdf(dir, n);
 		const scalar lightPdf = m_mis ? sunPdf + dome->skyPdf(dir, n) : 0;
 		const Color le = sunPdf > 0 ? dome->sunDiskRadiance() : dome->lightRadiance(dir);
-		return le * e.projected / (e.pdf + lightPdf);
+		return m_scene->propagate(le, next) * e.projected / (e.pdf + lightPdf);
 	};
 
 	if (m_mis && dome)
@@ -819,7 +827,7 @@ Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
 	// Lambert f = kd/π. kd is the surface color, applied by the caller.
 	// Le * f * cos / pdf * w = kd * Le * (cos/π) / pdf * w.
 	const scalar scale = (cosTheta / MU::PI) * w / pdfUsed;
-	return le * scale;
+	return m_scene->attenuate(le * scale, shadow);
 }
 
 Color RenderProcess::weightDomeSample(const v3s &normal, const v3s &dir,
@@ -878,11 +886,11 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 				Color raw;
 				const Color energy = computeEnergyAndColor(in, seenCol, m_rayDepth,
 														   guides ? &n : nullptr,
-														   guides ? &raw : nullptr);
+														   guides ? &raw : nullptr, true);
 				if (!seenCol.isValid())
 				{
 					m_scene->domeThrowRay(in, seenCol);
-					return seenCol.color();
+					return m_scene->propagate(seenCol.color(), in);
 				}
 				// A direct view of glass or a narrow glossy lobe can look
 				// quiet until a rare path connects to the sun. Guard even

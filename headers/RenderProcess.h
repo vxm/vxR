@@ -257,7 +257,7 @@ public:
 	///
 	Color computeEnergyAndColor(const Ray &ray, Collision &col,
 								unsigned int bounces, v3s *shadingNormal = nullptr,
-								Color *shadingAlbedo = nullptr);
+								Color *shadingAlbedo = nullptr, bool deferMiss = false);
 	///
 	/// \brief computeReflection
 	/// \param iter

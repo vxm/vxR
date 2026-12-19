@@ -1,0 +1,1704 @@
+#vxR scene
+#format ascii 1.0
+# Garden Court | vxR
+# Use --accel bvh --seed 271828. The camera uses a 16 by 9 gate.
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 1
+    step = 1
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 3840 2160
+    pixelSamples = 192
+    rayDepth = 4
+    giMultiplier = 1
+    numThreads = -1
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.669113772 -0.0632631399 0.7404623794 0 -0.0047023122 0.995989734 0.0893439309 0 -0.7431451059 -0.0632631399 0.6661329648 0 0.55 1.66 -10.45 1]
+    focusDistance = 10.1883757292
+    thinLens = 1
+    lensSize = 0.016
+    horizontalAperture = 1.2332671535
+    verticalAperture = 1.8
+    focalLength = 2.96
+    pixelRadius = 1
+}
+
+node
+{
+name = "stoneware"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.52
+    roughnessVariation = 0.09
+    roughnessScale = 0.012
+    bumpStrength = 0.025
+    bumpScale = 0.005
+    albedoVariation = 0.17
+    albedoScale = 0.035
+    curvatureStrength = 0.34
+    curvatureScale = 0.011
+    edgeColor = 157 140 106
+    cavityColor = 15 14 12
+    curvatureRoughness = 0.22
+}
+
+node
+{
+name = "beeswax"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.315
+    roughnessVariation = 0.055
+    roughnessScale = 0.004
+    bumpStrength = 0.017
+    bumpScale = 0.0011
+    curvatureStrength = 0.18
+    curvatureScale = 0.011
+    curvatureRoughness = 0.15
+    edgeColor = 249 243 230
+    cavityColor = 208 190 159
+    ior = 1.44
+    subsurfaceMeanFreePath = 0.0038
+    roughBoundary = 1
+    subsurfaceGuides = 1
+    subsurfaceDensityVariation = 0.39
+    subsurfaceAbsorptionVariation = 0.12
+    subsurfaceScale = 0.012
+    subsurfaceSeed = 41
+    subsurfaceAnisotropy = 0.32
+}
+
+node
+{
+name = "jade"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.313
+    metallic = 0.038
+    roughnessVariation = 0.075
+    roughnessScale = 0.024
+    roughnessSeed = 19
+    bumpStrength = 0.023
+    bumpScale = 0.0104
+    bumpSeed = 74
+    albedoVariation = 0.42
+    albedoScale = 0.08
+    albedoSeed = 81
+    albedoColor = 4 34 38
+    curvatureStrength = 0.64
+    curvatureVariation = 0.83
+    curvatureScale = 0.016
+    edgeColor = 55 112 90
+    cavityColor = 1 12 13
+    curvatureRoughness = 0.1
+}
+
+node
+{
+name = "onyx"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.46
+    metallic = 0.055
+    roughnessVariation = 0.095
+    roughnessScale = 0.0255
+    roughnessSeed = 19
+    bumpStrength = 0.039
+    bumpScale = 0.01105
+    bumpSeed = 74
+    albedoVariation = 0.3
+    albedoScale = 0.085
+    albedoSeed = 81
+    curvatureStrength = 0.5
+    curvatureVariation = 0.83
+    curvatureScale = 0.028
+    edgeColor = 30 52 55
+    cavityColor = 3 4 5
+    curvatureRoughness = 0.1
+}
+
+node
+{
+name = "ivory"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.32
+    metallic = 0.008
+    roughnessVariation = 0.068
+    roughnessScale = 0.0177
+    roughnessSeed = 19
+    bumpStrength = 0.012
+    bumpScale = 0.00767
+    bumpSeed = 74
+    albedoVariation = 0.16
+    albedoScale = 0.059
+    albedoSeed = 81
+    curvatureStrength = 0.58
+    curvatureVariation = 0.83
+    curvatureScale = 0.025
+    edgeColor = 234 200 140
+    cavityColor = 124 61 28
+    curvatureRoughness = 0.144
+}
+
+node
+{
+name = "cinnabar"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.28
+    metallic = 0.03
+    roughnessVariation = 0.07
+    roughnessScale = 0.0192
+    roughnessSeed = 19
+    bumpStrength = 0.019
+    bumpScale = 0.00832
+    bumpSeed = 74
+    albedoVariation = 0.26
+    albedoScale = 0.064
+    albedoSeed = 81
+    curvatureStrength = 0.59
+    curvatureVariation = 0.83
+    curvatureScale = 0.025
+    edgeColor = 168 64 14
+    cavityColor = 39 5 3
+    curvatureRoughness = 0.17
+}
+
+node
+{
+name = "sun"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 1
+    anisotropy = 0.45
+    anisotropyRotation = 90
+    conductor = "gold"
+    roughness = 0.228
+    metallic = 1
+    roughnessVariation = 0.047
+    roughnessScale = 0.018
+    roughnessSeed = 47
+    bumpStrength = 0.014
+    bumpScale = 0.004
+    bumpSeed = 71
+    curvatureStrength = 0.8
+    curvatureScale = 0.021
+    curvatureRoughness = 0.155
+    curvatureVariation = 0.71
+    curvatureMetallic = 0
+}
+
+node
+{
+name = "rose"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 1
+    anisotropy = 0.67
+    anisotropyRotation = 90
+    conductor = "copper"
+    roughness = 0.277
+    metallic = 1
+    roughnessVariation = 0.075
+    roughnessScale = 0.018
+    roughnessSeed = 47
+    bumpStrength = 0.021
+    bumpScale = 0.004
+    bumpSeed = 71
+    curvatureStrength = 0.8
+    curvatureScale = 0.021
+    curvatureRoughness = 0.155
+    curvatureVariation = 0.71
+    curvatureMetallic = 0
+}
+
+node
+{
+name = "satin_copper"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 1
+    anisotropy = 0.24
+    anisotropyRotation = 90
+    conductor = "copper"
+    roughness = 0.465
+    metallic = 1
+    roughnessVariation = 0.042
+    roughnessScale = 0.018
+    roughnessSeed = 47
+    bumpStrength = 0.012
+    bumpScale = 0.004
+    bumpSeed = 71
+    curvatureStrength = 0.24
+    curvatureScale = 0.012
+    curvatureRoughness = 0.155
+    curvatureVariation = 0.71
+    curvatureMetallic = 0
+}
+
+node
+{
+name = "venus_marble"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    metallic = 0
+    roughness = 0.36
+    roughnessVariation = 0.055
+    roughnessScale = 0.027
+    bumpStrength = 0.009
+    bumpScale = 0.003
+    ior = 1.52
+    subsurfaceMeanFreePath = 0.0028
+    roughBoundary = 1
+    subsurfaceGuides = 1
+    subsurfaceDensityVariation = 0.23
+    subsurfaceAbsorptionVariation = 0.1
+    subsurfaceScale = 0.058
+    subsurfaceSeed = 19
+    subsurfaceAnisotropy = 0.18
+}
+
+node
+{
+name = "veined_marble"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    metallic = 0
+    roughness = 0.36
+    roughnessVariation = 0.055
+    roughnessScale = 0.027
+    bumpStrength = 0.009
+    bumpScale = 0.003
+    ior = 1.52
+    subsurfaceMeanFreePath = 0.0028
+    roughBoundary = 1
+    subsurfaceGuides = 1
+    subsurfaceDensityVariation = 0.72
+    subsurfaceAbsorptionVariation = 0.23
+    subsurfaceScale = 0.235
+    subsurfaceVeinWidth = 0.098
+    subsurfaceVeinStretch = 5.5
+    subsurfaceSeed = 19
+    subsurfaceAnisotropy = 0.18
+}
+
+node
+{
+name = "alloy"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 1
+    anisotropy = 0.38
+    anisotropyRotation = 15
+    conductor = "bronze"
+    roughness = 0.394
+    metallic = 0.74
+    roughnessVariation = 0.105
+    roughnessScale = 0.018
+    roughnessSeed = 47
+    bumpStrength = 0.054
+    bumpScale = 0.004
+    bumpSeed = 71
+    curvatureStrength = 0.8
+    curvatureScale = 0.021
+    curvatureRoughness = 0.155
+    curvatureVariation = 0.71
+    curvatureMetallic = 0.7
+    albedoVariation = 0.3
+    albedoColor = 12 60 60
+    albedoSeed = 9
+    cavityColor = 3 29 24
+}
+
+node
+{
+name = "glass"
+type = "vxShader"
+active = "true"
+    diffuseColor = 255 255 255
+    diffuseCoeficent = 0
+    giCoeficent = 0
+    giColorMultiplier = 255 255 255
+    rayDepth = 6
+    reflectionRadius = 0
+    reflectionCoefficent = 0.1
+    reflectionColorMultiplier = 255 255 255
+    refractionRadius = 0
+    refractionSamples = 1
+    refractionCoefficent = 0.9
+    refractionColorMultiplier = 255 255 255
+    sscSamples = 0
+    sscRadius = 0
+    sscCoefficent = 0
+    sscColorMultiplier = 255 255 255
+}
+
+node
+{
+name = "slate"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.215
+    metallic = 0
+    ior = 1.48
+    albedoVariation = 0.32
+    albedoScale = 0.23
+    albedoOctaves = 5
+    albedoSeed = 31
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0
+    y = -0.7
+    z = 0
+    pointA = 0 0 0
+    pointB = 1 0 0
+    pointC = 0 0 1
+    shader = "slate"
+    color = 3 11 14
+}
+
+node
+{
+name = "moon_foot"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.6285 0 1]
+    radius = 1.23
+    height = 0.143
+    color = 3 13 16
+    shader = "onyx"
+    bevelRadius = 0.03146
+}
+
+node
+{
+name = "foot_wire"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.541 0 1]
+    radius = 1.17
+    height = 0.032
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00704
+}
+
+node
+{
+name = "porcelain_drum"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.3915 0 1]
+    radius = 1.115
+    height = 0.267
+    color = 5 53 50
+    shader = "jade"
+    bevelRadius = 0.032
+}
+
+node
+{
+name = "moon_bezel"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.239 0 1]
+    radius = 1.153
+    height = 0.038
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00836
+}
+
+node
+{
+name = "table"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.18 0 1]
+    radius = 1.15
+    height = 0.08
+    color = 5 39 33
+    shader = "paint"
+    bevelRadius = 0.0176
+}
+
+node
+{
+name = "guilloche"
+type = "vxGeometry"
+active = "true"
+    transform = [1 0 0 0 0 0 1 0 0 -1 0 0 -0.265 -0.3915 0 1]
+    filePath = "lunar_court/guilloche.ply"
+    smoothAngle = 44
+    color = 130 66 27
+    shader = "sun"
+}
+
+node
+{
+name = "orbit"
+type = "vxGeometry"
+active = "true"
+    transform = [1 0 0 0 0 0 1 0 0 -1 0 0 -0.265 -0.701 0 1]
+    filePath = "lunar_court/orbit.ply"
+    smoothAngle = 44
+    color = 130 66 27
+    shader = "alloy"
+}
+
+node
+{
+name = "rabbit"
+type = "vxGeometry"
+active = "true"
+    transform = [-12.3515944184 0 1.7359033895 0 0 12.4729806082 0 0 -1.7359033895 0 -12.3515944184 0 -0.47300085 -0.5514512005 -0.0357673869 1]
+    filePath = "lunar_court/rabbit_closed.ply"
+    color = 247 239 224
+    shader = "beeswax"
+    smoothAngle = 58
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+node
+{
+name = "harbour"
+type = "vxGrid"
+active = "false"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.02 0.01 0.41 1]
+    size = 1.42
+    resolution = 10
+    fill = "cave"
+    roomMin = -10 -0.274 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 17 34
+    shader = "paint"
+    bevelRadius = 0.02201
+}
+
+node
+{
+name = "echo_base"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.38 -0.676 1.65 1]
+    radius = 0.7626
+    height = 0.048
+    color = 237 166 64
+    shader = "alloy"
+    bevelRadius = 0.01056
+}
+
+node
+{
+name = "echo_line"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.38 -0.642 1.65 1]
+    radius = 0.7464799999999999
+    height = 0.02
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.0044
+}
+
+node
+{
+name = "vmilo_1"
+type = "vxGeometry"
+active = "true"
+    transform = [-0.8570268315244312 0 0.3289817776825858 0 0 0.918 0 0 -0.3289817776825858 0 -0.8570268315244312 0 2.4748723176888126 -0.683569568 1.7050298620055782 1]
+    filePath = "garden/venus.ply"
+    color = 250 249 246
+    shader = "veined_marble"
+    smoothAngle = 58
+}
+
+node
+{
+name = "terrace"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.332 0.0025 0.762 1]
+    size = 1.405
+    resolution = 23
+    fill = "cave"
+    roomMin = -10 -0.0891304348 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 30 4 3
+    shader = "paint"
+    bevelRadius = 0.0094684783
+}
+
+node
+{
+name = "saturn_ring"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.332 -0.0656347826 0.762 1]
+    radius = 0.6874199999999999
+    height = 0.025
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.0055
+}
+
+node
+{
+name = "sphere_seat"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.332 -0.0256347826 0.762 1]
+    radius = 0.6703199999999999
+    height = 0.055
+    color = 210 99 48
+    shader = "rose"
+    bevelRadius = 0.0121
+}
+
+node
+{
+name = "tiger_snake"
+type = "vxGeometry"
+active = "true"
+    transform = [0.42924168912 0 0.66097423812 0 0 0.78812141904 0 0 -0.66097423812 0 0.42924168912 0 -2.38070293792 0.01328982544 0.69312002088 1]
+    filePath = "../geometry/tiger_snake.ply"
+    color = 68 81 77
+    shader = "stoneware"
+    smoothAngle = 58
+}
+
+node
+{
+name = "crystal_mount"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.818 -0.6285 -1.012 1]
+    radius = 0.484
+    height = 0.143
+    color = 3 13 16
+    shader = "onyx"
+    bevelRadius = 0.03146
+}
+
+node
+{
+name = "crystal_wire"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.818 -0.533 -1.012 1]
+    radius = 0.451
+    height = 0.048
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.01056
+}
+
+node
+{
+name = "stargazer_band"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.818 -0.64 -1.012 1]
+    radius = 0.488
+    height = 0.016
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00352
+}
+
+node
+{
+name = "crystal"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.818 -0.074000 -1.012 1]
+    radius = 0.435
+    color = 197 249 241
+    shader = "glass"
+}
+
+node
+{
+name = "almanac"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.592 -0.224 -0.924 1]
+    size = 0.952
+    resolution = 15
+    fill = "cave"
+    roomMin = -10 -0.5730666667 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 81 19 6
+    shader = "cinnabar"
+    bevelRadius = 0.0098373333
+}
+
+node
+{
+name = "evening_star"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.592 -0.231 -0.924 1]
+    radius = 0.249
+    color = 237 166 64
+    shader = "sun"
+}
+
+node
+{
+name = "seed_ring"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.478 -0.5355 -1.99 1]
+    radius = 0.183
+    height = 0.021
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00462
+}
+
+node
+{
+name = "ember"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.478 -0.071 -1.99 1]
+    radius = 0.454
+    color = 253 202 123
+    shader = "moonstone"
+}
+
+node
+{
+name = "dust"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.508 -0.288 -0.904 1]
+    size = 0.824
+    resolution = 32
+    color = 52 68 58
+    shader = "alloy"
+    bevelRadius = 0.0037
+    studs = 1
+}
+
+node
+{
+name = "oyster"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.478 -0.5909707692307693 -1.99 1]
+    radius = 0.206
+    height = 0.0899415384615384
+    color = 3 13 16
+    shader = "onyx"
+    bevelRadius = 0.032
+}
+
+node
+{
+name = "moonstone"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.34
+    ior = 1.48
+    subsurfaceMeanFreePath = 0.0085
+    roughBoundary = 1
+    subsurfaceGuides = 1
+    subsurfaceDensityVariation = 0.4
+    subsurfaceAbsorptionVariation = 0.4
+    subsurfaceScale = 0.052
+    subsurfaceSeed = 23
+    subsurfaceAnisotropy = 0.25
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../../../HDRI/pretoria_gardens_4k.exr"
+    gain = 0
+    gamma = 1
+}
+
+node
+{
+name = "dome"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    radius = 1000
+    intensity = 0.78
+    yaw = 132
+    lightClamp = 0
+}
+
+node
+{
+name = "miniature"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.592 -0.231 -0.924 1]
+    size = 0.767
+    resolution = 19
+    fill = "sphere"
+    noiseScale = 0.107
+    noiseCarve = 0.556
+    noiseAdd = 1
+    studs = 0
+    bevelRadius = 0.006
+    color = 13 78 83
+    shader = "jade"
+}
+
+node
+{
+name = "paint"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.37
+    metallic = 0
+    ior = 1.5
+    bumpStrength = 0.012
+    bumpScale = 0.022
+}
+
+node
+{
+name = "wing2"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.79 2.3 -0.21 1]
+    size = 6
+    resolution = 51
+    fill = "mesh"
+    color = 3 17 34
+    shader = "paint"
+    bevelRadius = 0.013
+    studs = 0
+}
+
+node
+{
+name = "wing2_source"
+type = "vxGridGeometry"
+active = "true"
+    grid = "wing2"
+    transform = [0 0 -5.766 0 0 5.766 0 0 5.766 0 0 0 3.79 2.3 -0.21 1]
+    filePath = "lattice.ply"
+}
+
+node
+{
+name = "wing0"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.79 2.3 -0.21 1]
+    size = 6
+    resolution = 51
+    fill = "mesh"
+    color = 30 4 3
+    shader = "paint"
+    bevelRadius = 0.013
+    studs = 0
+}
+
+node
+{
+name = "wing0_source"
+type = "vxGridGeometry"
+active = "true"
+    grid = "wing0"
+    transform = [0 0 -5.766 0 0 5.766 0 0 5.766 0 0 0 -3.79 2.3 -0.21 1]
+    filePath = "lattice.ply"
+}
+
+node
+{
+name = "dogs_foot"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.03 -0.515 -0.44 1]
+    radius = 0.60388
+    height = 0.37
+    color = 4 21 23
+    shader = "onyx"
+    bevelRadius = 0.032
+}
+
+node
+{
+name = "dogs_gilt"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.03 -0.314 -0.44 1]
+    radius = 0.5741200000000001
+    height = 0.032
+    color = 228 140 56
+    shader = "sun"
+    bevelRadius = 0.00704
+}
+
+node
+{
+name = "vase"
+type = "vxGeometry"
+active = "true"
+    transform = [1.19000000000 0.00000000000 -0.00000000000 0.00000000000 0.00000000000 1.19000000000 0.00000000000 0.00000000000 0.00000000000 0.00000000000 1.19000000000 0.00000000000 3.03000000000 -0.29800000000 -0.44000000000 1.00000000000]
+    filePath = "garden/vase.ply"
+    color = 18 62 62
+    shader = "jade"
+    smoothAngle = 58
+}
+
+node
+{
+name = "tennyson_1_foot"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.993 -0.645 -1.306 1]
+    radius = 0.70875
+    height = 0.11
+    color = 4 21 23
+    shader = "onyx"
+    bevelRadius = 0.0242
+}
+
+node
+{
+name = "tennyson_1_gilt"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.993 -0.574 -1.306 1]
+    radius = 0.66675
+    height = 0.032
+    color = 228 140 56
+    shader = "sun"
+    bevelRadius = 0.00704
+}
+
+node
+{
+name = "juno"
+type = "vxGeometry"
+active = "true"
+    transform = [-1.9395255693021147 0 -0.7059295758241806 0 0 2.064 0 0 0.7059295758241806 0 -1.9395255693021147 0 -2.906 -0.558 -1.306 1]
+    filePath = "garden/juno.ply"
+    color = 248 242 228
+    shader = "satin_copper"
+    smoothAngle = 58
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+node
+{
+name = "tile000"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.318 -1.996 1]
+    size = 0.764
+    resolution = 60
+    fill = "cave"
+    roomMin = -10 -0.48777777777777775 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 9 18 24
+    shader = "paint"
+    bevelRadius = 0.001528
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile000_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile000"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.49117333 -1.996 1]
+    filePath = "garden/relief5.ply"
+}
+
+node
+{
+name = "tile001"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 72
+    fill = "cave"
+    roomMin = -10 -0.47716666666666663 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 35 48
+    shader = "paint"
+    bevelRadius = 0.0012733333333333333
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile001_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile001"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.48353333 -2.76 1]
+    filePath = "garden/relief8.ply"
+}
+
+node
+{
+name = "tile010"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.318 -1.996 1]
+    size = 0.764
+    resolution = 60
+    fill = "cave"
+    roomMin = -10 -0.5908571428571427 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 35 48
+    shader = "paint"
+    bevelRadius = 0.001528
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile010_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile010"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.59304000 -1.996 1]
+    filePath = "garden/relief5.ply"
+}
+
+node
+{
+name = "tile011"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 72
+    fill = "cave"
+    roomMin = -10 -0.5585185185185184 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 9 18 24
+    shader = "paint"
+    bevelRadius = 0.0012733333333333333
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile011_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile011"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.56842222 -2.76 1]
+    filePath = "garden/relief8.ply"
+}
+
+node
+{
+name = "tile021"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.79 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 72
+    fill = "cave"
+    roomMin = -10 -0.6235999999999999 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 35 48
+    shader = "paint"
+    bevelRadius = 0.0012733333333333333
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile021_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile021"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.79 -0.63208889 -2.76 1]
+    filePath = "garden/relief8.ply"
+}
+
+node
+{
+name = "tile200"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.318 -0.318 -1.996 1]
+    size = 0.764
+    resolution = 60
+    fill = "cave"
+    roomMin = -10 -0.5089999999999999 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 9 18 24
+    shader = "paint"
+    bevelRadius = 0.001528
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile200_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile200"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.318 -0.51664000 -1.996 1]
+    filePath = "garden/relief5.ply"
+}
+
+node
+{
+name = "tile201"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.318 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 72
+    fill = "cave"
+    roomMin = -10 -0.5544761904761905 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 35 48
+    shader = "paint"
+    bevelRadius = 0.0012733333333333333
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile201_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile201"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.318 -0.55781111 -2.76 1]
+    filePath = "garden/relief8.ply"
+}
+
+node
+{
+name = "tile210"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.554 -0.318 -1.996 1]
+    size = 0.764
+    resolution = 60
+    fill = "cave"
+    roomMin = -10 -0.6412307692307692 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 35 48
+    shader = "paint"
+    bevelRadius = 0.001528
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile210_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile210"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.554 -0.64397333 -1.996 1]
+    filePath = "garden/relief5.ply"
+}
+
+node
+{
+name = "tile211"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.554 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 72
+    fill = "cave"
+    roomMin = -10 -0.5726666666666667 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 9 18 24
+    shader = "paint"
+    bevelRadius = 0.0012733333333333333
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile211_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile211"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.554 -0.57903333 -2.76 1]
+    filePath = "garden/relief8.ply"
+}
+
+node
+{
+name = "tile221"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.79 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 72
+    fill = "cave"
+    roomMin = -10 -0.5726666666666667 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 35 48
+    shader = "paint"
+    bevelRadius = 0.0012733333333333333
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile221_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile221"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.79 -0.57903333 -2.76 1]
+    filePath = "garden/relief8.ply"
+}
+
+node
+{
+name = "vessel_copper"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urncopper.ply"
+    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
+    color = 2 15 18
+    shader = "jade"
+    smoothAngle = 48
+}
+
+node
+{
+name = "vessel_gold"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urngold.ply"
+    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
+    color = 221 165 55
+    shader = "sun"
+    smoothAngle = 48
+}
+
+node
+{
+name = "vessel_oxide"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urnoxide.ply"
+    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
+    color = 5 6 6
+    shader = "onyx"
+    smoothAngle = 48
+}
+
+node
+{
+name = "vessel_patina"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urnpatina.ply"
+    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
+    color = 2 25 24
+    shader = "jade"
+    smoothAngle = 48
+}
+
+node
+{
+name = "old_white"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.66
+    roughnessVariation = 0.16
+    roughnessScale = 0.025
+    albedoVariation = 0.26
+    albedoScale = 0.064
+    albedoSeed = 27
+    albedoColor = 124 94 50
+    bumpScale = 0.012
+    bumpStrength = 0.07
+    bumpSeed = 514
+}
+
+node
+{
+name = "leaf"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.72
+    ior = 1.32
+}
+
+node
+{
+name = "pickets0"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pickets0.ply"
+    transform = [1 0 0 0 0 8 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 196 182 141
+    shader = "old_white"
+}
+
+node
+{
+name = "pickets1"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pickets1.ply"
+    transform = [1 0 0 0 0 8 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 181 164 122
+    shader = "old_white"
+}
+
+node
+{
+name = "pickets2"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pickets2.ply"
+    transform = [1 0 0 0 0 8 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 205 191 152
+    shader = "old_white"
+}
+
+node
+{
+name = "rails"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/rails.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 153 137 94
+    shader = "old_white"
+}
+
+node
+{
+name = "pins"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pins.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 51 28 14
+    shader = "alloy"
+}
+
+node
+{
+name = "leaves95"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/leaves95.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.65 0 0 1]
+    color = 11 14 5
+    shader = "leaf"
+}
+
+node
+{
+name = "seconds"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/seconds.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 255 46 2
+    shader = "dial_white"
+}
+
+node
+{
+name = "vein_bezel"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/vein_bezel.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 217 158 64
+    shader = "sun"
+}
+
+node
+{
+name = "vein_numerals"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/vein_numerals.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 4 6 9
+    shader = "dial_white"
+}
+
+node
+{
+name = "watch_porcelain"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/watch_porcelain.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 241 247 255
+    shader = "dial_white"
+}
+
+node
+{
+name = "watch_crystal"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/watch_crystal.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 255 255 255
+    shader = "glass"
+}
+
+node
+{
+name = "plaster"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/plaster.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+    color = 12 24 32
+    shader = "limewash"
+}
+
+node
+{
+name = "limewash"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.78
+    albedoVariation = 0.18
+    albedoScale = 0.42
+    albedoOctaves = 4
+    albedoColor = 6 13 19
+    bumpStrength = 0.035
+    bumpScale = 0.012
+}
+node
+{
+name = "dial_white"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.38
+    metallic = 0
+}
+node
+{
+name = "high_leaves"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/leaves73.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.85 0 7.27 1]
+    color = 11 14 5
+    shader = "leaf"
+}
+
+node
+{
+name = "spray"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/spray.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0.16 0 0.25 1]
+    color = 8 14 4
+    shader = "leaf"
+}
+
+node
+{
+name = "near_faun"
+type = "vxGeometry"
+active = "true"
+    filePath = "../geometry/dancing_faun_low.ply"
+    transform = [2.192438991050925 0 -3.017633389018554 0 0 3.73 0 0 3.017633389018554 0 2.192438991050925 0 1.536 -0.7 -8.3 1]
+    color = 80 49 24
+    shader = "alloy"
+    smoothAngle = 58
+}
+
+
+node
+{
+name = "bud"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/bud.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.09 -0.7 -3.14 1]
+    smoothAngle = 48
+    shader = "satin_copper"
+    color = 200 92 44
+}
+
+
+node
+{
+name = "cup"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/cup.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.92 -0.7 -2.05 1]
+    smoothAngle = 48
+    shader = "veined_marble"
+    color = 242 230 214
+}
+
+node
+{
+name = "leaf_bronze"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    conductor = "bronze"
+    metallic = 1
+    roughness = 0.31
+    multipleScattering = 1
+    anisotropy = 0.34
+    roughnessVariation = 0.07
+    roughnessScale = 0.01
+}
+
+node
+{
+name = "bisque"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.63
+    diffuseSigma = 0.58
+    albedoVariation = 0.24
+    albedoScale = 0.021
+    bumpScale = 0.002
+    bumpStrength = 0.04
+}
+
+node
+{
+name = "lapis"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.19
+    ior = 1.55
+    albedoVariation = 0.52
+    albedoScale = 0.018
+    roughnessVariation = 0.06
+    roughnessScale = 0.009
+}
+
+
+node
+{
+name = "sprig"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/sprig.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.09 -0.7 -3.14 1]
+    smoothAngle = 48
+    shader = "leaf_bronze"
+    color = 213 155 80
+}
+
+
+node
+{
+name = "pomegranate"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pomegranate.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.29 -0.7 -2.98 1]
+    smoothAngle = 48
+    shader = "bisque"
+    color = 93 10 7
+}
+
+node
+{
+name = "lapis0"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.8295435402172122 -0.5280775480341775 -2.0220185379778286 1]
+    radius = 0.082
+    color = 3 11 57
+    shader = "lapis"
+}
+
+node
+{
+name = "lapis1"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.9894608868376238 -0.5280775480341775 -1.9856531389027858 1]
+    radius = 0.082
+    color = 3 11 57
+    shader = "lapis"
+}
+
+node
+{
+name = "lapis2"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.9409955729451642 -0.5280775480341775 -2.142328323119385 1]
+    radius = 0.082
+    color = 3 11 57
+    shader = "lapis"
+}
+
+node
+{
+name = "lapis3"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.92 -0.41694399474505295 -2.05 1]
+    radius = 0.064
+    color = 3 11 57
+    shader = "lapis"
+}
+
+node
+{
+name = "ground_mist"
+type = "vxVolume"
+active = "true"
+    boundsMin = -4.2 -0.7 -3.4
+    boundsMax = 4.2 2.9 3.9
+    absorption = 0.003 0.003 0.003
+    scattering = 0.158 0.158 0.158
+    anisotropy = 0.40
+    resolution = 64 64 40
+    densityFile = "garden/fog_bank.txt"
+}

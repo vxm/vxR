@@ -1,0 +1,32 @@
+Garden Antiquities foreground
+
+All three meshes are adapted for rendering in vxR. They were welded,
+oriented to Y-up, centered, normalized, and converted to ASCII PLY in
+Blender. The eagle vessel and lamp were simplified to about 165,000
+triangles each. Positions, scale and materials are artistic choices for
+this scene. The copper and lapis finishes do not describe the artifacts'
+historical materials.
+
+raptor.ply
+Stirrup-spout bottle with eagle holding a fish, PC 2025.12
+The Precolumbian Museum, CC0 1.0
+https://precolumbian.com/collection/chavin-raptor-fish-stirrup-vessel.html
+https://zenodo.org/records/25389074
+PC-2025-012__chavin-raptor-fish-stirrup-vessel.zip
+https://creativecommons.org/publicdomain/zero/1.0/
+
+colima.ply
+Dancing dogs vessel, Colima, PC 2025.98
+The Precolumbian Museum, CC0 1.0
+https://precolumbian.com/collection/colima-redware-embracing-dogs-vessel.html
+https://zenodo.org/records/25389074
+PC-2025-098__colima-redware-embracing-dogs-vessel.zip
+https://creativecommons.org/publicdomain/zero/1.0/
+
+oil_lamp.ply
+Oil lamp, Musée Saint-Raymond, Toulouse, 2004.1.1
+3D scan by Scan The World, used under the attribution license recorded at
+https://commons.wikimedia.org/wiki/File:Lampe-a-huile-chien2.stl
+https://www.myminifactory.com/users/Scan%20The%20World
+
+For the other sculptures see companion-credits.txt and venus-credit.txt.

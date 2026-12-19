@@ -74,6 +74,9 @@ enum class Stat : unsigned
 	kRayRefraction,
 	kRaySss,
 	kRayGlow,
+	kVolumeSegments,
+	kVolumeCells,
+	kVolumeScatter,
 	kCount
 };
 

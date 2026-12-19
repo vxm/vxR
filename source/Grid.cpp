@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <limits>
 #include <mutex>
@@ -509,6 +510,7 @@ void Grid::addFractal(const Fractal &shape)
 		!std::isfinite(shape.roll) || !std::isfinite(shape.width) || !std::isfinite(shape.depth) ||
 		!std::isfinite(shape.center.x()) || !std::isfinite(shape.center.y()) ||
 		!std::isfinite(shape.center.z()) || shape.iterations < 1 ||
+		!(shape.noiseRelief >= 0 && shape.noiseRelief <= 1) ||
 		!(shape.orbitRelief >= 0 && shape.orbitRelief <= 1) ||
 		!(shape.trapRadius >= 0 && shape.trapRadius <= 2) ||
 		shape.terraces < 0 || shape.axis < 0 || shape.axis > 2 ||
@@ -527,11 +529,17 @@ void Grid::addFractal(const Fractal &shape)
 	};
 	// Layer heights are measured from the original back plane. Clipping
 	// the shape to the grid must not rescale its terraces or colors.
+	// Mirror just the extrusion coordinate so clipping, palette order and
+	// escape relief are identical for positive and negative growth.
+	const auto layer = [&](long k) { return shape.positive ? m_resolution - 1 - k : k; };
+	const auto axial = [&](long k) {
+		return shape.positive ? -coord(w, layer(k)) : coord(w, k);
+	};
 	const scalar half = shape.depth * 0.5;
 	long first = 0, end = m_resolution;
-	while (first < end && coord(w, first) < -half)
+	while (first < end && axial(first) < -half)
 		++first;
-	while (end > first && coord(w, end - 1) >= half)
+	while (end > first && axial(end - 1) >= half)
 		--end;
 	if (first == end)
 		return;
@@ -542,7 +550,7 @@ void Grid::addFractal(const Fractal &shape)
 	{
 		for (long k = first; k < end; ++k)
 		{
-			const scalar t = std::clamp((half - coord(w, k)) / shape.depth, 0.0, 1.0);
+			const scalar t = std::clamp((half - axial(k)) / shape.depth, 0.0, 1.0);
 			const auto layer = static_cast<std::size_t>(t * shape.layerPalette.size());
 			colors.push_back(shape.layerPalette[std::min(layer, shape.layerPalette.size() - 1)]);
 		}
@@ -590,14 +598,26 @@ void Grid::addFractal(const Fractal &shape)
 			// set, the closest approach to a circle carves the upper region.
 			scalar height = inside ? 1 - shape.orbitRelief * nearest
 				: (1 - shape.orbitRelief) * (1 - scalar(shape.bands) / (steps + 1));
+			if (shape.noiseRelief > 0)
+			{
+				// Erode the profile at three scales in the sampling plane.
+				// The complex coordinates are bounded and independent of grid pitch.
+				const auto broad = MU::noise3(2.1*x, 2.1*y, .3, 361);
+				const auto fine = MU::noise3(6*x, 6*y, .5, 47);
+				const auto detail = MU::noise3(18*x, 18*y, .8, 97);
+				const auto wear = std::clamp(1.35*broad + .56*fine + .22*detail - .62, 0., 1.);
+				height *= 1 - shape.noiseRelief*wear;
+			}
 			if (shape.terraces > 0)
 				height = std::ceil(height * shape.terraces) / shape.terraces;
 			const scalar front = half - std::max(height * shape.depth, m_c_voxelSize);
-			for (long k = end - 1; k >= first && coord(w, k) >= front; --k)
+			for (long k = end - 1; k >= first && axial(k) >= front; --k)
 			{
-				cell[w] = k;
+				cell[w] = layer(k);
 				auto &voxel = m_data[index(cell[0], cell[1], cell[2])];
-				if (!voxel.active())
+				if (shape.subtract)
+					voxel.deactivate();
+				else if (!voxel.active())
 					voxel.setByte(colors.empty() ? (inside ? shape.palette : shape.rimPalette)
 												 : colors[k - first]);
 			}
@@ -902,6 +922,44 @@ void Grid::fillColumns()
 					cell.setByte(material);
 			}
 		}
+}
+
+void Grid::keepGrounded()
+{
+	// One scratch bit per cell. Only the current flood frontier needs
+	// indices, so dense grids do not require a second grid of longs.
+	std::vector<bool> reached(m_data.size(), false);
+	std::deque<long> frontier;
+	auto visit = [&](long i) {
+		if (m_data[i].active() && !reached[i])
+		{
+			reached[i] = true;
+			frontier.push_back(i);
+		}
+	};
+
+	for (long z = 0; z < m_resolution; ++z)
+		for (long x = 0; x < m_resolution; ++x)
+			visit(index(x, 0, z));
+
+	while (!frontier.empty())
+	{
+		const long i = frontier.front();
+		frontier.pop_front();
+		long x, y, z;
+		getComponentsOfIndex(i, x, y, z);
+		if (x > 0) visit(i - 1);
+		if (x + 1 < m_resolution) visit(i + 1);
+		if (y > 0) visit(i - m_resolution);
+		if (y + 1 < m_resolution) visit(i + m_resolution);
+		if (z > 0) visit(i - m_c_resXres);
+		if (z + 1 < m_resolution) visit(i + m_c_resXres);
+	}
+
+	m_occValid = false;
+	for (std::size_t i = 0; i < m_data.size(); ++i)
+		if (!reached[i])
+			m_data[i].deactivate();
 }
 
 void Grid::fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,

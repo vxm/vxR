@@ -9,6 +9,7 @@
 #include "Color.h"
 #include "Cylinder.h"
 #include "Grid.h"
+#include "Volume.h"
 #include "Ray.h"
 #include "TriangleMesh.h"
 
@@ -142,6 +143,35 @@ void testVoxelization()
 		fail("column fill crossed a boundary or lost a palette index");
 }
 
+void testGrounded()
+{
+	Grid grid;
+	grid.setResolution(8);
+	grid.initialize(false);
+	// A hooked overhang needs a sideways and then downward flood.
+	for (long y = 0; y <= 4; ++y)
+		grid.activate(2, y, 2);
+	grid.activate(3, 4, 2);
+	grid.activate(3, 4, 3);
+	grid.vxAt(3, 3, 3).setByte(22);
+	grid.activate(7, 0, 7); // Second component with its own ground contact.
+	grid.activate(0, 1, 7); // No wrapping from x = 7 to x = 0.
+	grid.activate(2, 7, 1); // No wrapping from y = 7 to y = 0.
+	grid.activate(1, 5, 2); // Edge contact only.
+	grid.activate(1, 6, 2);
+	grid.updateCaches();
+	grid.keepGrounded();
+	if (grid.occupancyValid() || grid.numActiveVoxels() != 9 ||
+		!grid.active(7, 0, 7) || (grid.vxAt(3, 3, 3).byte() & 127) != 22 ||
+		grid.active(0, 1, 7) || grid.active(2, 7, 1) || grid.active(1, 5, 2))
+		fail("grounded grid lost its overhang, palette or separate floor support, or kept an island");
+	grid.deactivate(2, 0, 2);
+	grid.deactivate(7, 0, 7);
+	grid.keepGrounded();
+	if (grid.numActiveVoxels() != 0)
+		fail("grid with no support retained floating voxels");
+}
+
 void testFractal()
 {
 	Grid grid({2, 3, -1}, 4.25);
@@ -179,6 +209,18 @@ void testFractal()
 	if (!grid.active(6, 8, 7) || grid.active(8, 8, 7) ||
 		(grid.vxAt(2, 8, 9).byte() & 127) != shape.rimPalette)
 		fail("Mandelbrot orbit depth or exterior band");
+	grid.initialize(false);
+	shape.positive = true;
+	grid.addFractal(shape);
+	if (!grid.active(6,8,9) || grid.active(8,8,9) || !grid.active(2,8,7))
+		fail("upward Mandelbrot extrusion must mirror the relief");
+	shape.subtract = true;
+	grid.vxAt(0,0,0).setByte(7);
+	grid.addFractal(shape);
+	if (grid.active(6,8,9) || grid.active(2,8,7) || !grid.active(0,0,0))
+		fail("subtractive Mandelbrot clipping");
+	shape.positive = false;
+	shape.subtract = false;
 	shape.orbitRelief = 0;
 	shape.bands = 0;
 	shape.terraces = 4;
@@ -230,14 +272,79 @@ void testFractal()
 	catch (const std::invalid_argument &) {}
 }
 
+void testMedia()
+{
+	const Volume slab({0,0,0}, {2,3,4}, {.5,1,0}, 2);
+	const Ray through({-1,1,1}, v3s::constX);
+	const auto energy = slab.transmit(Color(1,2,3,.7), slab.column(through));
+	if (!near(energy.r(), std::exp(-2.), 1e-14) || !near(energy.g(), 2*std::exp(-4.), 1e-14) ||
+		energy.b() != 3 || energy.alpha() != .7 || slab.column(through, .5) != 0 ||
+		slab.column(through, 1.5) != 1 || slab.column(Ray({1,1,1},v3s::constX)) != 2 ||
+		slab.column(Ray({0,3,1},v3s::constX)) != 0)
+		fail("bounded Beer-Lambert absorption or endpoint clipping");
+
+	// Compare the ordered walk with independent intersections of every
+	// cell on a translated, anisotropic lattice, including corner crossings.
+	Volume field({-1,-2,-3}, {2,2,3}, {0,0,0});
+	std::vector<scalar> cells;
+	for (int i = 0; i < 24; ++i) cells.push_back((i*7)%13);
+	field.setGrid({3,4,2}, cells);
+	auto check = [&](const Ray &ray, scalar limit) {
+		scalar expected = 0;
+		for (int z = 0; z < 2; ++z)
+			for (int y = 0; y < 4; ++y)
+				for (int x = 0; x < 3; ++x)
+				{
+					const v3s low(x-1, y-2, 3*z-3);
+					const Volume cell(low, low + v3s(1,1,3), v3s::zero, cells[x+3*y+12*z]);
+					expected += cell.column(ray, limit);
+				}
+		if (!near(field.column(ray, limit), expected, 1e-12))
+			fail("volume integration disagrees with per-cell clipping");
+	};
+	check(Ray({-2,-3,-6},{1,1,3}), 20);
+	check(Ray({2,1,3},{-1,-1,-3}), 20);
+	check(Ray({0,0,0},{-1,0,0}), 1);
+	for (int i = 1; i <= 61; ++i)
+		check(Ray({.2*i-6.,.3,-.4}, {std::cos(i),.36,std::sin(i)}), .17*i);
+
+	Volume fog({0,0,0}, {4,2,2}, {.1,.1,.1});
+	fog.setScattering({.4,.4,.4}, .55);
+	fog.setGrid({4,1,1}, {0,1,0,2});
+	const auto total = fog.column(through);
+	if (total != 3) fail("volume density integral");
+	for (scalar u : {.1,.8})
+	{
+		scalar distance;
+		const auto weight = fog.sample(through, 10, total, u, distance);
+		const scalar optical = -std::log1p(-u*(1-std::exp(-1.5)));
+		if (!near(.5*fog.column(through, distance), optical, 1e-13) ||
+			!near(weight.r(), .8*(1-std::exp(-1.5)), 1e-14))
+			fail("scattering inverse CDF or constant source integral");
+	}
+	scalar sum = 0, moment = 0;
+	constexpr int count = 32768;
+	for (int i = 0; i < count; ++i)
+	{
+		const scalar c = 2*(i+.5)/count - 1;
+		const scalar w = fog.phase(c)*4*std::acos(-1.)/count;
+		sum += w;
+		moment += c*w;
+	}
+	if (!near(sum,1,1e-7) || !near(moment,.55,1e-7))
+		fail("Henyey-Greenstein normalization or mean cosine");
+}
+
 } // namespace
 
 int GridUnitTest::testGrid()
 {
 	std::cout << "== voxel coordinates, traversal and stud shading\n";
 	g_fails = 0;
+	testMedia();
 	testBevels();
 	testVoxelization();
+	testGrounded();
 	testFractal();
 
 	{

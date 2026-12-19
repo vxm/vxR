@@ -16,6 +16,8 @@
 #include "Light.h"
 #include "PerfStats.h"
 #include "Scene.h"
+#include "Subsurface.h"
+#include "CompensatedSum.h"
 
 namespace vxCore
 {
@@ -32,9 +34,67 @@ Scene::Scene(ImagePropertiesHandle prop, const std::string &accelName)
 	}
 }
 
+Color Scene::transmit(Color energy, const Ray &ray, scalar limit) const
+{
+	for (const auto &volume : m_volumes)
+		energy = volume.transmit(energy, volume.column(ray, limit));
+	return energy;
+}
+
+Color Scene::propagate(const Color &energy, const Ray &ray, scalar limit) const
+{
+	if (!hasVolumes()) return energy;
+	Color background = energy;
+	RadianceSum air;
+	for (const auto &medium : m_volumes)
+	{
+		const scalar total = medium.column(ray, limit);
+		if (!(total > 0)) continue;
+		background = medium.transmit(background, total);
+		if (!medium.scatters() || m_domes.empty()) continue;
+
+		PERF_COUNT(kVolumeScatter);
+		scalar distance;
+		Color weight = medium.sample(ray, limit, total, MU::getRand(), distance);
+		for (const auto &other : m_volumes)
+			if (&other != &medium)
+				weight = other.transmit(weight, other.column(ray, distance));
+
+		const auto &sky = *m_domes.front();
+		const auto direction = ray.direction().unit();
+		const auto point = ray.origin() + direction*distance;
+		// The phase proposal covers the whole sphere, even below the horizon.
+		// Both proposals use the extracted sun radiance inside its disk.
+		auto gather = [&](const v3s &toLight) {
+			const Ray shadow(point, toLight, VisionType::kOpaque);
+			Collision blocker;
+			PERF_COUNT(kRayShadow);
+			if (throwRay(shadow, blocker)) return;
+			PERF_COUNT(kDomeLookup);
+			const scalar phase = medium.phase(direction.dot(toLight));
+			const scalar solar = sky.hasSun() ?
+				Mis::sunDiskPdf(toLight, sky.sunDirection(), sky.sunSolidAngle()) : 0;
+			const auto light = solar > 0 ? sky.sunDiskRadiance() : sky.lightRadiance(toLight);
+			air.add(weight * attenuate(light, shadow) * (phase / (phase + solar)));
+		};
+		if (sky.hasSun())
+		{
+			scalar pdf;
+			gather(Mis::sampleSunDisk(sky.sunDirection(), sky.sunSolidAngle(), pdf));
+		}
+		gather(Subsurface::scatter(direction, medium.anisotropy()));
+	}
+	const auto source = air.value();
+	return background + Color(source.r(), source.g(), source.b(), 0);
+}
+
 void Scene::build(std::shared_ptr<SceneParser> nodeDB)
 {
 	m_nodeDB = std::move(nodeDB);
+
+	m_volumes.clear();
+	for (const auto &node : m_nodeDB->getNodesByType("vxVolume"))
+		m_volumes.push_back(Volume::read(*node));
 
 	buildDefaultShader();
 
@@ -288,8 +348,23 @@ static Grid::Fractal readFractal(Node &node)
 			result.center = value.asVector3d();
 		}
 		else if (key == "width") result.width = number();
+		else if (key == "growth")
+		{
+			const int sign = integer();
+			if (sign != 1 && sign != -1)
+				throw std::invalid_argument("vxFractal growth must be 1 or -1");
+			result.positive = sign > 0;
+		}
+		else if (key == "operation")
+		{
+			if (value.valueType != ValueType::kString ||
+				(value.asString() != "add" && value.asString() != "subtract"))
+				throw std::invalid_argument("vxFractal operation must be add or subtract");
+			result.subtract = value.asString() == "subtract";
+		}
 		else if (key == "roll") result.roll = number();
 		else if (key == "depth") result.depth = number();
+		else if (key == "noiseRelief") result.noiseRelief = number();
 		else if (key == "orbitRelief") result.orbitRelief = number();
 		else if (key == "trapRadius") result.trapRadius = number();
 		else if (key == "iterations") result.iterations = integer();
@@ -470,6 +545,8 @@ void Scene::buildGrids()
 
 		if (hasAttr("fillColumns") && node->getInt("fillColumns") != 0)
 			grid->fillColumns();
+		if (hasAttr("grounded") && node->getInt("grounded") != 0)
+			grid->keepGrounded();
 
 		auto na = grid->numActiveVoxels();
 		auto totals = grid->getNumberOfVoxels();
@@ -1290,7 +1367,7 @@ Color Scene::domeDirectLight(const Ray &ray, const Collision &collide) const
 		return Color::zero;
 	}
 
-	return dome.sunIrradiance() * ndotl;
+	return attenuate(dome.sunIrradiance() * ndotl, shadow);
 }
 
 int Scene::domeComputeLight(const Ray &ray, Collision &collide) const

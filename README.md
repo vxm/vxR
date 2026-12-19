@@ -8,6 +8,7 @@ An example render with depth of field: [sample image](https://drive.google.com/f
 
 ## What it renders
 
+- **[Volumetric fog](#volumetric-fog).** Bounded homogeneous and discrete-density media with RGB absorption and single scattering from the HDR environment.
 - **Voxel grid.** A uniform grid of active voxels. Resolution and size come from the scene. Without a `fill` attribute the grid builds a ground and a random sprinkle below `y = -0.57`. `fill = "sphere"` builds a ball of voxels around the grid center instead.
 - **Primitives.** Spheres, finite cylinders with both end caps, and planes. A ray starting inside a sphere or cylinder can hit the exit surface.
 - **Environment dome.** `imageNode` supplies the visible background. `lightImageNode` supplies the illumination. `intensity` scales the light only. `lightClamp` caps the brightest channel of a sky sample while preserving its hue. A value of `0` disables the clamp. For a compact sun disk, the clamp applies to the integrated light of the disk.
@@ -173,6 +174,65 @@ python3 tools/compare_harvest.py
 
 [Compare the 4K renders](scenes/garden/sampling.html#harvest). At 192 samples the mean linear luminance in a central 120×120 patch of clay fell from .15683 to .13137 at sigma .58. This describes an appearance change, not a reference error. The runs took 35m29s and 46m44s with identical ray counts. Six interleaved 640×360 runs at 32 samples reversed the timing order. Median render time was 18.14 seconds for Lambert and 16.12 seconds for Oren–Nayar. No consistent shader timing penalty was established.
 
+## Volumetric fog
+
+Add an axis-aligned `vxVolume` to an existing scene. Coordinates and distances use the same world units as the camera and geometry. The following example puts light mist behind the foreground in Garden Harvest.
+
+```
+node
+{
+name = "garden_mist"
+type = "vxVolume"
+active = "true"
+    boundsMin = -4.2 -0.7 -0.3
+    boundsMax = 4.2 4.1 3.9
+    absorption = 0.002 0.002 0.002
+    scattering = 0.090 0.090 0.090
+    anisotropy = 0.55
+    density = 1
+    resolution = 42 56 16
+    densityFile = "garden/fog_density.txt"
+}
+```
+
+- Omit both `resolution` and `densityFile` for homogeneous fog. Omit `scattering` and `anisotropy` for absorption alone. A density multiplier of zero gives clear air. The default multiplier is one.
+- Supply nonnegative linear RGB coefficients per world unit at unit density. These are binary64 numbers, independent of the 0–255 surface pigment convention. Anisotropy is the Henyey–Greenstein mean cosine in the open interval (−1, 1). Zero scatters equally in all directions. Positive values favor forward scattering.
+- The optional density file is relative to the scene. Supply exactly X × Y × Z whitespace-separated nonnegative finite values, X varying fastest, then Y, then Z. The first cell touches `boundsMin`. Each cell has constant density. A dense field uses eight bytes per value. It is loaded once before rendering and shared read-only across workers.
+- Extinction is absorption plus scattering. Camera, reflection, refraction, indirect and shadow segments accumulate transmittance through each intersected box. Each covered cell contributes its actual traversed length times its density to a compensated sum. The renderer applies Beer–Lambert attenuation per channel. Solid voxel palettes and the density field are independent.
+- The single-scattering estimator samples a distance by inverting optical depth along the clipped segment. It integrates direct dome illumination with a phase sample and a detected sun-disk sample, including shadow visibility and attenuation toward the sky. The surface and sky beyond the segment keep their transmitted contributions. Overlapping boxes add extinction. They continue through overlapping geometry, so place them according to the intended medium boundaries.
+- This approximation suits thin atmospheric layers. Explicit lamps receive attenuation but do not illuminate the fog directly. A directionless legacy ambient term stays local. There is no repeated volume scattering, sparse density hierarchy, emission or refraction of volume shadow rays through glass.
+
+### Garden Harvest atmosphere study
+
+Run from the checkout root with the original Garden Harvest assets and Pretoria Gardens HDR available. Use the Oren–Nayar Harvest run above for clear air. The fog generator writes both density files and four atmospheric variants. The second generator builds the [terrain and weathered limewash study](scenes/garden_fog_tide.vx) on the ground mist scene.
+
+```sh
+python3 -B scenes/garden/fog.py
+python3 -B scenes/garden/tide.py
+./build/vxR --queue queues/fog.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+./build/vxR --queue queues/atmosphere.queue --res 3840x2160 --threads 16 --accel bvh --quiet
+python3 tools/compare_fog.py
+python3 tools/test_fog.py
+```
+
+The comparison and test scripts use NumPy. Use a fresh output directory or move earlier renders aside before repeating these jobs since vxR protects existing images. Compare [uniform and discrete absorption](scenes/garden/sampling.html#density) or [clear air and the low bank](scenes/garden/sampling.html#fog). The first pair uses identical RGB coefficients and equal integrated density along the line from (0.55, 1.66, −10.45) toward (1.8, 1.66, 4.5). The optical check ignores geometry on that line. The two mist images are lighting studies with different coefficients. All measurements use the unfiltered linear RGB64 NPY files.
+
+Measured at 3840 × 2160, 192 samples per pixel, seed 271828, split glass, BVH and 16 workers. Percentages are changes in mean linear luminance relative to clear air. The clear frame was reused from the rough diffuse study. Background workloads varied between runs, so the timings are indicative only.
+
+| Garden Harvest | Elapsed | Whole frame | Wall region | Bunny region |
+| --- | ---: | ---: | ---: | ---: |
+| Clear air | 46m 44s | baseline | baseline | baseline |
+| Uniform absorption | 46m 54s | −13.13% | −23.30% | −0.06% |
+| Grid absorption | 37m 42s | −10.14% | −10.26% | −0.03% |
+| Distant mist | 1h 08m 08s | −8.89% | −3.72% | −0.31% |
+| Low mist | 1h 00m 41s | −5.12% | +1.58% | −1.24% |
+
+[Compare the terrain](scenes/garden/sampling.html#tide). Six existing tiles use upward Mandelbrot extrusion, three scales of erosion and two side cuts each. The wall uses a lighter blue, patchy pigment, varied roughness and micro-bump. This variant is excluded from the controlled fog comparison.
+
+[Garden Antiquities](scenes/garden_antiquities.vx) replaces the generated foreground pieces with three [credited museum scans](scenes/garden/scan-credits.txt). The scene uses the same low mist, weathered wall and carved terraces. Regenerate the placement with `python3 -B scenes/garden/antiquities.py`, then render [the queue](queues/antiquities.queue) with the same 4K options. [Compare the sculptures](scenes/garden/sampling.html#scans).
+
+The stats counters `volume_segments`, `volume_cells` and `volume_scatter` count clipped integration passes, cell visits and scattering samples. Inverting depth makes an additional integration pass. Complete renders with a fixed seed and worker count are reproducible. Scattering consumes additional random draws, so its individual paths differ from the absorption controls.
+
 ## Render queue
 
 From the checkout root, run the [two-job preview](queues/preview.queue) with one command.
@@ -211,7 +271,7 @@ Every queue run automatically writes checkpoints beside the queue file. For exam
 ```
 
 - Jobs run in list order. Keep their positions stable or append new jobs. A normal run without `--resume` renders again and updates the checkpoints.
-- vxR publishes a completion record by renaming a temporary file after writing all requested outputs. It checks the job position, scene path and contents, render options, and the paths, sizes and modification times of the output files. This includes the NPY, EXR, display image and any requested stats file. Changing the worker count alone is fine.
+- vxR publishes a completion record by renaming a temporary file after writing all requested outputs. It checks the job position, scene path and contents, external density file contents, render options, and the paths, sizes and modification times of the output files. This includes the NPY, EXR, display image and any requested stats file. Changing the worker count alone is fine.
 - An interrupted still restarts from sample one. Dolly frames have individual checkpoints. Other animations replay the whole job because simulation state depends on previous frames.
 - Queue-level `--resume` requires checkpoints. It cannot infer completion from older stills. For existing dolly EXRs without checkpoints, the separate per-line `--resume` option trusts nonempty frames as described in [camera dolly and EXR sequences](#camera-dolly-and-exr-sequences). Use a fresh output folder for a changed shot. vxR protects existing dolly EXRs from replacement.
 - The queue directory must be writable. Run one instance per queue and give each job its own output paths. Changes to external meshes, HDRIs or the renderer itself are not tracked. Start a fresh run after changing those inputs.
@@ -228,6 +288,7 @@ Common types:
 | `vxRenderSettings` | Resolution, `pixelSamples`, `rayDepth`, `giMultiplier`. |
 | `vxCamera` | Transform, focus, lens, and apertures. |
 | `vxShader` | Select GGX with `brdf = "ggx"` or use the legacy diffuse, reflection, refraction, subsurface and GI coefficients. |
+| `vxVolume` | [Homogeneous or gridded participating medium](#volumetric-fog) with world bounds, RGB coefficients and optional density file. |
 | `vxGrid` | Voxel resolution, size, and shader. Optional `fill`: `sphere` is a ball, `cave` fills the grid and clears `roomMin`..`roomMax`, a capsule of `mouthRadius` out through `mouth`, and a vertical shaft of `skylightRadius`. Optional `noiseScale`, `noiseCarve`, and `noiseAdd` eat holes out of the solid and grow lumps onto it. |
 | `vxFractal` | [Mandelbrot sections](#tidal-fold) in a named grid. |
 | `vxGridGeometry` | PLY surface voxelized into a [named grid](#smooth-mesh-normals-and-physical-bevels) or all grids. |
@@ -254,7 +315,7 @@ The [4K sculpture gallery](scenes/lunar_court/README.md#daylight-court) combines
 
 The preview reduces the film only. To reduce the grid to 1 GiB, change the grid resolution to 1024 and double its bevel radius. The full scene uses 160 samples per pixel at 3840 × 2160.
 
-For a single section, add this node to a scene with a grid named `reef`. Use `fill = "mesh"` to start empty. Grid fill and noise run first, then triangle surfaces, then fractal sections. Each surface and section writes only empty cells. Within each stage, names sort lexicographically. The grid shares one shader. Set `palette` on the box, cave or sphere grid or on individual `vxGridGeometry` nodes to select a color from 0 to 24.
+For a single section, add this node to a scene with a grid named `reef`. Use `fill = "mesh"` to start empty. Grid fill and noise run first, then triangle surfaces, then fractal sections. Surface voxelization and additive sections write only empty cells. Subtractive sections clear occupied cells. Within each stage, names sort lexicographically. The grid shares one shader. Set `palette` on the box, cave or sphere grid or on individual `vxGridGeometry` nodes to select a color from 0 to 24.
 
 ```
 node
@@ -277,9 +338,10 @@ active = "true"
 }
 ```
 
-- `center` is the middle of the maximum extrusion in world space. The square of side `width` spans 3.2 complex units around −0.5 + 0i. `axis` selects X, Y or Z using lowercase letters. `roll` rotates the section about that axis in degrees. The back plane is half the depth along the positive axis. Growth runs toward the negative axis.
+- `center` is the middle of the maximum extrusion in world space. The square of side `width` spans 3.2 complex units around −0.5 + 0i. `axis` selects X, Y or Z using lowercase letters. `roll` rotates the section about that axis in degrees. The back plane is half the depth along the positive axis. Default `growth = -1` extends toward the negative axis. Set `growth = 1` for positive extrusion from the opposite plane.
 - Each sample iterates z² + c from zero until it escapes radius 2 or reaches `iterations`. With `bands = 0`, only points reaching the limit remain. A positive value below the iteration limit admits exterior points surviving at least that many steps. Longer survival builds taller shelves.
 - `orbitRelief` (0 to 1) reserves a fraction of the depth for interior relief. Orbits approaching the circle of radius `trapRadius` (0 to 2) project farther. Positive `terraces` rounds height up to that many steps. Zero leaves only voxel quantization.
+- `noiseRelief` from 0 to 1 erodes the height at three scales before terrace quantization. Set `operation = "subtract"` to cut cavities using the resulting shape. The default operation is `"add"`. Keep the cutting node names after the additive shapes in lexical order. With `grounded = 1` the target grid retains only cells connected by faces to its lowest Y layer. This runs after `fillColumns`, so omit column filling to preserve overhangs.
 - `layerPalette` divides the maximum depth into equal bands from back to front. It overrides the interior `palette` (default 21) and exterior `rimPalette` (default 4). Clipping at the grid edge preserves layer positions.
 
 ### Camera dolly and EXR sequences

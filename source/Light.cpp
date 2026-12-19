@@ -7,6 +7,18 @@
 
 using namespace vxCore;
 
+// Integrate along the physical connection, independent of any offset used
+// to avoid a self-intersection or whether the light casts opaque shadows.
+static Color incident(const Scene *scene, const Color &energy, const Collision &hit,
+					  const v3s &toLight, bool directional = false)
+{
+	if (!scene || !scene->hasVolumes())
+		return energy;
+	const Ray ray(hit.position(), toLight, VisionType::kOpaque);
+	return directional ? scene->attenuate(energy, ray) :
+						 scene->attenuate(energy, ray, toLight.length());
+}
+
 Light::Light()
 {
 	m_shader = std::make_shared<LightShader>();
@@ -60,7 +72,8 @@ Color Light::directSample(const Collision &hit, const GgxBrdf &brdf,
 			(directional || (blocker.position() - hit.position()).dot(dir) < toLight.length()))
 			return Color::zero;
 	}
-	return m_color * brdf.evaluate(dir).projected * m_intensity;
+	return incident(m_scene, m_color * brdf.evaluate(dir).projected * m_intensity,
+					hit, toLight, directional);
 }
 
 scalar Light::radius() const { return m_radius; }
@@ -209,7 +222,7 @@ Color PointLight::acummulationLight(const Ray &, const Collision &collision,
 		// light with castShadows false contributed nothing.
 		if (!m_castShadows || reachesLightSource(ff))
 		{
-			ret = color().gained(lumm);
+			ret = incident(m_scene, color().gained(lumm), collision, p.inverted());
 		}
 	}
 
@@ -292,7 +305,7 @@ Color SphereLight::acummulationLight(const Ray &, const Collision &collision,
 
 		if (!m_castShadows || reachesLightSource(ff))
 		{
-			ret = c.gained(lumm);
+			ret = incident(m_scene, c.gained(lumm), collision, p);
 		}
 	}
 
@@ -362,7 +375,7 @@ Color SunLight::acummulationLight(const Ray &, const Collision &col,
 		// sits between the surface and the sun.
 		if (!m_castShadows || reachesLightSource(ff))
 		{
-			ret = c.gained(lumm);
+			ret = incident(m_scene, c.gained(lumm), col, p);
 		}
 	}
 
@@ -452,7 +465,7 @@ Color DirectLight::acummulationLight(const Ray &, const Collision &collision,
 		if (!m_castShadows ||
 			(PERF_COUNT(kRayShadow), !(m_scene->throwRay(ff, col) == 1)))
 		{
-			ret = color().gained(lumm);
+			ret = incident(m_scene, color().gained(lumm), collision, m_orientation.inverted(), true);
 		}
 	}
 
@@ -489,8 +502,11 @@ Color IBLight::acummulationLight(const Ray &, const Collision &collision,
 				Collision blocker;
 				PERF_COUNT(kRayEnvLight);
 				if (!m_scene->throwRay(shadow, blocker))
-					sum.add(le * e.projected *
-						(m_intensity * (m_gain + std::pow(luma, m_gamma)) / e.pdf));
+				{
+					const auto energy = le * e.projected *
+						(m_intensity * (m_gain + std::pow(luma, m_gamma)) / e.pdf);
+					sum.add(incident(m_scene, energy, collision, dir, true));
+				}
 			}
 			continue;
 		}
@@ -510,13 +526,13 @@ Color IBLight::acummulationLight(const Ray &, const Collision &collision,
 			m_scene->throwRay(f, col);
 			if (col.isValid())
 			{
-				sum.add(col.color().gained(.01));
+				sum.add(m_scene->attenuate(col.color().gained(.01), f, f.distance(col.position())));
 			}
 			else
 			{
 				environmentColor =
 					environmentColor * (scalar)(m_gain + pow(luma, m_gamma));
-				sum.add(environmentColor.gained(lumm));
+				sum.add(m_scene->attenuate(environmentColor.gained(lumm), f));
 			}
 		}
 	}
@@ -532,14 +548,17 @@ v3s AmbientLight::getLightRay(const v3s &position) const
 	return position.inverted();
 }
 
-Color AmbientLight::acummulationLight(const Ray &, const Collision &,
+Color AmbientLight::acummulationLight(const Ray &, const Collision &hit,
 									 const GgxBrdf *brdf) const
 {
 	if (brdf)
 	{
 		// Ambient is constant incident radiance, with no visibility test.
-		const auto e = brdf->evaluate(brdf->sample().direction);
-		return e.pdf > 0 ? m_color * e.projected * (m_intensity / e.pdf) : Color::zero;
+		const auto dir = brdf->sample().direction;
+		const auto e = brdf->evaluate(dir);
+		if (!(e.pdf > 0))
+			return Color::zero;
+		return incident(m_scene, m_color * e.projected * (m_intensity / e.pdf), hit, dir, true);
 	}
 	return m_color * m_intensity;
 }
@@ -592,7 +611,8 @@ Color AreaLight::acummulationLight(const Ray &, const Collision &collision,
 			if (!blocked)
 			{
 				auto ratio = lightRatio(f, orientation);
-				sum.add(color().gained(m_intensity * (ratio * ratio * ratio)));
+				const auto energy = color().gained(m_intensity * (ratio * ratio * ratio));
+				sum.add(incident(m_scene, energy, collision, orientation));
 			}
 		}
 	}

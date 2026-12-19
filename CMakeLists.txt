@@ -54,6 +54,7 @@ set(VXR_SOURCES
 	source/GeometryImporter.cpp
 	source/Global.cpp
 	source/Grid.cpp
+	source/Volume.cpp
 	source/GridUnitTest.cpp
 	source/Image.cpp
 	source/LegoBlock.cpp

@@ -12,6 +12,7 @@
 #include "Cylinder.h"
 #include "Dome.h"
 #include "Grid.h"
+#include "Volume.h"
 #include "Image.h"
 #include "ImageProperties.h"
 #include "Light.h"
@@ -65,6 +66,7 @@ protected:
   vxShaderHandle m_shader = {nullptr};
   std::shared_ptr<Camera> m_camera = {nullptr};
 
+  std::vector<Volume> m_volumes;
   std::vector<std::shared_ptr<Grid>> m_grids;
 
   std::vector<Camera> m_cameras;
@@ -93,6 +95,31 @@ public:
   /// \brief buildShaders
   ///
   void buildShaders();
+
+  bool hasVolumes() const { return !m_volumes.empty(); }
+  bool hasScattering() const
+  {
+    for (const auto &medium : m_volumes)
+      if (medium.scatters()) return true;
+    return false;
+  }
+  Color attenuate(const Color &energy, const Ray &ray,
+                  scalar limit = std::numeric_limits<scalar>::infinity()) const
+  {
+    if (!hasVolumes()) return energy;
+    return transmit(energy, ray, limit);
+  }
+  // Path segments gather airlight. Shadow connections only lose energy.
+  Color propagate(const Color &energy, const Ray &ray,
+                  scalar limit = std::numeric_limits<scalar>::infinity()) const;
+  Color propagateHit(const Color &energy, const Ray &ray, const Collision &hit) const
+  {
+    if (!hasVolumes()) return energy;
+    return propagate(energy, ray, (hit.position() - ray.origin()).length());
+  }
+private:
+  Color transmit(Color energy, const Ray &ray, scalar limit) const;
+public:
   ///
   /// \brief buildClocks
   ///
