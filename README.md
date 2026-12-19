@@ -713,3 +713,20 @@ python3 tools/compare_alloys.py
 Open `images/alloys/index.html` for the frames and raw arrays. The model takes no alloy identity. Adding the difference between endpoint codes to the fresh code recovers the original copper weathered code. The resulting coverage is identical across alloys. The calibrated variant adds the decoded change from half exposure to a full per-face procedural half-exposure map for each alloy and clips to [0, 1]. This gives it additional information. Neither variant fits new weights.
 
 The two target curves are synthetic sensitivity tests. Bronze uses the measured conductor and brass uses a chosen Schlick metal tint. Each alloy keeps its own oxide color across all methods. Comparisons share one random threshold per quad within this study. The score is mean absolute RGB difference divided by mean reference RGB on the central 1440 × 1440 pixels, before display mapping or denoising.
+
+### Brass holdout with separate embeddings
+
+Run from the checkout root with NumPy, the Garden Antiquities HDR and a fresh output directory. The generator trains offline using binary64 and writes the frozen network to `images/holdout/model.npz` before evaluating brass.
+
+```sh
+OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 python3 -B tools/brass_holdout.py
+python3 -B tools/check_holdout.py
+./build/vxR --queue images/holdout/test.queue --threads 16 --res 3840x2160 --accel bvh --quiet
+python3 tools/compare_alloys.py --holdout
+```
+
+Open `images/holdout/index.html` for the 4K frames and RGB64 arrays. Three learned encoders each produce three values. Material uses nominal copper fraction, environment uses humidity and salt inputs, and history uses exposure duration and the fraction after carving. A shared decoder combines the codes with local cut membership, moisture and recess depth. Only coverage is learned. Lighting, the tinted brass shader and oxide finish remain fixed.
+
+Training uses synthetic copper and bronze at fractions 1 and 0.88. Test brass at 0.70 requires extrapolation. This scalar cannot distinguish tin from zinc. The standard case repeats the earlier alloy test. The coastal case increases humidity and salt while retaining the same HDR. No brass response field or half-exposure map goes into the model. The brass reference was known from the earlier study, so this is a training holdout rather than a blind materials validation.
+
+`coverage.json` includes counterfactual tests replacing one code at a time. The linear control extrapolates per-face copper and bronze reference coverage at the test conditions and clips to [0, 1]. It requires both source fields at inference. The neural decoder only needs its saved weights and descriptors. Compare per-quad coverage errors separately from the rendered crop errors in `errors.json`.

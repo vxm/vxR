@@ -1,12 +1,16 @@
 """Validate 4K RGB64 renders and produce a local side-by-side viewer."""
+import argparse
 import json
 from pathlib import Path
 import numpy as np
 
-root = Path("images/alloys")
+parser = argparse.ArgumentParser()
+parser.add_argument("--holdout", action="store_true")
+holdout = parser.parse_args().holdout
+root = Path("images/holdout" if holdout else "images/alloys")
 settings = None
 report = {}
-methods = ("procedural", "transfer", "anchored")
+methods = ("procedural", "separate") if holdout else ("procedural", "transfer", "anchored")
 rect = np.s_[360:1800,1200:2640]
 html = """<!doctype html><meta charset=utf-8><title>Copper history transfer</title>
 <style>body{background:#16191b;color:#eee;font:16px system-ui;margin:3%}
@@ -17,7 +21,13 @@ img{width:100%;display:block;margin:8px 0}a{color:#8ddac7}h2{margin-top:3%}</sty
 Select an image for 4K. Errors use the central 1440 × 1440 linear RGB crop.
 Bronze uses measured reflectance. Brass uses a tinted metal approximation.
 Weathering targets are synthetic.</p>"""
-for alloy in ("bronze", "brass"):
+if holdout:
+    html = html.split("<h1>")[0].replace("repeat(3", "repeat(2").replace(
+        "Copper history transfer", "Brass holdout") + """<h1>Brass held out of training</h1>
+<p>Procedural brass on the left and separate embeddings on the right.
+Select an image for 4K. Relative RGB errors use the central 1440 × 1440 pixels.
+Both climates use synthetic weathering under identical lighting. Brass is a tinted metal approximation.</p>"""
+for alloy in (("standard", "coastal") if holdout else ("bronze", "brass")):
     for state in ("fresh", "weathered"):
         stem = alloy+"_"+state
         html += f"<h2>{alloy.title()} · {state} cut</h2><section>"
