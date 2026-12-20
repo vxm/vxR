@@ -2,7 +2,7 @@
 
 Correctness governs optimization. Keep fast math disabled and use IEEE 754 binary64 per RGB channel throughout light transport and in the linear master. Pursue efficient algorithms, cache locality, multithreading and SIMD while preserving per-pixel sampling order and compensated sums. Verify seeded renders against a single-worker reference and check the ray counts. Keep narrower formats at the input and export boundaries, with denoising confined to a separate copy. See [color and lighting precision](README.md#color-and-lighting-precision).
 
-Next realism improvements, ordered by leverage. They build on the existing HDR dome and sun disk, linear sample buffer, denoise pass, EXR output, and per-mesh BVH.
+The table tracks shipped features and open work. The [Garden measurements](#garden-dolly-and-temporal-stability) and [embedding experiments](#embedding-experiments) record what the tests established and which decisions still need evidence.
 
 The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rendering, camera matching, persistent grid reuse and compositor output.
 
@@ -10,27 +10,53 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| Render Wrangler | In-process queue, shared settings, job overrides, validation, persistent checkpoints and restart | Mid-image sample recovery and automatic asset change detection are outside the current scope |
+| Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, checks on volume fields, maps and textured meshes | Mid-image recovery and tracking every external dependency, including HDRIs |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
-| Camera and transforms | Camera and mesh matrices, thin lens, planar focus, dolly and resumable EXR sequences | Rotation and scale for analytic shapes and grids, blur calibration, optical vignetting and lens profiles |
+| Camera and transforms | Camera and mesh matrices, thin lens, planar focus, resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, blur calibration, optical vignetting and lens profiles |
 | Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation | Full-resolution sky distribution and finite shadow-ray limits |
 | GGX | Visible normals, anisotropy, optional multiple scattering, measured copper, bronze and gold Fresnel | Standalone rough glass, mesh UV tangents and anisotropic multiple-scattering compensation |
-| Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grids, studs, cylinders and [anisotropic UV filtering](README.md#texture-filtering) | Vertex colors, tangent normal maps, secondary-ray footprints, displacement, subdivision, mesh bevels and contact shading |
+| Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grid shells, studs and cylinders | Vertex colors, displacement, subdivision, mesh bevels and contact shading |
+| [Texture mapping](README.md#uv-texture-mapping) | PLY UVs, analytic UVs, albedo and roughness maps, linear mipmaps and [anisotropic filtering](README.md#texture-filtering) for primary hits | Tangent-space normals, mirrored seams, triplanar mapping and secondary-ray footprints |
+| Solid voxel scenes | Triangle voxelization, carve and fill, Mandelbrot sections, palette colors, column fill and occupancy skipping | Filter unresolved detail and compare solid grids with the source mesh at multiple distances |
 | [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and bounded multiple scattering under HDR light](README.md#volumetric-fog) | Sparse traversal, interpolation, additional light types and convergence studies |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
-| Denoising and color | OIDN albedo and normal guides, depth-guided temporal denoising for static-scene dollies, filmic display and sRGB | Faster camera motion, moving objects, reflected and refracted motion, exposure controls and selectable view transforms |
-| Sampling | Worker scheduling, mesh BVH cache, voxel occupancy skipping, adaptive sampling and roulette inside scattering solids | General path roulette and firefly bias tests |
+| Denoising and color | OIDN surface and subsurface guides, [temporal reprojection](README.md#temporal-denoising) for camera dollies through static scenes, filmic display and sRGB | Moving objects, reflected and refracted motion, exposure controls and selectable view transforms |
+| Sampling | Worker scheduling, mesh BVH cache, stable per-sample streams, adaptive sampling with highlight detection and roulette inside scattering solids | Rare indirect paths missed by the pilot, general path roulette and firefly bias tests |
 | Spectral transport | Measured conductor tables integrated into RGB | External spectra, spectral lights and materials, wavelength sampling, XYZ output and reference validation |
 | Blender | Separate F12 extension, scene camera and limited active camera, viewport references and attribute editing | Blender-authored triangles in memory, persistent scene reuse, compositor passes and previews |
-| Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths), [sphere targeting](README.md#caustic-sampling) and [sphere manifold sampling](README.md#sphere-manifold-sampling) | Atmospheric scattering, mesh caustics and multi-object specular chains |
+| Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths), [sphere targeting](README.md#caustic-sampling) and [sphere manifold sampling](README.md#sphere-manifold-sampling) | Mesh caustics, reflective chains and multi-object specular chains |
 | Diffuse research | Lambert and [qualitative Oren–Nayar](README.md#garden-harvest) | EON and Burley comparisons, basalt turntable and layered patina study |
-| Neural research | Research plan | Learned patina, unresolved normal distributions and directional models with analytic fallbacks |
+| Neural research | Offline synthetic [copper history, alloy transfer and held-out brass tests](#embedding-experiments) | Calibrated real samples, unseen shapes and lighting, unresolved normal distributions and directional models |
 
 ## Render Wrangler
 
 The [initial implementation](https://github.com/vxm/vxR/commit/9dcdea75b887d2dd3683e0ad1428ed4fe2b2ec6a) replaced the external render loop with an ordered queue in one vxR process. It validates the job list before work begins and releases each scene before loading the next. The [Garden Court queue](queues/garden.queue) compares four HDR environments with fixed geometry and camera settings.
 
-[Persistent resume](README.md#resuming-a-render-queue) now records completed jobs and individual dolly frames. The restart tests stop a live process, rerun the queue and check that completed outputs survive unchanged. See [queue tests](tools/test_queue.py).
+[Persistent resume](README.md#resuming-a-render-queue) records completed jobs and individual dolly frames. An unsuccessful retry that encounters an existing EXR preserves the previous checkpoint. Stateful animations replay as a unit and keep separate numbered outputs for each frame. The [queue tests](tools/test_queue.py) interrupt a live process, check for altered or missing files and verify that completed outputs survive unchanged.
+
+**Open recovery test.** An interruption at 93.5% of Garden frame 0088 required restarting the frame. For long renders, evaluate saving completed pixel ranges with their binary64 values, denoising guides and render settings. Compare a resumed frame with an uninterrupted run at a different worker count. Measure checkpoint time, storage and byte agreement before enabling this by default.
+
+## Garden dolly and temporal stability
+
+The [painted Garden Antiquities generator](tools/garden_enamel.py) produces a 180-frame, 60 fps camera move toward the wax bunny. The camera travels 0.65 world units with eased endpoints, fixed focal length and a fixed focus target. The scene and HDR lighting stay still.
+
+| Milestone | What changed |
+| --- | --- |
+| Stable sampling (`4412193`) | `stableSamples = 1` keys the random stream by seed, pixel and sample index. A path that terminates early cannot shift the following samples. The default seed of zero also covers random grid construction. |
+| Temporal denoising (`59a34aa`) | A separate pass reconstructs first-hit depth and surface identity, reprojects up to two input frames on either side, and rejects occlusions and large color changes. Accumulation uses compensated binary64 sums. Source and output EXRs store linear float32 RGB. |
+| Frame selection (`2415269`) | `--start-frame` and `--frame-count` select an absolute interval without retiming the clock. [Tests](tools/test_temporal.py) compare a short render with the corresponding full-shot frames byte for byte and check the middle filtered frame with all four neighbors present. |
+
+**Opening test, frames 0000–0004.** The same 3840 × 2160 shot used 192 samples per pixel, spatial denoising and a fixed seed. Each result averages four adjacent-frame comparisons. The first metric divides mean absolute luminance change by the earlier frame's mean luminance. Both metrics include genuine movement.
+
+| Sampling and filtering | Fixed-pixel luminance change | Pixels changing by more than 0.1 stop |
+| --- | ---: | ---: |
+| Original sampling | 2.496% | 6.495% |
+| Stable sampling | 1.211% | 2.208% |
+| Stable sampling with temporal filtering | 0.384% | 0.179% |
+
+The temporal pass retained 99.5% of median strong-edge contrast and changed average luminance by −0.0044%. One and 16 workers produced identical filtered EXRs. Glass improved less than the bunny. The camera moves slowly here, so this test alone gives little evidence about trailing edges at speed.
+
+**Midpoint test, frames 0088–0092.** In progress. Use the [same five source EXRs](README.md#temporal-denoising) for both versions. Compare fixed pixels and the same visible surfaces after camera motion compensation. Inspect the bunny silhouette, glass, ground highlights and newly exposed edges before resuming the sequence. The middle frame has a complete five-frame window. Refilter the full sequence from the original EXRs to give the other four frames their missing neighbors.
 
 ## Scene and camera transforms
 
@@ -40,7 +66,9 @@ The convention, matching Maya and the existing scene files, is row-major storage
 
 Cylinders, analytic spheres, and `vxGrid` object matrices still use translation only (`origin()`). Rotating or scaling those nodes is ignored. Bounding boxes for cylinders and grids still ignore rotation.
 
-## Highest leverage
+Axis-aligned and free planes now share the same intersection check for visible hits and shadows. The [regression tests](source/ShaderUnitTest.cpp) cover translated origins, UV axes, parallel rays and degenerate planes. [Tidal Fold](README.md#tidal-fold) exercises a single 2048³ grid with voxelized triangle sheets and 38 Mandelbrot sections. [Garden Relief](scenes/garden_relief.vx) uses several smaller grids with solid column fill.
+
+## Lighting, materials and image quality
 
 ### 1. Multiple importance sampling (MIS) for dome + sun + BRDF
 
@@ -76,6 +104,8 @@ The shader tests check reciprocity, highlight width, the sampled PDF against num
 
 [Smooth mesh normals and physical bevels](README.md#smooth-mesh-normals-and-physical-bevels) are implemented. PLY meshes support crease-aware corner interpolation. Grid shells, studs and cylinders have optional rounded intersections. The [rabbit study](scenes/ggx_bevel.vx) compares two voxel resolutions with the original mesh. The [lattice scene](scenes/ggx_lattice.vx) tests daylight passing through an open voxel roof.
 
+[UV texture mapping](README.md#uv-texture-mapping) and [texture filtering](README.md#texture-filtering) landed in `1be9d74` and `4412193`. Albedo and roughness are filtered in linear binary64. Bilinear is the default. Trilinear and anisotropic modes use primary-ray footprints, with up to 16 taps along the major axis. Secondary hits still use bilinear filtering. The [UV regression tests](tools/test_uv.py) and [4K Garden study](tools/compare_filters.py) cover different scales and viewing angles. Check motion with the filter mode as the only variable before selecting a new default.
+
 ### 3. Next-event estimation on the dome
 
 Landed with item 1: a sun-disk shadow ray (pdf `1/Ω`, radiance `sunIrradiance/Ω`) and a luminance-binned sample of the rest of the HDR. Still open: a full-resolution CDF (the table is capped near 1024×512) and a finite shadow-ray `tMax` (the separate bullet below, not this item).
@@ -86,22 +116,22 @@ The standalone display path already applies a filmic luminance curve and sRGB en
 
 ### 5. Denoise with guide buffers
 
-First-hit albedo and world normal guides are implemented. [Temporal denoising](README.md#temporal-denoising) reconstructs depth and surface identity for static-scene dollies. In the first five 4K Garden frames with stable samples and spatial denoising, average adjacent-frame luminance variation fell from 1.211% to 0.384%. The median contrast ratio on strong edges was 99.5%. The camera barely moves at this point and the metric includes real motion.
-
-Next, check the fastest part of the dolly against a higher-sample reference. Inspect silhouettes, newly visible surfaces, glass and floor highlights for lag. Measure how much the center-of-pupil approximation costs in defocused areas before adding more guides or separate reflected and refracted motion.
+OIDN uses first-hit albedo and world normals, with optional subsurface guides. The [Garden dolly study](#garden-dolly-and-temporal-stability) tests the additional temporal pass. A higher-sample reference for the fastest poses remains open. Use it to measure any loss of detail in defocused areas, where a single ray through the center of the pupil can see a different surface from some aperture samples.
 
 ## Next tier
 
 - **Mesh detail.** Add tangent-space normal maps, subdivision for smooth silhouettes and topology-aware bevels for hard edges on imported PLY meshes.
-- **Material variation.** Add vertex color as albedo and footprint filtering for fine material detail.
+- **Material variation.** Add vertex color as albedo and filter procedural detail smaller than a pixel.
 - **Ground detail.** Pair procedural roughness with subtle color variation and contact shading.
 - **Camera.** The renderer includes optional circular aperture sampling and a planar focus target with `thinLens = 1`. Validate blur diameter against a focus chart and consider optical vignetting and measured lens profiles.
 - **Shadow rays with a real tMax to the light** — sharper contact, fewer lights leaking through.
-- **Adaptive sampling** is [implemented](README.md#adaptive-sampling) with per-channel error targets, a fixed-weight pilot and full sampling for rare peaks and high-risk reflective surfaces. General path roulette and detecting rare indirect paths missed by the pilot remain open.
+- **Adaptive sampling.** [Highlight detection](README.md#comparing-sampling-methods) reduced raw RGB RMSE from 0.48315 to 0.39674 in the 4K Garden Court test. Fixed sampling scored 0.39439. Three pixels accounted for about 72% of the revised sampler's squared error. Repeat across seeds before changing the default.
 
 ## Volumetric fog and density grids
 
 [Garden Harvest](README.md#garden-harvest-atmosphere-study) now compares clear air, homogeneous absorption, a 42×56×16 density field, distant mist and a 64×64×40 ground bank. The camera, HDR light, materials and leaf occluders are held fixed. Analytical tests check Beer–Lambert transmission, finite shadow lengths, grid crossings, inverse optical depth, phase normalization and the mean scattering cosine. Seeded renders test worker consistency.
+
+[Garden Antiquities](README.md#garden-antiquities-multiple-scattering) compares one and eight scattering orders under the same HDR dome. The renderer accepts 1–16 orders and uses roulette for continuation. The cap can darken optically thick fog. [Volume tests](tools/test_fog.py) include a uniform-sky check. Explicit lights receive attenuation but do not yet light the medium directly.
 
 - **Measure scaling.** A dense 512³ binary64 density field needs 1 GiB. Compare sparse bricks and empty-space skipping against dense traversal. Measure memory, cells visited, wall time and raw RGB64 agreement. Evaluate density interpolation separately.
 - **Extend transport.** Test explicit lights, medium boundaries around solids and multiple scattering against high-sample slab references. Measure variance over seeds. Include the perforated-grid shadow study and measure changes in contrast and integrated radiance.
@@ -121,7 +151,7 @@ The next milestones extend the material calculation to wavelength-resolved light
 ## Later / specialized
 
 - **Subsurface** — [GGX wax](README.md#subsurface-scattering) supports [heterogeneous extinction and absorption with Henyey–Greenstein scattering](README.md#heterogeneous-wax-and-directional-scattering). [Rough dielectric boundaries and subsurface-aware OIDN guides](README.md#rough-dielectric-subsurface-boundaries) are optional. Nested media, measured scattering coefficients and imported volume fields remain open.
-- **Caustics.** Validate the sphere manifold solver on an isolated glass-and-diffuse receiver across seeds before generalizing to meshes.
+- **Caustics.** In the [Garden Relief study](README.md#sphere-manifold-sampling), adding the sphere manifold proposal to cone targeting reduced raw frame RMSE from 0.18975 to 0.17957. Error at the base of the glass increased slightly and wall time rose from 49m08s to 54m34s. Keep the solver optional. Test an isolated glass sphere and diffuse receiver across seeds before generalizing to meshes.
 - **Firefly control.** Assess outlier handling against an unclamped reference and quantify any radiance bias.
 
 ## Research after the current milestones
@@ -148,11 +178,21 @@ Garden Harvest compares Lambert and qualitative Oren–Nayar under identical ill
 4. **Extend surface textures.** GGX supports bilinear, trilinear and anisotropic UV filtering. Evaluate temporal stability under a moving camera and triplanar projection on scans without UVs. Add tangent-space normals and verify mirrored seams.
 5. **Test generative diffusion as an authoring tool.** Let an artist sketch a mineral vein or corrosion mask. Generate a fixed set of object-space material maps once, save them with the scene and allow local repainting. Reuse the exact maps for every frame. Compare time to an approved revision against hand-authored maps. Reject baked highlights, inconsistent seams and edits that leak outside the mask.
 
-**Next decision.** Review the reference shot and the one-seam revision before training anything. If the marble fails under backlighting, investigate thickness, optical coefficients and boundary transport first. Keep the copper capture experiment separate from claims about measured marble.
+**Next decision.** The current bunny dolly uses a fixed sky. The rotating-light take and one-seam revision remain open. Review them before fitting a material to captured data. If the marble fails under backlighting, investigate thickness, optical coefficients and boundary transport first. Keep the copper capture experiment separate from claims about measured marble.
 
 ### Embedding experiments
 
-**Lead experiment — what appears when we carve?** Use a single material volume and expose new sections by removing voxels. Compare two operations in reverse order. Weather the copper and then cut it to expose fresh metal. Cut first and then weather it to allow patina inside the recess. The final geometry is identical. Can a learned representation preserve that difference while a marble vein crossing the same cut stays continuous?
+**Completed offline studies.** The decoder predicts oxide coverage from synthetic examples. The generators bake that coverage into the choice of material on each quad. vxR calculates the lighting. The studies used synthetic exposure curves and do not establish how real alloys corrode.
+
+| Study | Result | Limitation |
+| --- | --- | --- |
+| [Copper history](README.md#copper-history-experiment) (`d60a653`) | Mean absolute coverage error inside the cut was 0.228 percentage points for cutting first and 0.020 for cutting last. Swapping the history codes raised both errors above 78 points. | The test changed depth and resolution within a familiar spiral family. The exposure histories were known. |
+| [Frozen copper transfer](README.md#copper-history-transfer-to-bronze-and-brass) (`a5935b2`) | On weathered cuts, relative RGB error was 9.72% for bronze and 20.29% for brass. Adding the alloy's full half-exposure map reduced those errors to 1.10% and 3.64%. | The calibrated version receives additional per-face information at inference. |
+| [Separate material, environment and history embeddings](README.md#brass-holdout-with-separate-embeddings) (`d723c89`) | Training on copper and bronze gave 10.20% relative RGB error on standard weathered brass and 5.98% in the coastal case. | Brass was excluded from training. Its reference curve was already known. The coastal test changed humidity and salt with the same HDR lighting. Copper fraction alone cannot distinguish tin from zinc. |
+
+The RGB scores compare the central 1440 × 1440 crop of the 4K binary64 master with the matching procedural render before denoising. The [linear control](tools/check_holdout.py) had lower coverage error than the network in all four brass tests. For weathered brass, standard and coastal errors were 3.41 and 2.44 percentage points for the linear control versus 7.36 and 4.79 for the network. The control needs both source coverage fields at inference. Compare storage and input costs alongside accuracy before moving inference into the renderer.
+
+**Open experiment — what appears when we carve a volume?** Remove voxels to reveal an unseen cross-section. Weather the copper and then cut it to expose fresh metal. Cut first and then weather it to allow patina inside the recess. The final geometry is identical. Can a learned representation preserve that difference while a marble vein crossing the same cut stays continuous?
 
 Build paired histories from controlled synthetic fields. Keep original coordinates, exposure history and cut time available to both the procedural baseline and learned model. Hold out cut depths and grid resolutions. Compare hidden cross-sections to ground truth, measure vein alignment across matching halves and verify that untouched regions stay stable. Repeat with the history input removed. A single photograph cannot determine a hidden interior uniquely. With real scans, present plausible alternatives and their uncertainty.
 
@@ -165,7 +205,7 @@ Keep this track independent of image textures. Use the existing procedural shade
 - **Can two concepts be edited independently?** Sweep patina and polishing on a 5 × 5 contact sheet. Measure unwanted changes along each axis. Compare global vectors with a spatial field of local embeddings for a masked edit. Test stability under a dolly and changes in scale.
 - **Does language help?** Compare an artist-selected exemplar with text or image embedding retrieval from the same library. Keep the selected vector editable and render it under unseen HDR lighting. Record which concepts fail, including ambiguous prompts. Treat semantic similarity and physical accuracy as separate scores.
 
-Start with saved vectors and an offline decoder. Only integrate inference in the renderer after a repeatable improvement over the procedural controls. Preserve the raw per-channel results and the exact vector for each sample.
+Keep the saved vectors and offline decoder as a baseline. Only integrate inference in the renderer after a repeatable improvement over the procedural controls. Preserve the raw per-channel results and the exact vector for each sample.
 
 ### Neural shaders
 
