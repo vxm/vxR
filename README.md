@@ -349,6 +349,27 @@ python3 -B tools/test_instances.py
 
 The regression test requires NumPy. For a larger population use `--count 10000 --fixture-only`. When the [painted Garden](#texture-filtering) already exists, the default invocation also writes `images/filter/garden_pebbles.vx` and `images/filter/garden_pebbles_detail.vx`. These are separate stills with the original HDR lighting. The dolly scene stays unchanged.
 
+For the full Garden with 6,000 darker pebbles, use `--clusters`. It leaves the floor in front of the dancing dogs open and fits the stones around the brass rings. Three lamps share the [museum scan](scenes/garden/scan-credits.txt) with separate colors and rotations. The red lamp is 25% larger and sits between the raised rings. This version writes separate files and preserves the 1,000-stone study.
+
+One 54³ grid replaces the three front-left tiles. The rotated tiger scan activates only surface voxels, leaving room for light and shadow below overhangs. The generator also writes `images/filter/garden_pebbles_clusters_open.vx` with the same stones and lamps and an empty space where the tiger sits. Both shots use the original camera and HDR sky.
+
+```sh
+python3 -B tools/instance_garden.py --clusters
+./build/vxR -r -scene images/filter/garden_pebbles_clusters.vx --res 3840x2160 --samples 192 --threads 16 --accel bvh --split-glass --seed 271828 --quiet --out instances/garden-tiger-4k.png --stats-out images/instances/garden-tiger-4k.json
+```
+
+The stress study keeps the 6,000 placements and the three lamps. It adds 24,000 smaller stones, including 4,800 beside a 16% larger tiger on an 84³ grid. To measure the cost of the extra instances separately, the last command renders just the pebbles with a fixed camera and reports median timings and peak memory for both counts.
+
+```sh
+python3 -B tools/instance_garden.py --stress
+./build/vxR -r -scene images/filter/garden_pebbles_stress.vx --res 3840x2160 --samples 192 --threads 16 --accel bvh --split-glass --seed 271828 --quiet --out instances/garden-stress-4k.png --stats-out images/instances/garden-stress-4k.json
+python3 -B tools/benchmark_instances.py --stress
+```
+
+Open the [Garden comparison](scenes/garden/instances.html) locally to compare the included previews. After rendering both shots, reload it for the full 4K images and links to the PNG, EXR and unfiltered RGB64 files. Drag the slider across the full scene or inspect the tiger, gravel and lamps at 3× magnification.
+
+The [seven saved scenes and their inputs](scenes/garden/instances/) include the [54³ tiger](scenes/garden/instances/garden_pebbles_clusters.vx) and [84³ stress study](scenes/garden/instances/garden_pebbles_stress.vx). Use either file directly with `-scene` to skip scene generation. Supply `geometry/tiger_snake.ply` and `geometry/dancing_faun_low.ply` locally. The HDR path defaults to `../../HDRI/pretoria_gardens_4k.exr` relative to the checkout root. Adjust `imagePath` in the scene if needed.
+
 ## Daylight Court
 
 [Garden relief](scenes/garden_relief.vx) retains the Garden Depth camera, lighting and object transforms. It adds a fluted copper bud vase, carved marble cup and ten 60³ or 72³ floor grids. Regenerate with `python3 -B scenes/garden/relief.py`. On a `vxGrid`, optional `fillColumns = 1` extends occupied voxels downward after mesh and fractal placement, carrying the nearest occupied palette above into each gap. Use this for solid reliefs where no overhangs are needed.

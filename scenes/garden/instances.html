@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Garden Court · Voxel tiger and river stones</title>
+<style>
+* {box-sizing:border-box}
+body {background:#101819;color:#f7f0df;font:15px/1.5 system-ui;margin:2vw}
+main {max-width:1600px;margin:auto}
+header,nav,footer,.pair {display:flex;gap:.6rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1 {margin:.1em 0;font:normal clamp(23px,3vw,38px) Georgia,serif}
+small,footer {color:#b3c8c3;font-size:.88rem}
+button {background:#263638;border:1px solid #425758;border-radius:5px;padding:.55em .9em;font:inherit;color:inherit;cursor:pointer}
+button[aria-pressed=true] {background:#f1cf92;color:#201a11;border-color:#f1cf92}
+section {margin:1rem 0 .3rem;position:relative;overflow:hidden;aspect-ratio:16/9;background:#0b1012}
+section div {position:absolute;inset:0;overflow:hidden}
+img {width:var(--width,100%);left:var(--x,0);top:var(--y,0);position:absolute}
+#before {clip-path:inset(0 calc(100% - var(--split,0%)) 0 0)}
+#line {background:#ffefcb;width:2px;left:var(--split,0%);box-shadow:0 0 5px #151517}
+input {margin:0;width:100%;cursor:ew-resize;accent-color:#f1cf92}
+footer {margin-top:1.4rem}
+a {color:#c6e8e1}
+#missing {padding:1em;background:#432b20}
+</style>
+<main>
+  <header>
+    <div><small>vxR &nbsp; / &nbsp; GARDEN COURT</small><h1>Voxel tiger and river stones</h1></div>
+    <nav aria-label="View">
+      <button data-view="0 0 1" aria-pressed="true">Garden</button>
+      <button data-view="120 1440 3">Tiger</button>
+      <button data-view="1020 1440 3">Pebbles</button>
+      <button data-view="1660 1440 3">Lamps</button>
+    </nav>
+  </header>
+  <p id="missing" role="status" hidden>Showing the included 1440 × 810 previews. Render both shots using the README commands to compare them in 4K.</p>
+  <section aria-label="4K comparison">
+    <div><img src="../../images/instances/garden-stress-4k.png" alt="Larger voxel tiger and 30,000 stones"></div>
+    <div id="before"><img src="../../images/instances/garden-tiger-4k.png" alt="Original voxel tiger and 6,000 stones"></div>
+    <div id="line" hidden></div>
+  </section>
+  <input type="range" min="0" max="100" step=".5" value="0" aria-label="Percentage of the first render visible from the left">
+  <div class="pair">
+    <button id="first">54³ &nbsp;·&nbsp; 6,000 stones</button>
+    <span>Drag the slider or choose a render</span>
+    <button id="last" aria-pressed="true">84³ &nbsp;·&nbsp; 30,000 stones</button>
+  </div>
+  <footer>
+    <span>3840 × 2160 &nbsp;·&nbsp; 192 samples per pixel &nbsp;·&nbsp; Pretoria Gardens HDR</span>
+    <span>54³ &nbsp;
+      <a href="../../images/instances/garden-tiger-4k.png">PNG</a> ·
+      <a href="../../images/instances/garden-tiger-4k.exr">EXR</a> ·
+      <a href="../../images/instances/garden-tiger-4k.npy">RGB64</a>
+    </span>
+    <span>84³ &nbsp;
+      <a href="../../images/instances/garden-stress-4k.png">PNG</a> ·
+      <a href="../../images/instances/garden-stress-4k.exr">EXR</a> ·
+      <a href="../../images/instances/garden-stress-4k.npy">RGB64</a>
+    </span>
+    <span><a href="scan-credits.txt">Scan credits</a> · <a href="companion-credits.txt">Sculptures</a> · <a href="venus-credit.txt">Venus</a></span>
+  </footer>
+</main>
+<script>
+const stage = document.querySelector('section'), slider = document.querySelector('input');
+const first = document.querySelector('#first'), last = document.querySelector('#last');
+function compare(value) {
+  slider.value = value;
+  stage.style.setProperty('--split', value + '%');
+  document.querySelector('#line').hidden = value === 0 || value === 100;
+  first.setAttribute('aria-pressed', value === 100);
+  last.setAttribute('aria-pressed', value === 0);
+}
+first.onclick = () => compare(100);
+last.onclick = () => compare(0);
+slider.oninput = () => compare(slider.valueAsNumber);
+compare(0);
+const views = document.querySelectorAll('[data-view]');
+for (const button of views) {
+  button.onclick = () => {
+    const [x,y,zoom] = button.dataset.view.split(' ').map(Number);
+    stage.style.setProperty('--width', zoom * 100 + '%');
+    stage.style.setProperty('--x', -100 * x * zoom / 3840 + '%');
+    stage.style.setProperty('--y', -100 * y * zoom / 2160 + '%');
+    for (const item of views) item.setAttribute('aria-pressed', item === button);
+  };
+}
+Promise.all([...document.images].map(image => image.decode())).catch(() => {
+  document.querySelector('#missing').hidden = false;
+  document.querySelector('footer span').textContent = 'Preview · 192 samples per pixel · Pretoria Gardens HDR';
+  for (const link of document.querySelectorAll('footer a[href^="../../images/"]')) {
+    link.parentElement.hidden = true;
+  }
+  for (const image of document.images) {
+    image.src = image.getAttribute('src').replace('../../images/instances/', 'instances/').replace('-4k.png', '-preview.jpg');
+  }
+});
+</script>
+</html>

@@ -36,6 +36,10 @@ image.*.jpg
 *.png
 *.bmp
 
+# Small comparison viewer assets shipped with the Garden scenes.
+!scenes/garden/instances/garden-tiger-preview.jpg
+!scenes/garden/instances/garden-stress-preview.jpg
+
 # Plates from every worktree. Layout: images/README.md
 images/**
 !images/README.md

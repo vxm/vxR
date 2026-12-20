@@ -18,7 +18,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grid shells, studs and cylinders | Vertex colors, displacement, subdivision, mesh bevels and contact shading |
 | [Texture mapping](README.md#uv-texture-mapping) | PLY UVs, analytic UVs, albedo and roughness maps, linear mipmaps and [anisotropic filtering](README.md#texture-filtering) for primary hits | Tangent-space normals, mirrored seams, triplanar mapping and secondary-ray footprints |
 | Solid voxel scenes | Triangle voxelization, carve and fill, Mandelbrot sections, palette colors, column fill and occupancy skipping | Filter unresolved detail and compare solid grids with the source mesh at multiple distances |
-| [Geometry instancing](#geometry-instancing) | Shared PLY meshes, per-placement transforms and material overrides, Garden pebble patch tested up to 10,000 placements in isolation | Scatter masks, motion tests, Blender collection instances and large foliage populations |
+| [Geometry instancing](#geometry-instancing) | Shared PLY meshes, per-placement transforms and material overrides, 30,000 pebbles and three lamps rendered in the 4K Garden | Scatter masks, motion tests, Blender collection instances and large foliage populations |
 | [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and bounded multiple scattering under HDR light](README.md#volumetric-fog) | Sparse traversal, interpolation, additional light types and convergence studies |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
 | Denoising and color | OIDN surface and subsurface guides, [temporal reprojection](README.md#temporal-denoising) for camera dollies through static scenes, filmic display and sRGB | Moving objects, reflected and refracted motion, exposure controls and selectable view transforms |
@@ -57,7 +57,7 @@ The [painted Garden Antiquities generator](tools/garden_enamel.py) produces a 18
 
 The temporal pass retained 99.5% of median strong-edge contrast and changed average luminance by −0.0044%. One and 16 workers produced identical filtered EXRs. Glass improved less than the bunny. The camera moves slowly here, so this test alone gives little evidence about trailing edges at speed.
 
-**Midpoint test, frames 0088–0092.** In progress. Use the [same five source EXRs](README.md#temporal-denoising) for both versions. Compare fixed pixels and the same visible surfaces after camera motion compensation. Inspect the bunny silhouette, glass, ground highlights and newly exposed edges before resuming the sequence. The middle frame has a complete five-frame window. Refilter the full sequence from the original EXRs to give the other four frames their missing neighbors.
+**Midpoint test, frames 0088–0092.** Filtering the [same five 4K EXRs](README.md#temporal-denoising) reduced mean relative luminance change at fixed pixels from 4.69% to 3.67%. After matching the first visible surface at 97.66% of pixels, change fell from 2.10% to 0.75% overall and from 2.48% to 0.57% on the bunny. Glass remained the hardest region at 7.46% before and 5.99% after. The metric includes real changes in reflections. Only frame 0090 had a complete five-frame window. Refilter from the original EXRs when neighboring frames are available.
 
 ## Geometry instancing
 
@@ -76,7 +76,22 @@ The temporal pass retained 99.5% of median strong-edge contrast and changed aver
 
 Medians of three local runs at 384 × 216, four samples, four workers, BVH and no denoising. All four prototypes load even for a single placement. Scene build excludes text parsing, which took 204 ms at 10,000 placements. The renderer reused mesh caches after the first run. A 4K render was running concurrently, so the most useful differences are memory and load count. Run [the benchmark](tools/benchmark_instances.py) with `python3 -B tools/benchmark_instances.py` after building vxR. It requires NumPy.
 
-**Next.** Try a sparser patch with tighter clusters and fewer pale stones in the center. Check contact shadows and reflections during a dolly. Measure curvature error under nonuniform scaling. Explore scatter masks painted in world space, density controlled by a grid, and larger populations of leaves or grass. Investigate Blender collection instances.
+**Clustered Garden.** The [second study](README.md#geometry-instancing) places 6,000 stones in irregular groups with open floor between them. The number of pale stones falls from 265 to 151. Three differently sized lamps share a single 164,999-triangle scan. All 6,003 placements touch the floor and the stone footprints clear the brass rings and each other.
+
+**Voxel shadows.** The same shot replaces the three front-left tiles with a 54³ mesh grid of the tiger. Its 5,790 active cells preserve overhangs. In a 4K center-ray test, another cell of that grid blocked the direction to the center of the HDR sun at 24,604 of 176,931 visible, sun-facing points (13.9%). This measures geometric self-shadowing along one direction. The final lighting also includes the rest of the sky, the finite sun disk and indirect light.
+
+**Stress study.** A 16% larger tiger on an 84³ grid has 14,086 active cells and 14.9% self-shadowing by the same test. The 30,000 pebbles account for 61,440,000 placed triangles from the same four meshes. The [standalone benchmark](tools/benchmark_instances.py) with `--stress` isolates the stones at 384 × 216, four samples and four workers. Three-run medians while the 4K jobs shared the machine were as follows.
+
+| Stones | PLY loads | Peak process memory | Parse | Scene build | Ray tracing |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 6,000 | 4 | 40.5 MiB | 181 ms | 29 ms | 293 ms |
+| 30,000 | 4 | 127.8 MiB | 1,607 ms | 99 ms | 289 ms |
+
+Parsing the individual scene nodes took the most time at 30,000 placements. The small difference in tracing time is within run-to-run variation. Measure a compact representation for batches of transforms before increasing populations further.
+
+**Full Garden results.** Both [4K stills](scenes/garden/instances.html) used 192 samples per pixel, seed 271828, 16 workers and the same Pretoria Gardens HDR sky. Each traced 1,592,524,800 camera rays. The 54³ tiger with 6,000 stones took 3 h 08 min and peaked at 6.33 GiB. The larger 84³ tiger with 30,000 stones took 3 h 06 min and peaked at 6.34 GiB. The jobs overlapped each other and a separate dolly render, so these times cannot establish a speed advantage. Both unfiltered RGB64 arrays and both EXRs passed dimension and finite-value checks.
+
+**Next.** Check contact shadows and reflections during a dolly. Measure curvature error under nonuniform scaling. Explore scatter masks painted in world space, density controlled by a grid, and larger populations of leaves or grass. Investigate Blender collection instances.
 
 ## Scene and camera transforms
 

@@ -1,10 +1,10 @@
-"""Reproduce the standalone pebble study in ROADMAP.md. Requires NumPy."""
+"""Reproduce the standalone pebble studies in ROADMAP.md. Requires NumPy."""
+import argparse
 import json
 from pathlib import Path
 import shutil
 from statistics import median
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 
 import numpy as np
@@ -12,10 +12,10 @@ import numpy as np
 import instance_garden as garden
 
 
-def measure(binary, root, count, shared):
+def measure(binary, root, count, shared, stress=False):
     scene = root / "stones.vx"
     materials = garden.prototypes("") if shared else garden.finishes()
-    scene.write_text(garden.fixture() + materials + "".join(garden.instances(count, shared)))
+    scene.write_text(garden.fixture() + materials + "".join(garden.instances(count, shared, stress=stress)))
     stats = scene.with_suffix(".json")
     command = [binary, "-r", "-scene", scene, "--accel", "bvh", "--threads", "4",
                "--seed", "271828", "--res", "384x216", "--samples", "4", "--no-denoise",
@@ -26,6 +26,7 @@ def measure(binary, root, count, shared):
         loads = log.count("PLY: Num vertex:")
         assert loads == (4 if shared else count), loads
         report = json.loads(stats.read_text())
+        assert report["checks"]["all_ok"] and not report["build"]["fast_math"]
         times = report["timings_sec"]
         rows.append(dict(peak_mib=report["process"]["peak_rss_bytes"] / 2**20,
                          parse_ms=1000*times["scene_parse"], build_ms=1000*times["scene_build"],
@@ -37,7 +38,12 @@ def measure(binary, root, count, shared):
     return pixels
 
 
-def main(binary):
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", default="./build/vxR")
+    parser.add_argument("--stress", action="store_true", help="Compare 6,000 and 30,000 shared stones")
+    args = parser.parse_args()
+    binary = args.binary
     garden.OUT.mkdir(parents=True, exist_ok=True)
     vertices, faces = garden.sphere()
     with TemporaryDirectory(prefix="vxR pebbles ") as tmp:
@@ -45,6 +51,10 @@ def main(binary):
         for i in range(4):
             garden.pebble(i, vertices, faces)
             shutil.copy(garden.OUT / f"pebble{i}.ply", root)
+        if args.stress:
+            for count in (6000, 30000):
+                measure(binary, root, count, True, stress=True)
+            return
         measure(binary, root, 1, True)
         shared = measure(binary, root, 1000, True)
         measure(binary, root, 10000, True)
@@ -53,4 +63,4 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "./build/vxR")
+    main()
