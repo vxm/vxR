@@ -449,8 +449,9 @@ TriRef &TriangleMesh::addTriangle(unsigned long a, unsigned long b,
 	const auto &vc = m_vertices[c];
 	// TriRef keeps the normals by reference. The referent has to be a member
 	// that outlives the triangle, not a local copy.
-	if (!(m_smoothAngle > 0) && a < m_vertexNormals.size() && b < m_vertexNormals.size() &&
-		c < m_vertexNormals.size())
+	const bool authored = a < m_vertexNormals.size() && b < m_vertexNormals.size() &&
+						  c < m_vertexNormals.size();
+	if (!m_windingVisibility && !(m_smoothAngle > 0) && authored)
 	{
 		m_triangles.emplace_back(va, vb, vc, m_vertexNormals[a],
 								 m_vertexNormals[b], m_vertexNormals[c], uvRefA,
@@ -461,8 +462,16 @@ TriRef &TriangleMesh::addTriangle(unsigned long a, unsigned long b,
 		auto face = (vb - va).cross(vc - va);
 		if (face.dot(face) > 0)
 			face.setUnit();
-		if (m_smoothAngle > 0 && a < m_vertexNormals.size() && face.dot(m_vertexNormals[a]) < 0)
+		if (!m_windingVisibility && m_smoothAngle > 0 && a < m_vertexNormals.size() && face.dot(m_vertexNormals[a]) < 0)
 			face.invert();
+		if (m_windingVisibility && !(m_smoothAngle > 0))
+		{
+			// TriRef uses n1 for culling. Keep any authored shading normals
+			// separate, just as for the generated smooth normals.
+			for (const auto i : {a, b, c})
+				m_cornerNormals.push_back(authored && m_vertexNormals[i].dot(face) > 0 ?
+										  m_vertexNormals[i] : face);
+		}
 		m_faceNormals.push_back(face);
 		const auto &n = m_faceNormals.back();
 		m_triangles.emplace_back(va, vb, vc, n, n, n, uvRefA, uvRefB, uvRefC);

@@ -100,6 +100,15 @@ Attribute SceneParser::parseAttribute(const std::string &txt)
 #endif
 	}
 
+	// Do not silently drop malformed optional fields that control whether
+	// the scene has any light or what is carved out of a solid grid.
+	if (ret.first.empty())
+	{
+		const auto field = txt.substr(0, txt.find_first_of(" \t="));
+		if (field == "emission" || field == "emissionOpticalDepth" ||
+			field == "interiorPalette" || field == "roll")
+			throw std::invalid_argument("Malformed scene attribute: " + field);
+	}
 	return ret;
 }
 
@@ -128,13 +137,14 @@ Status SceneParser::parseNodeBody(std::ifstream &inFile,
 		}
 		else
 		{
-			unsigned int ind = StringUtils::indentation(line);
-			if (ind >= line.size())
+			const auto ind = line.find_first_not_of(" \t");
+			if (ind == std::string::npos)
 			{
 				continue;
 			}
 
 			// then we are reading an attribute
+			line.erase(line.find_last_not_of(" \t") + 1);
 			const auto &&attr = parseAttribute(line.substr(ind));
 			if (!attr.first.empty())
 			{

@@ -13,11 +13,11 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, checks on volume fields, maps and textured meshes | Mid-image recovery and tracking every external dependency, including HDRIs |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | Camera and transforms | Camera and mesh matrices, thin lens, planar focus, resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, blur calibration, optical vignetting and lens profiles |
-| Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation | Full-resolution sky distribution and finite shadow-ray limits |
+| Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation, [emitting PLY surfaces with area sampling](README.md#incandescent-garden) | Full-resolution sky distribution, instanced emitters and direct mesh lighting in fog |
 | GGX | Visible normals, anisotropy, optional multiple scattering, measured copper, bronze and gold Fresnel | Standalone rough glass, mesh UV tangents and anisotropic multiple-scattering compensation |
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grid shells, studs and cylinders | Vertex colors, displacement, subdivision, mesh bevels and contact shading |
 | [Texture mapping](README.md#uv-texture-mapping) | PLY UVs, analytic UVs, albedo and roughness maps, linear mipmaps and [anisotropic filtering](README.md#texture-filtering) for primary hits | Tangent-space normals, mirrored seams, triplanar mapping and secondary-ray footprints |
-| Solid voxel scenes | Triangle voxelization, carve and fill, Mandelbrot sections, palette colors, column fill and occupancy skipping | Filter unresolved detail and compare solid grids with the source mesh at multiple distances |
+| Solid voxel scenes | Triangle voxelization, [sealed interior fill and ellipsoid cuts](README.md#carving-the-voxel-tiger), Mandelbrot sections, palette colors, column fill and occupancy skipping | Filter unresolved detail and compare solid grids with the source mesh at multiple distances |
 | [Geometry instancing](#geometry-instancing) | Shared PLY meshes, per-placement transforms and material overrides, 30,000 pebbles and three lamps rendered in the 4K Garden | Scatter masks, motion tests, Blender collection instances and large foliage populations |
 | [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and bounded multiple scattering under HDR light](README.md#volumetric-fog) | Sparse traversal, interpolation, additional light types and convergence studies |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
@@ -91,6 +91,8 @@ Parsing the individual scene nodes took the most time at 30,000 placements. The 
 
 **Full Garden results.** Both [4K stills](scenes/garden/instances.html) used 192 samples per pixel, seed 271828, 16 workers and the same Pretoria Gardens HDR sky. Each traced 1,592,524,800 camera rays. The 54³ tiger with 6,000 stones took 3 h 08 min and peaked at 6.33 GiB. The larger 84³ tiger with 30,000 stones took 3 h 06 min and peaked at 6.34 GiB. The jobs overlapped each other and a separate dolly render, so these times cannot establish a speed advantage. Both unfiltered RGB64 arrays and both EXRs passed dimension and finite-value checks.
 
+**Carved interiors.** [Four tiger studies](README.md#carving-the-voxel-tiger) share the 84³ grid and the wide 4K camera for the sun visibility check. The original shell blocked its own light at 14.90% of sun-facing points, the ochre cuts at 16.48%, the raven opening at 19.51% and the winged figure at 19.91%. The last two share the same 13,159 cells. Each sculpture conceals different parts of the opening. All four shapes have 694 cells touching the bottom layer and no detached cells. The comparison images are 960 × 540 close-ups.
+
 **Next.** Check contact shadows and reflections during a dolly. Measure curvature error under nonuniform scaling. Explore scatter masks painted in world space, density controlled by a grid, and larger populations of leaves or grass. Investigate Blender collection instances.
 
 ## Scene and camera transforms
@@ -104,6 +106,12 @@ Cylinders, analytic spheres, and `vxGrid` object matrices still use translation 
 Axis-aligned and free planes now share the same intersection check for visible hits and shadows. The [regression tests](source/ShaderUnitTest.cpp) cover translated origins, UV axes, parallel rays and degenerate planes. [Tidal Fold](README.md#tidal-fold) exercises a single 2048³ grid with voxelized triangle sheets and 38 Mandelbrot sections. [Garden Relief](scenes/garden_relief.vx) uses several smaller grids with solid column fill.
 
 ## Lighting, materials and image quality
+
+### Incandescent Garden
+
+The [bunny-only study](README.md#incandescent-garden) uses the transformed rabbit triangles as the sole source. It traced 1,592,524,800 camera rays at 3840 × 2160 and 192 samples per pixel with 16 workers. The run took 28 min 38 s, including output and some overlap with smaller tests. The renderer recorded zero dome lookups. The unfiltered RGB64 master and linear EXR both passed finite-value checks. With emission removed, all raw channels in a 320 × 180 control were zero.
+
+The [panel test](tools/check_mesh_emission.py) covers one-sided visibility, area weighting, attenuation, occlusion and reproducibility. On its nearly uniform receiver, the sampled-light estimator had 8.73% of the red-channel spatial variance of the material-only estimate at 128 samples. Their mean red values were 0.63677 and 0.64081. This is a local test of the estimator. The full Garden includes different materials, curved surfaces and glass.
 
 ### 1. Multiple importance sampling (MIS) for dome + sun + BRDF
 

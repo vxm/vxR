@@ -135,6 +135,9 @@ protected:
 	long m_occCells2 = 0;
 	bool m_occValid = false;
 
+	enum class Flood { GroundedSolids, ExteriorAir };
+	std::vector<bool> boundaryConnected(Flood mode) const;
+
 	bool intersectVoxel(const Ray &ray, Collision &col, long x, long y, long z) const;
 
 public:
@@ -610,6 +613,10 @@ public:
 				  scalar mouthRadius, scalar skylightRadius,
 				  unsigned char colorIndex, scalar floorY = -1.0e20);
 	void fillColumns();
+	/// Fill only air with no face-connected path to any outer face.
+	void fillEnclosed(unsigned char palette);
+	/// Remove centers inside a world-space ellipsoid, rolled from +X toward +Y.
+	void carveEllipsoid(const v3s &center, const v3s &radii, scalar rollDegrees);
 	/// Remove solids without a face-connected path to local y = 0.
 	void keepGrounded();
 	/// Highest exposed surface under the footprint that sits near nearY,

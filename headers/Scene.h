@@ -17,6 +17,7 @@
 #include "ImageProperties.h"
 #include "Light.h"
 #include "Matrix44.h"
+#include "MeshLights.h"
 #include "PLYImporter.h"
 #include "Plane.h"
 #include "Ray.h"
@@ -66,6 +67,7 @@ protected:
   vxShaderHandle m_shader = {nullptr};
   std::shared_ptr<Camera> m_camera = {nullptr};
 
+  MeshLights m_meshLights;
   std::vector<Volume> m_volumes;
   std::vector<std::shared_ptr<Grid>> m_grids;
 
@@ -96,6 +98,7 @@ public:
   ///
   void buildShaders();
 
+  const MeshLights &meshLights() const { return m_meshLights; }
   bool hasVolumes() const { return !m_volumes.empty(); }
   bool hasScattering() const
   {

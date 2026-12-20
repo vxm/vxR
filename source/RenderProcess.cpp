@@ -433,7 +433,11 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 		return Color::zero;
 	}
 
-	return m_scene->propagateHit(shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo), ray, col);
+	auto energy = shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo);
+	const auto &lights = m_scene->meshLights();
+	if (!lights.empty())
+		energy += lights.evaluate(ray, col).radiance;
+	return m_scene->propagateHit(energy, ray, col);
 }
 
 Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
@@ -725,12 +729,18 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Shader &shader,
 								 unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted)
 {
+	const auto &lights = m_scene->meshLights();
 	if (brdf.matchedExit() && transmitted)
 	{
 		const Ray next(brdf.rayOrigin(col.position()), *transmitted, VisionType::kOpaque);
 		Collision hit;
 		if (m_scene->throwRay(next, hit))
-			return m_scene->propagateHit(bounces ? shadeHit(next, hit, bounces - 1) : Color::zero, next, hit);
+		{
+			auto energy = bounces ? shadeHit(next, hit, bounces - 1) : Color::zero;
+			if (!lights.empty())
+				energy += lights.evaluate(next, hit).radiance;
+			return m_scene->propagateHit(energy, next, hit);
+		}
 		const auto sky = m_scene->dome();
 		if (!sky)
 			return Color::zero;
@@ -740,7 +750,7 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 	RadianceSum result;
 	result.add(shader.getLightLoop(ray, col, &brdf));
 	const auto dome = m_scene->dome();
-	if (!dome && !bounces)
+	if (!dome && lights.empty() && !bounces)
 		return result.value();
 
 	const auto &n = brdf.normal();
@@ -779,21 +789,23 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		Collision hit;
 		if (m_scene->throwRay(next, hit))
 		{
-			if (!continuation)
-			{
-				// The last BRDF sample still sees air up to the blocker.
-				// Blocked light proposals never estimate this contribution.
-				if (path != Path::shadow && m_scene->hasScattering())
-					return m_scene->propagateHit(Color::zero, next, hit) * e.projected / e.pdf;
+			if (path == Path::shadow)
 				return Color::zero;
-			}
 			// The cone estimator integrates only paths whose first hit is the
 			// chosen glass. Blockers retain their full BRDF weight.
 			const bool onGlass = target && hit.m_geo == target;
 			if (path == Path::caustic && !onGlass)
 				return Color::zero;
 			const scalar density = e.pdf + (onGlass ? cone.pdf(dir) + manifold.pdf(dir) : 0);
-			return m_scene->propagateHit(shadeHit(next, hit, bounces - 1), next, hit) * e.projected / density;
+			auto energy = continuation ? shadeHit(next, hit, bounces - 1) : Color::zero;
+			if (!lights.empty())
+			{
+				// Only emitted light competes with an area sample. Reflected
+				// radiance and in-scattering keep the full continuation weight.
+				const auto le = lights.evaluate(next, hit);
+				energy += le.radiance * (m_mis ? density / (density + le.pdf) : 1);
+			}
+			return m_scene->propagateHit(energy, next, hit) * e.projected / density;
 		}
 		if (!dome || path == Path::caustic)
 			return Color::zero;
@@ -807,6 +819,29 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		return m_scene->propagate(le, next) * e.projected / (e.pdf + lightPdf);
 	};
 
+	if (m_mis && !lights.empty())
+	{
+		const auto point = lights.sample(origin);
+		if (point.mesh)
+		{
+			const Ray shadow(origin, point.direction, VisionType::kOpaque);
+			const auto e = brdf.evaluate(shadow.direction());
+			if (e.pdf > 0)
+			{
+				PERF_COUNT(kRayShadow);
+				Collision hit;
+				// A nearer triangle of the same mesh can hide the sample.
+				if (m_scene->throwRay(shadow, hit) && hit.m_geo == point.mesh &&
+					hit.m_primitiveId == point.triangle)
+				{
+					const auto le = lights.evaluate(shadow, hit);
+					const auto distance = (hit.position() - origin).length();
+					result.add(m_scene->attenuate(le.radiance, shadow, distance) *
+							   e.projected / (le.pdf + e.pdf));
+				}
+			}
+		}
+	}
 	if (m_mis && dome)
 	{
 		if (dome->hasSun() && n.dot(dome->sunDirection()) > 0)
@@ -977,8 +1012,8 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 														   guides ? &raw : nullptr, true);
 				if (!seenCol.isValid())
 				{
-					m_scene->domeThrowRay(in, seenCol);
-					return m_scene->propagate(seenCol.color(), in);
+					const bool sky = m_scene->domeThrowRay(in, seenCol);
+					return m_scene->propagate(sky ? seenCol.color() : Color::zero, in);
 				}
 				// A direct view of glass or a narrow glossy lobe can look
 				// quiet until a rare path connects to the sun. Guard even

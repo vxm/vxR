@@ -15,7 +15,7 @@ An example render with depth of field: [sample image](https://drive.google.com/f
 - **Dome sampling.** Multiple importance sampling (MIS) combines a material sample, a shadow ray toward a detected sun disk, and a sky shadow ray. With an EXR light map, brighter patches of sky receive more samples. The renderer builds a table of at most 1024 × 512 cells and reads colors at full resolution. An 8-bit image or a map with no positive luminance uses uniform hemisphere sampling.
 - **Meshes.** ASCII PLY files, either as triangle meshes or voxelized into a grid (`vxGridGeometry`). The per-mesh triangle BVH (default) is written beside the PLY as `<file>.<16 hex>.mbvh`. The hex is a hash of the transform. The cache is reused when the file size, modification time, transform, and builder version still match. `VXR_MESH=csr` and `VXR_MESH=ref` skip that tree.
 - **Camera.** A perspective camera with focal length, film apertures, focus distance, and lens size for thin-lens depth of field. The node's 4x4 is Maya-style camera-to-world (translation in the last row); rays are built in camera space and then transformed. Optional `glow` and `glowSpread` trace a second ray from the same point on the lens, scattered by `glowSpread` radians, and add `glow` times its radiance. The color is still the double-precision sample, so a bright source blooms and a dim surface does not. The display image is the first time that energy is folded into 8 bits.
-- **Lights.** Area, point, sphere, sun, directional, ambient, and image-based lights, with shadow rays. A dome can light the scene on its own.
+- **Lights.** [Emitting meshes](#incandescent-garden), area, point, sphere, sun, directional, ambient, and image-based lights, with shadow rays. A dome or an emitting mesh can light the scene on its own.
 - **Shading.** [GGX materials](#ggx-materials) support dielectrics, [translucent wax](#subsurface-scattering) and metals, with [measured conductor Fresnel](#measured-conductors), [procedural roughness](#procedural-roughness), [micro-bump mapping](#procedural-micro-bump-mapping), [albedo variation](#procedural-albedo-variation) and [curvature-aware wear](#curvature-aware-material-variation). Existing shaders keep their diffuse, glossy reflection, refraction, subsurface and GI coefficients. Ray depth and samples per pixel come from the render settings.
 - **Output.** Each render writes three files with a common stem. The default display path is `images/<scene>/<scene>.jpg` in the main checkout, shared by all worktrees. vxR adds a suffix such as `.0002` to avoid overwriting an existing render. Relative `--out` paths start under that `images/` folder. Absolute paths are used as given.
 
@@ -304,12 +304,36 @@ Common types:
 | `vxGrid` | Voxel resolution, size, and shader. Optional `fill`: `sphere` is a ball, `cave` fills the grid and clears `roomMin`..`roomMax`, a capsule of `mouthRadius` out through `mouth`, and a vertical shaft of `skylightRadius`. Optional `noiseScale`, `noiseCarve`, and `noiseAdd` eat holes out of the solid and grow lumps onto it. |
 | `vxFractal` | [Mandelbrot sections](#tidal-fold) in a named grid. |
 | `vxGridGeometry` | PLY surface voxelized into a [named grid](#smooth-mesh-normals-and-physical-bevels) or all grids. |
-| `vxGeometry` | PLY triangle mesh with optional [smooth shading](#smooth-mesh-normals-and-physical-bevels). |
+| `vxGridCut` | [Ellipsoidal cut](#carving-the-voxel-tiger) into a named grid after voxelization and filling. |
+| `vxGeometry` | PLY triangle mesh with optional [smooth shading](#smooth-mesh-normals-and-physical-bevels) and [emission](#incandescent-garden). |
 | `vxInstance` | A placement of a shared [mesh prototype](#geometry-instancing) with its own transform, color and shader. |
 | `vxSphere`, `vxCylinder`, `vxPlane` | Analytic primitives. |
 | `vxDome` | Optional `yaw` in degrees rotates the background, sampled sky and sun together about +Y. `imageNode` is the background, `lightImageNode` is the light. Optional `intensity` and `lightClamp`. A compact bright disk in the light image casts shadows. |
 | `vxAreaLight`, `vxPointLight`, `vxSphereLight`, `vxSunLight`, `vxDirectLight`, `vxAmbientLight`, `vxIBLight` | Lights. |
 | `vxImage` | Image for a dome or an image-based light. `.exr` is read as linear HDR. JPEG, PNG, and the other formats stb_image supports are read as 8-bit. `gamma` and `gain` are applied when the image is sampled; use `gamma = 1.0` for an EXR sky. |
+
+## Incandescent Garden
+
+The [night study](tools/garden_incandescent.py) keeps the 30,000-stone Garden camera and geometry. The porcelain rabbit is the only source. The generator removes the sky, dome and fog, writes a dark control in `off.vx` and a diffuse emitter in `uniform.vx`, then adds a thin absorbing skin for `bunny.vx`. These shots need the same local PLY files as the stress study below. They need no HDR panorama.
+
+```
+python3 -B tools/garden_incandescent.py
+./build/vxR -r -scene images/incandescent/bunny.vx --res 3840x2160 --samples 192 --threads 16 --accel bvh --split-glass --seed 271828 --quiet --out incandescent/bunny-4k.png --stats-out images/incandescent/bunny-4k.json
+python3 -B tools/check_mesh_emission.py --exe ./build/vxR
+```
+
+Open [Bunny light](scenes/garden/instances.html?study=night) in the local Garden viewer after rendering the night study and the [daylight stress study](#geometry-instancing). The camera and object placements match. The daylight shot uses wax, fog and the Pretoria sky. For a strict check of the light source, render `images/incandescent/off.vx` instead. Its raw RGB channels should all be zero.
+
+On a standalone `vxGeometry`, add these optional fields to the mesh node.
+
+```
+    emission = 14.5 8 3.9
+    emissionOpticalDepth = 1.5 2.05 2.65
+```
+
+`emission` is outgoing linear RGB radiance at normal incidence, independent of the reflective surface color. Values can exceed one. The transformed triangle winding defines the emitting side. A zero or omitted optical depth gives constant radiance over the front hemisphere. For each positive channel depth τ, a thin, locally planar absorbing layer with matched refractive index multiplies radiance by exp(−τ(1/μ − 1)), where μ is the cosine with the outward shading normal. This models a warm glow in RGB. Temperature, heat transport and a blackbody spectrum are outside the model.
+
+GGX uses multiple importance sampling between material directions and uniform points over the combined world area of all emitting triangles. The shadow ray must reach the sampled triangle first. Only the emitted term competes with the area sample. Reflected light keeps its full path weight. `--no-mis` uses material directions alone. Legacy reflection, refraction and GI see emission on a hit. Mesh sources do not yet illuminate fog directly or support instancing.
 
 ## Geometry instancing
 
@@ -369,6 +393,38 @@ python3 -B tools/benchmark_instances.py --stress
 Open the [Garden comparison](scenes/garden/instances.html) locally to compare the included previews. After rendering both shots, reload it for the full 4K images and links to the PNG, EXR and unfiltered RGB64 files. Drag the slider across the full scene or inspect the tiger, gravel and lamps at 3× magnification.
 
 The [seven saved scenes and their inputs](scenes/garden/instances/) include the [54³ tiger](scenes/garden/instances/garden_pebbles_clusters.vx) and [84³ stress study](scenes/garden/instances/garden_pebbles_stress.vx). Use either file directly with `-scene` to skip scene generation. Supply `geometry/tiger_snake.ply` and `geometry/dancing_faun_low.ply` locally. The HDR path defaults to `../../HDRI/pretoria_gardens_4k.exr` relative to the checkout root. Adjust `imagePath` in the scene if needed.
+
+### Carving the voxel tiger
+
+[Generate four paired views](tools/garden_tiger.py) of the 84³ tiger with the same sky and stone layout. The original has a hollow shell. Five cuts reveal an ochre core in `stripes`. The other two keep the hollow interior, open a window and skylight, and seat a gold raven or an ivory winged figure on the remaining voxel floor. They also require local `geometry/raven_skull.ply` and `geometry/lucyTop_2.ply`. Append `_garden` to a scene stem for the wide camera.
+
+```
+python3 -B tools/garden_tiger.py
+for shot in original stripes raven lucy
+do
+    ./build/vxR -r -scene "images/tiger/$shot.vx" --res 960x540 --samples 12 --seed 271828 --accel bvh --split-glass --out "tiger/$shot.png"
+done
+python3 -B tools/measure_grid_shadows.py --build build images/tiger/*_garden.vx
+```
+
+Use the [local viewer](scenes/garden/instances.html?study=raven) for the four close-ups. The diagnostic uses a current Unix Makefiles build. At each visible, sun-facing grid pixel, it traces a ray toward the center of the HDR sun and counts first hits on a different cell of the same grid. This geometric check excludes blockers from other objects and does not measure indirect light.
+
+Set `interiorPalette = 4` on a `vxGrid` to fill its sealed voids after mesh voxelization and before fractal operations. The palette index can be 0–24. Empty space reachable from any outer face through face-adjacent empty cells stays empty. Omit the field to preserve a hollow shell.
+
+```
+node
+{
+name = "flank"
+type = "vxGridCut"
+active = "true"
+    grid = "tiger_blocks"
+    center = 1.918 -0.167 -2.890
+    radii = 0.035 0.126 0.076
+    roll = -25
+}
+```
+
+Each cut clears voxel centers inside or on an ellipsoid in world units. The three radii are positive semiaxes. Optional `roll` rotates the ellipsoid from +X toward +Y in degrees about its Z axis. Cuts run after fractals and column filling, before `grounded = 1` removes disconnected solids.
 
 ## Daylight Court
 

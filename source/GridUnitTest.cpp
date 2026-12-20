@@ -172,6 +172,80 @@ void testGrounded()
 		fail("grid with no support retained floating voxels");
 }
 
+void testFillEnclosed()
+{
+	Grid grid;
+	grid.setResolution(7);
+	for (int axis = 0; axis < 3; ++axis)
+		for (int sign : {-1, 1})
+		{
+			grid.initialize(true);
+			// Only one open face leads to the center. A separate cavity
+			// touches the air at (0, 0, 1) along an edge, never a face.
+			long p[] = {3, 3, 3};
+			for (int step = 0; step <= 3; ++step)
+			{
+				p[axis] = 3 + sign * step;
+				grid.deactivate(p[0], p[1], p[2]);
+			}
+			grid.deactivate(0, 0, 1);
+			grid.deactivate(1, 1, 1);
+			grid.deactivate(1, 1, 2);
+			grid.vxAt(2, 1, 1).setByte(7);
+			grid.updateCaches();
+			grid.fillEnclosed(24);
+			if (grid.occupancyValid() || grid.numActiveVoxels() != 343 - 5 ||
+				grid.active(3, 3, 3) || grid.active(0, 0, 1) ||
+				(grid.vxAt(1, 1, 1).byte() & 127) != 24 ||
+				(grid.vxAt(1, 1, 2).byte() & 127) != 24 ||
+				(grid.vxAt(2, 1, 1).byte() & 127) != 7)
+				fail("enclosed fill leaked, closed an exterior tunnel or recolored a wall");
+		}
+	try
+	{
+		grid.fillEnclosed(25);
+		fail("accepted an invalid interior palette");
+	}
+	catch (const std::invalid_argument &) {}
+}
+
+void testEllipsoid()
+{
+	Grid grid({-3, 2, 7}, 3.5);
+	grid.setResolution(7);
+	grid.setStuds(false);
+	grid.initialize(true);
+	grid.updateCaches();
+	const auto center = grid.getVoxelPosition(3, 3, 3);
+	grid.carveEllipsoid(center, {1.5, 0.2, 0.3}, 405);
+	// At half-unit pitch, exactly five centers on the +X,+Y diagonal fit.
+	if (grid.occupancyValid() || grid.numActiveVoxels() != 343 - 5 ||
+		grid.active(1, 1, 3) || grid.active(5, 5, 3) || grid.active(3, 3, 3) ||
+		!grid.active(4, 2, 3) || !grid.active(3, 3, 4))
+		fail("ellipsoid roll, translated center or semiaxes");
+	grid.carveEllipsoid(center, {0.3, 0.3, 2}, 0);
+	grid.updateCaches();
+	const auto front = center + v3s(0, 0, 3);
+	if (grid.hasCollision(Ray(front, v3s::constMinusZ)) ||
+		!grid.hasCollision(Ray(front + v3s(0.5, 0, 0), v3s::constMinusZ)))
+		fail("through cut cast a shadow or opened a neighboring column");
+
+	const auto invalid = [&](v3s c, v3s radii, scalar roll) {
+		try
+		{
+			grid.carveEllipsoid(c, radii, roll);
+			fail("accepted invalid ellipsoid parameters");
+		}
+		catch (const std::invalid_argument &) {}
+	};
+	const scalar inf = std::numeric_limits<scalar>::infinity();
+	invalid(center, {0, 1, 1}, 0);
+	invalid(center, {1, -1, 1}, 0);
+	invalid(center, {1, 1, inf}, 0);
+	invalid({inf, 0, 0}, {1, 1, 1}, 0);
+	invalid(center, {1, 1, 1}, std::numeric_limits<scalar>::quiet_NaN());
+}
+
 void testFractal()
 {
 	Grid grid({2, 3, -1}, 4.25);
@@ -345,6 +419,8 @@ int GridUnitTest::testGrid()
 	testBevels();
 	testVoxelization();
 	testGrounded();
+	testFillEnclosed();
+	testEllipsoid();
 	testFractal();
 
 	{

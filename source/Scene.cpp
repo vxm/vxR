@@ -335,16 +335,13 @@ void Scene::buildCameras()
 	}
 }
 
-static int paletteOf(const Node &node, int fallback = 15)
+static int paletteOf(const Node &node, int fallback = 15, const char *field = "palette")
 {
-	for (const auto &[key, value] : node.attributes())
-		if (key == "palette")
-		{
-			if (value.valueType != ValueType::kInt || value.asInt() < 0 || value.asInt() >= 25)
-				throw std::invalid_argument("voxel palette must be an integer from 0 to 24");
-			return value.asInt();
-		}
-	return fallback;
+	const auto *value = node.attribute(field);
+	if (!value) return fallback;
+	if (value->valueType != ValueType::kInt || value->asInt() < 0 || value->asInt() >= 25)
+		throw std::invalid_argument(std::string(field) + " must be an integer from 0 to 24");
+	return value->asInt();
 }
 
 static Grid::Fractal readFractal(Node &node)
@@ -423,6 +420,22 @@ static Grid::Fractal readFractal(Node &node)
 
 void Scene::buildGrids()
 {
+	const auto cuts = m_nodeDB->getNodesByType("vxGridCut");
+	for (const auto &cut : cuts)
+	{
+		const auto *grid = cut->attribute("grid");
+		const auto target = grid && grid->valueType == ValueType::kString ?
+			m_nodeDB->getNodeByName(grid->asString()) : nullptr;
+		if (!target || target->type() != "vxGrid")
+			throw std::invalid_argument("vxGridCut requires a named active grid");
+		const auto *center = cut->attribute("center");
+		const auto *radii = cut->attribute("radii");
+		const auto *roll = cut->attribute("roll");
+		if (!center || center->valueType != ValueType::kVector3d ||
+			!radii || radii->valueType != ValueType::kVector3d ||
+			(roll && roll->valueType != ValueType::kInt && roll->valueType != ValueType::kScalar))
+			throw std::invalid_argument("vxGridCut requires center, radii and optional numeric roll");
+	}
 	const auto shapes = m_nodeDB->getNodesByType("vxFractal");
 	for (const auto &shape : shapes)
 	{
@@ -560,6 +573,10 @@ void Scene::buildGrids()
 				grid->addGeometry(grid_geo, paletteOf(*nodeGeo));
 		}
 
+		const auto interior = paletteOf(*node, -1, "interiorPalette");
+		if (interior >= 0)
+			grid->fillEnclosed(static_cast<unsigned char>(interior));
+
 		for (const auto &shape : shapes)
 		{
 			if (shape->getString("grid") == node->name())
@@ -568,6 +585,10 @@ void Scene::buildGrids()
 
 		if (hasAttr("fillColumns") && node->getInt("fillColumns") != 0)
 			grid->fillColumns();
+		for (const auto &cut : cuts)
+			if (cut->getString("grid") == node->name())
+				grid->carveEllipsoid(cut->getVector3d("center"), cut->getVector3d("radii"),
+									 cut->attribute("roll") ? cut->getScalar("roll") : 0);
 		if (hasAttr("grounded") && node->getInt("grounded") != 0)
 			grid->keepGrounded();
 
@@ -814,6 +835,7 @@ void Scene::buildSpheres()
 
 void Scene::buildGeometries()
 {
+	m_meshLights = {};
 	std::unordered_map<std::string, vxTriangleMeshHandle> prototypes;
 	auto material = [&](const vxNodeHandle &node, const std::shared_ptr<Visible> &object) {
 		if (const auto *color = node->attribute("color"))
@@ -855,10 +877,21 @@ void Scene::buildGeometries()
 		const auto transform = matrix ? matrix->asMatrix44() : Matrix44::identity44;
 		if (prototype && !transform.isEquivalent(Matrix44::identity44, 0))
 			throw std::invalid_argument("Place transforms on vxInstance nodes for " + node->name());
+		const auto *emission = node->attribute("emission");
+		if (emission && (prototype || emission->valueType != ValueType::kVector3d))
+			throw std::invalid_argument("emission requires linear RGB on a non-prototype mesh: " + node->name());
+		const auto *depth = node->attribute("emissionOpticalDepth");
+		if (depth && (!emission || depth->valueType != ValueType::kVector3d))
+			throw std::invalid_argument("emissionOpticalDepth requires emission and RGB depth on " + node->name());
 
 		// Prototypes never enter the scene BVH or the automatic grid seating pass.
 		auto geo = prototype ? std::make_shared<TriangleMesh>() : createGeometry(path, transform);
 		if (prototype) geo->setConstructionPath(path);
+		const bool emits = emission && emission->asVector3d() != v3s::zero;
+		if (geo->triangleCount() && (emits || geo->windingVisibility()))
+			throw std::invalid_argument("Duplicate emissive mesh placement: " + node->name());
+		if (emits)
+			geo->setWindingVisibility();
 		material(node, geo);
 		for (const auto &attr : node->attributes())
 			if (attr.first == "smoothAngle")
@@ -868,7 +901,7 @@ void Scene::buildGeometries()
 			PLYImporter reader(geo);
 			if (!reader.processPLYFile(path) || !geo->triangleCount())
 			{
-				if (prototype || mapped(geo->shader()))
+				if (prototype || emission || mapped(geo->shader()))
 					throw std::invalid_argument("Cannot load mesh " + path);
 				continue;
 			}
@@ -876,6 +909,8 @@ void Scene::buildGeometries()
 		}
 		if (mapped(geo->shader()) && !geo->uvsCount())
 			throw std::invalid_argument("Textured mesh needs vertex UVs in " + path);
+		if (emission)
+			m_meshLights.add(*geo, Color(emission->asVector3d()), depth ? depth->asVector3d() : v3s::zero);
 		if (prototype) prototypes.emplace(node->name(), geo);
 		node->bind(geo);
 	}
@@ -883,6 +918,8 @@ void Scene::buildGeometries()
 	const auto instances = m_nodeDB->getNodesByType("vxInstance");
 	for (const auto &node : instances)
 	{
+		if (node->attribute("emission") || node->attribute("emissionOpticalDepth"))
+			throw std::invalid_argument("emission is only supported on standalone vxGeometry");
 		const auto *source = node->attribute("source");
 		const auto *matrix = node->attribute("transform");
 		if (!source || source->valueType != ValueType::kString ||

@@ -40,6 +40,7 @@ set(VXR_SOURCES
 	source/Bvh.cpp
 	source/MeshBvh.cpp
 	source/MeshInstance.cpp
+	source/MeshLights.cpp
 	source/AccelUnitTest.cpp
 	source/ShaderUnitTest.cpp
 	source/BucketList.cpp

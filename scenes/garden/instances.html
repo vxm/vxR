@@ -20,9 +20,19 @@ img {width:var(--width,100%);left:var(--x,0);top:var(--y,0);position:absolute}
 input {margin:0;width:100%;cursor:ew-resize;accent-color:#f1cf92}
 footer {margin-top:1.4rem}
 a {color:#c6e8e1}
+#studies {justify-content:flex-start;gap:1.3em;border-bottom:1px solid #384342;margin-bottom:1em}
+#studies a {padding:.5em 0;text-decoration:none;border-bottom:2px solid transparent}
+#studies a:hover,#studies a[aria-current] {color:#f1cf92;border-color:currentColor}
 #missing {padding:1em;background:#432b20}
 </style>
 <main>
+  <nav id="studies" aria-label="Comparison">
+    <a href="?study=stones">River stones</a>
+    <a href="?study=night">Bunny light</a>
+    <a href="?study=stripes">Stripes</a>
+    <a href="?study=raven">Gold raven</a>
+    <a href="?study=lucy">Winged figure</a>
+  </nav>
   <header>
     <div><small>vxR &nbsp; / &nbsp; GARDEN COURT</small><h1>Voxel tiger and river stones</h1></div>
     <nav aria-label="View">
@@ -33,9 +43,9 @@ a {color:#c6e8e1}
     </nav>
   </header>
   <p id="missing" role="status" hidden>Showing the included 1440 × 810 previews. Render both shots using the README commands to compare them in 4K.</p>
-  <section aria-label="4K comparison">
-    <div><img src="../../images/instances/garden-stress-4k.png" alt="Larger voxel tiger and 30,000 stones"></div>
-    <div id="before"><img src="../../images/instances/garden-tiger-4k.png" alt="Original voxel tiger and 6,000 stones"></div>
+  <section aria-label="Render comparison">
+    <div><img alt="Larger voxel tiger and 30,000 stones"></div>
+    <div id="before"><img alt="Original voxel tiger and 6,000 stones"></div>
     <div id="line" hidden></div>
   </section>
   <input type="range" min="0" max="100" step=".5" value="0" aria-label="Percentage of the first render visible from the left">
@@ -73,6 +83,45 @@ first.onclick = () => compare(100);
 last.onclick = () => compare(0);
 slider.oninput = () => compare(slider.valueAsNumber);
 compare(0);
+const query = new URLSearchParams(location.search).get('study');
+const study = ['night','stripes','raven','lucy'].includes(query) ? query : 'stones';
+document.querySelector('#studies a[href="?study=' + study + '"]').setAttribute('aria-current','page');
+const [after, before] = document.images;
+const info = document.querySelector('footer span');
+const close = study !== 'stones' && study !== 'night';
+if (study !== 'stones') {
+  const title = close ? 'Inside the voxel tiger' : 'The incandescent rabbit';
+  document.title = 'Garden Court · ' + title;
+  document.querySelector('h1').textContent = title;
+  const names = close ? ['Original shell', {stripes:'Ochre core', raven:'Gold raven', lucy:'Winged figure'}[study]]
+                      : ['Daylight', 'Bunny only'];
+  first.textContent = before.alt = names[0];
+  last.textContent = after.alt = names[1];
+  info.textContent = close ? '960 × 540 · 12 samples per pixel · Pretoria Gardens HDR'
+                           : '3840 × 2160 · 192 samples per pixel · Same camera and geometry';
+  const sources = close ? ['tiger/original', 'tiger/' + study]
+                        : ['instances/garden-stress-4k', 'incandescent/bunny-4k'];
+  sources.forEach((source, i) => {
+    const group = document.querySelectorAll('footer span')[i+1];
+    group.firstChild.textContent = names[i] + '  ';
+    for (const link of group.querySelectorAll('a'))
+      link.href = '../../images/' + source + '.' + link.getAttribute('href').split('.').pop();
+  });
+  const crops = close ? [['Tiger',0,0,1], ['Flank',950,200,2], ['Opening',1280,1080,2]]
+                      : [['Garden',0,0,1], ['Bunny',1060,500,2], ['Glass',2000,1100,3], ['Copper',2550,570,3]];
+  const nav = document.querySelector('header nav');
+  nav.replaceChildren();
+  for (const [name, x, y, zoom] of crops) {
+    const button = document.createElement('button');
+    button.textContent = name;
+    button.dataset.view = [x,y,zoom].join(' ');
+    button.setAttribute('aria-pressed', zoom === 1);
+    nav.append(button);
+  }
+}
+const paths = document.querySelectorAll('footer a[href$=".png"]');
+before.src = paths[0].href;
+after.src = paths[1].href;
 const views = document.querySelectorAll('[data-view]');
 for (const button of views) {
   button.onclick = () => {
@@ -84,13 +133,22 @@ for (const button of views) {
   };
 }
 Promise.all([...document.images].map(image => image.decode())).catch(() => {
+  if (study !== 'stones') {
+    const message = document.querySelector('#missing');
+    message.textContent = 'These local renders are missing. Follow the ' +
+      (close ? 'voxel tiger' : 'Incandescent Garden') + ' instructions in the README to generate them.';
+    message.hidden = false;
+    stage.hidden = slider.hidden = document.querySelector('footer').hidden = true;
+    document.querySelector('.pair').style.display = 'none';
+    return;
+  }
   document.querySelector('#missing').hidden = false;
   document.querySelector('footer span').textContent = 'Preview · 192 samples per pixel · Pretoria Gardens HDR';
   for (const link of document.querySelectorAll('footer a[href^="../../images/"]')) {
     link.parentElement.hidden = true;
   }
   for (const image of document.images) {
-    image.src = image.getAttribute('src').replace('../../images/instances/', 'instances/').replace('-4k.png', '-preview.jpg');
+    image.src = 'instances/' + image.src.split('/').pop().replace('-4k.png', '-preview.jpg');
   }
 });
 </script>

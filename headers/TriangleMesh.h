@@ -37,6 +37,7 @@ class TriangleMesh final : public Geometry
 	/// Signed mean curvature in inverse world units, only for shaders that use it.
 	std::vector<scalar> m_curvature;
 	scalar m_smoothAngle = 0;
+	bool m_windingVisibility = false;
 	std::vector<v3s> m_cornerNormals;
 	std::vector<std::size_t> positionGroups() const;
 	void prepareNormals();
@@ -73,6 +74,9 @@ public:
 	TriangleMesh();
 	/// Set before importing the mesh. Zero preserves authored normals.
 	void setSmoothAngle(scalar degrees) { m_smoothAngle = std::clamp(degrees, 0.0, 180.0); }
+	/// Use the same geometric front side for emission and visibility.
+	void setWindingVisibility() { m_windingVisibility = true; }
+	bool windingVisibility() const { return m_windingVisibility; }
 	std::optional<v3s> geometricNormal(const Collision &hit) const override;
 	void prepareCurvature();
 	scalar curvatureMask(const Collision &hit, scalar scale) const override;

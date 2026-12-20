@@ -924,23 +924,34 @@ void Grid::fillColumns()
 		}
 }
 
-void Grid::keepGrounded()
+std::vector<bool> Grid::boundaryConnected(Flood mode) const
 {
 	// One scratch bit per cell. Only the current flood frontier needs
 	// indices, so dense grids do not require a second grid of longs.
 	std::vector<bool> reached(m_data.size(), false);
 	std::deque<long> frontier;
+	const bool solids = mode == Flood::GroundedSolids;
 	auto visit = [&](long i) {
-		if (m_data[i].active() && !reached[i])
+		if (m_data[i].active() == solids && !reached[i])
 		{
 			reached[i] = true;
 			frontier.push_back(i);
 		}
 	};
 
-	for (long z = 0; z < m_resolution; ++z)
-		for (long x = 0; x < m_resolution; ++x)
-			visit(index(x, 0, z));
+	const long last = m_resolution - 1;
+	for (long j = 0; j < m_resolution; ++j)
+		for (long i = 0; i < m_resolution; ++i)
+		{
+			visit(index(i, 0, j));
+			if (solids)
+				continue;
+			visit(index(i, last, j));
+			visit(index(0, i, j));
+			visit(index(last, i, j));
+			visit(index(i, j, 0));
+			visit(index(i, j, last));
+		}
 
 	while (!frontier.empty())
 	{
@@ -955,11 +966,80 @@ void Grid::keepGrounded()
 		if (z > 0) visit(i - m_c_resXres);
 		if (z + 1 < m_resolution) visit(i + m_c_resXres);
 	}
+	return reached;
+}
 
+void Grid::keepGrounded()
+{
+	const auto reached = boundaryConnected(Flood::GroundedSolids);
 	m_occValid = false;
 	for (std::size_t i = 0; i < m_data.size(); ++i)
 		if (!reached[i])
 			m_data[i].deactivate();
+}
+
+void Grid::fillEnclosed(unsigned char palette)
+{
+	if (palette >= 25)
+		throw std::invalid_argument("grid fill palette must be in [0, 24]");
+	const auto exterior = boundaryConnected(Flood::ExteriorAir);
+	m_occValid = false;
+	for (std::size_t i = 0; i < m_data.size(); ++i)
+		if (!exterior[i] && !m_data[i].active())
+			m_data[i].setByte(palette);
+}
+
+void Grid::carveEllipsoid(const v3s &center, const v3s &radii, scalar rollDegrees)
+{
+	for (int axis = 0; axis < 3; ++axis)
+		if (!std::isfinite(center[axis]) || !std::isfinite(radii[axis]) || radii[axis] <= 0)
+			throw std::invalid_argument("grid cut needs a finite center and positive finite radii");
+	if (!std::isfinite(rollDegrees))
+		throw std::invalid_argument("grid cut roll must be finite");
+
+	const scalar angle = std::remainder(rollDegrees, 360.0) * (MU::PI / 180.0);
+	const scalar cs = std::cos(angle), sn = std::sin(angle);
+	// Clip to a conservative box in world space, without casting unbounded
+	// coordinates to indices. Rotation leaves the Z extent unchanged.
+	const auto origin = m_bb->min();
+	const auto offset = [&](int axis, long i) {
+		return origin[axis] + i * m_c_voxelSize + m_c_halfVoxelSize - center[axis];
+	};
+	long first[3], end[3];
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		const scalar extent = axis == 2 ? radii.z() : std::max(radii.x(), radii.y());
+		first[axis] = 0;
+		end[axis] = m_resolution;
+		while (first[axis] < end[axis] && offset(axis, first[axis]) < -extent)
+			++first[axis];
+		while (first[axis] < end[axis] && offset(axis, end[axis] - 1) > extent)
+			--end[axis];
+		if (first[axis] == end[axis])
+			return;
+	}
+
+	m_occValid = false;
+	for (long z = first[2]; z < end[2]; ++z)
+	{
+		const scalar w = offset(2, z) / radii.z();
+		for (long y = first[1]; y < end[1]; ++y)
+		{
+			const scalar dy = offset(1, y);
+			for (long x = first[0]; x < end[0]; ++x)
+			{
+				auto &cell = m_data[index(x, y, z)];
+				if (!cell.active())
+					continue;
+				// Inverse rotate the cell center into the ellipsoid's frame.
+				const scalar dx = offset(0, x);
+				const scalar u = (cs * dx + sn * dy) / radii.x();
+				const scalar v = (cs * dy - sn * dx) / radii.y();
+				if (u * u + v * v + w * w <= 1)
+					cell.deactivate();
+			}
+		}
+	}
 }
 
 void Grid::fillCave(const v3s &roomMin, const v3s &roomMax, const v3s &mouth,
