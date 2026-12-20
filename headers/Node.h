@@ -64,6 +64,12 @@ public:
 
 	// Adds the attribute identifying it first.
 	void addAttribute(const Attribute &attr);
+	const Value *attribute(const std::string &name) const
+	{
+		for (const auto &entry : m_attributes)
+			if (entry.first == name) return &entry.second;
+		return nullptr;
+	}
 
 	friend std::ostream &operator<<(std::ostream &os, const Node &v)
 	{

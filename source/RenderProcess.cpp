@@ -15,6 +15,7 @@
 #include "Plane.h"
 #include "Cylinder.h"
 #include "TriangleMesh.h"
+#include "MeshInstance.h"
 #include "CausticCone.h"
 #include "SphereManifold.h"
 #include "CompensatedSum.h"
@@ -554,11 +555,19 @@ static UvFootprint textureFootprint(const Camera &camera, unsigned width, unsign
 {
 	const auto n = hit.normal();
 	v3s normal = n, gu, gv;
-	if (auto *mesh = dynamic_cast<TriangleMesh *>(hit.m_geo))
+	const auto *instance = dynamic_cast<const MeshInstance *>(hit.m_geo);
+	const auto *mesh = instance ? &instance->source() : dynamic_cast<const TriangleMesh *>(hit.m_geo);
+	if (mesh)
 	{
 		if (hit.m_primitiveId >= mesh->triangles().size()) return {};
 		const auto &t = mesh->triangles()[hit.m_primitiveId];
-		const auto a=t.p2-t.p1, b=t.p3-t.p1;
+		auto a=t.p2-t.p1, b=t.p3-t.p1;
+		if (instance)
+		{
+			const auto placement = instance->transform();
+			a = placement.transformVector(a);
+			b = placement.transformVector(b);
+		}
 		normal = a.cross(b);
 		const scalar area2 = normal.dot(normal);
 		if (!(area2 > 0)) return {};
@@ -627,9 +636,9 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 	// All light proposals and first-hit guides share the same material sample.
 	const scalar curvature = material.hasCurvature() && col.m_geo
 		? col.m_geo->curvatureMask(col, material.curvatureScale) : 0;
-	const auto *face = col.m_geo ? col.m_geo->geometricNormal(col) : nullptr;
+	const auto face = col.m_geo ? col.m_geo->geometricNormal(col) : std::nullopt;
 	const GgxBrdf brdf(material, pigment, col.normal(), ray.direction().inverted(),
-					   col.position(), col.m_geo, curvature, face);
+					   col.position(), col.m_geo, curvature, face ? &*face : nullptr);
 	if (shadingAlbedo)
 		*shadingAlbedo = brdf.albedo();
 	if (!brdf.valid())

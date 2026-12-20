@@ -1,0 +1,126 @@
+#include "MeshInstance.h"
+
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace vxCore
+{
+MeshInstance::MeshInstance(std::shared_ptr<const TriangleMesh> source, const Matrix44 &placement)
+	: m_source(std::move(source))
+{
+	if (!m_source || !m_source->triangleCount())
+		throw std::invalid_argument("An instance needs a nonempty source mesh");
+	m_transform = placement;
+	m_color = m_source->color();
+	m_shader = m_source->shader();
+	m_type = m_source->type();
+	updateBoundingBox();
+}
+
+void MeshInstance::updateBoundingBox()
+{
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j)
+			if (!std::isfinite(m_transform(i,j)) || (j == 3 && m_transform(i,j) != (i == 3 ? 1 : 0)))
+				throw std::invalid_argument("vxInstance needs a finite affine transform");
+
+	// Reciprocal basis for an affine placement, including shear and reflection.
+	const auto a = m_transform.transformVector(v3s::constX);
+	const auto b = m_transform.transformVector(v3s::constY);
+	const auto c = m_transform.transformVector(v3s::constZ);
+	const auto det = a.dot(b.cross(c));
+	const auto scale = a.length() * b.length() * c.length();
+	if (!std::isfinite(det) || !(std::abs(det) > 32 * std::numeric_limits<scalar>::epsilon() * scale))
+		throw std::invalid_argument("Singular vxInstance transform");
+	m_du = b.cross(c) / det;
+	m_dv = c.cross(a) / det;
+	m_dw = a.cross(b) / det;
+	m_lengthScale = std::cbrt(std::abs(det));
+
+	const auto &box = m_source->bounds();
+	m_bb->clear();
+	for (int i = 0; i < 8; ++i)
+	{
+		const auto p = m_transform.transformPoint({i & 1 ? box.maxX() : box.minX(),
+												   i & 2 ? box.maxY() : box.minY(),
+												   i & 4 ? box.maxZ() : box.minZ()});
+		if (!std::isfinite(p.x()) || !std::isfinite(p.y()) || !std::isfinite(p.z()))
+			throw std::invalid_argument("Nonfinite vxInstance bounds");
+		m_bb->extend(p);
+	}
+	m_bb->close();
+}
+
+v3s MeshInstance::localVector(const v3s &v) const
+{
+	return {m_du.dot(v), m_dv.dot(v), m_dw.dot(v)};
+}
+
+v3s MeshInstance::materialPosition(const v3s &p) const
+{
+	return localVector(p - m_transform.origin());
+}
+
+v3s MeshInstance::materialNormal(const v3s &n) const
+{
+	return m_transform.transpose().transformVector(n);
+}
+
+v3s MeshInstance::worldNormal(const v3s &n) const
+{
+	return m_du * n.x() + m_dv * n.y() + m_dw * n.z();
+}
+
+std::optional<v3s> MeshInstance::geometricNormal(const Collision &hit) const
+{
+	const auto face = m_source->geometricNormal(hit);
+	if (!face) return std::nullopt;
+	return worldNormal(*face).unit();
+}
+
+scalar MeshInstance::curvatureMask(const Collision &hit, scalar scale) const
+{
+	Collision local = hit;
+	local.setPosition(materialPosition(hit.position()));
+	// Exact for uniform sizes. For unequal axes use the volume-equivalent
+	// length to keep a single shared curvature field per source.
+	return m_source->curvatureMask(local, scale / m_lengthScale);
+}
+
+bool MeshInstance::throwRay(const Ray &ray) const
+{
+	Collision hit;
+	return throwRay(ray, hit) != 0;
+}
+
+int MeshInstance::throwRay(const Ray &ray, Collision &hit) const
+{
+	hit.setValid(false);
+	const Ray local(materialPosition(ray.origin()), localVector(ray.direction()), ray.m_vision);
+	Collision result;
+	if (GeoGrid::backend() == MeshBackend::kRef)
+	{
+		if (ray.m_vision == VisionType::kInterior)
+			result.setPosition(local.origin());
+		else if (!m_source->testBoundingBox(local, result))
+			return 0;
+	}
+	if (!m_source->throwRay(local, result)) return 0;
+	hit = result;
+	hit.setPosition(m_transform.transformPoint(result.position()));
+	hit.setNormal(worldNormal(result.normal()).unit());
+	hit.setColor(m_color);
+	// The scene accelerator assigns the winning placement to hit.m_geo.
+	return 1;
+}
+
+bool MeshInstance::hasCollision(const Ray &ray) const
+{
+	const auto direction = localVector(ray.direction());
+	Ray local(materialPosition(ray.origin()), direction, ray.m_vision);
+	// Ray normalizes its direction, so finite shadow lengths change units.
+	local.setLength(ray.length() * direction.length());
+	return m_source->hasCollision(local);
+}
+}

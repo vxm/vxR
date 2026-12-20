@@ -1,6 +1,8 @@
 #include "SceneParser.h"
 
+#include <cmath>
 #include <limits>
+#include <stdexcept>
 
 using namespace vxCore;
 
@@ -79,8 +81,11 @@ Attribute SceneParser::parseAttribute(const std::string &txt)
 		std::stringstream strValue(matValues);
 		for (auto &v : m)
 		{
-			strValue >> v;
+			if (!(strValue >> v) || !std::isfinite(v))
+				throw std::invalid_argument(ret.first + " needs 16 finite matrix entries");
 		}
+		if (!(strValue >> std::ws).eof())
+			throw std::invalid_argument(ret.first + " has extra matrix entries");
 
 		ret.second.setMatrix44(Matrix44(m));
 
@@ -101,26 +106,23 @@ Attribute SceneParser::parseAttribute(const std::string &txt)
 Status SceneParser::parseNodeBody(std::ifstream &inFile,
 								  const vxNodeHandle &node)
 {
-	// Condition to finish node reading.
-	const std::regex rel("(\\})");
-	std::smatch base_match;
-
 	Status status;
 	std::string line;
 	bool found{false};
 	// Not optional lines.
 	do
 	{
-		getLine(inFile, line);
+		if (!getLine(inFile, line))
+			throw std::invalid_argument("Unterminated scene node " + node->name());
 
 		// continue till body is open.
-		if (std::regex_match(line, base_match, std::regex("(\\{)")))
+		if (line == "{")
 		{
 			continue;
 		}
 
 		// Check the body is not finished
-		if (std::regex_match(line, base_match, rel))
+		if (line == "}")
 		{
 			found = true;
 		}
@@ -180,10 +182,7 @@ VS SceneParser::procesScene()
 	// capturing nodes.
 	while (getLine(iFile, line))
 	{
-		// Extraction of a sub-match
-		std::smatch base_match;
-		// looking for nodes to start
-		if (std::regex_match(line, base_match, std::regex("(node)")))
+		if (line == "node")
 		{
 			auto newNode = std::make_shared<Node>();
 			parseNodeBody(iFile, newNode);

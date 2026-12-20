@@ -121,7 +121,7 @@ inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &m
 			dir = scatter(dir, medium.subsurfaceAnisotropy);
 			continue;
 		}
-		const auto *face = solid.geometricNormal(hit);
+		const auto face = solid.geometricNormal(hit);
 		v3s outward = (face ? *face : hit.normal()).unit();
 		if (outward.dot(dir) < 0)
 			outward.invert();

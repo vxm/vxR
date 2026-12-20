@@ -559,8 +559,14 @@ int testSynthetic(std::size_t rayCount)
 		flat.addVisible(v);
 		bvh.addVisible(v);
 	}
+	// Re-registering a pointer before or after a rebuild must preserve the
+	// original order, including distinct objects with identical bounds.
+	flat.addVisible(scene.visibles.front());
+	bvh.addVisible(scene.visibles.front());
 	flat.updateCache();
 	bvh.updateCache();
+	flat.addVisible(scene.visibles.back());
+	bvh.addVisible(scene.visibles.back());
 
 	const auto &info = bvh.buildInfo();
 	std::cout << "  bvh: " << info.treePrims << " in tree, " << info.nodes
@@ -570,6 +576,11 @@ int testSynthetic(std::size_t rayCount)
 			  << info.droppedLights << " lights never hit" << std::endl;
 
 	int failures = 0;
+	if (flat.visibles() != scene.visibles || bvh.visibles() != scene.visibles)
+	{
+		std::cout << "  FAIL duplicate registration or visible order changed\n";
+		failures++;
+	}
 	if (info.maxLeafPrims > Bvh::kMaxLeafPrims)
 	{
 		std::cout << "  FAIL leaf has more than " << Bvh::kMaxLeafPrims << " prims\n";

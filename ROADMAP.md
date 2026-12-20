@@ -18,6 +18,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grid shells, studs and cylinders | Vertex colors, displacement, subdivision, mesh bevels and contact shading |
 | [Texture mapping](README.md#uv-texture-mapping) | PLY UVs, analytic UVs, albedo and roughness maps, linear mipmaps and [anisotropic filtering](README.md#texture-filtering) for primary hits | Tangent-space normals, mirrored seams, triplanar mapping and secondary-ray footprints |
 | Solid voxel scenes | Triangle voxelization, carve and fill, Mandelbrot sections, palette colors, column fill and occupancy skipping | Filter unresolved detail and compare solid grids with the source mesh at multiple distances |
+| [Geometry instancing](#geometry-instancing) | Shared PLY meshes, per-placement transforms and material overrides, Garden pebble patch tested up to 10,000 placements in isolation | Scatter masks, motion tests, Blender collection instances and large foliage populations |
 | [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and bounded multiple scattering under HDR light](README.md#volumetric-fog) | Sparse traversal, interpolation, additional light types and convergence studies |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
 | Denoising and color | OIDN surface and subsurface guides, [temporal reprojection](README.md#temporal-denoising) for camera dollies through static scenes, filmic display and sRGB | Moving objects, reflected and refracted motion, exposure controls and selectable view transforms |
@@ -57,6 +58,25 @@ The [painted Garden Antiquities generator](tools/garden_enamel.py) produces a 18
 The temporal pass retained 99.5% of median strong-edge contrast and changed average luminance by −0.0044%. One and 16 workers produced identical filtered EXRs. Glass improved less than the bunny. The camera moves slowly here, so this test alone gives little evidence about trailing edges at speed.
 
 **Midpoint test, frames 0088–0092.** In progress. Use the [same five source EXRs](README.md#temporal-denoising) for both versions. Compare fixed pixels and the same visible surfaces after camera motion compensation. Inspect the bunny silhouette, glass, ground highlights and newly exposed edges before resuming the sequence. The middle frame has a complete five-frame window. Refilter the full sequence from the original EXRs to give the other four frames their missing neighbors.
+
+## Geometry instancing
+
+**First scene.** The [Garden pebble study](tools/instance_garden.py) places 1,000 stones on one patch of floor between the copper bird and dancing dogs. Four irregular meshes provide 8,192 unique triangles and 2,048,000 placed triangles. A fixed seed varies size, rotation, pigment and finish. The existing sculptures and HDR lighting stay in place. The generator makes a separate opening still and close-up.
+
+**Renderer.** [Mesh instances](README.md#geometry-instancing) share local vertices, triangles, smooth normals, UVs, curvature and the triangle BVH. A placement carries its transform, world bounds, shader and color. The scene BVH selects candidates before a ray traverses a shared mesh. Each placement has its own identity for visibility, subsurface paths and temporal reprojection.
+
+**Validation.** The [instance tests](tools/test_instances.py) compare independently transformed meshes with shared placements, including nonuniform scales, UVs, material overrides, shadows, different worker counts and both scene accelerators. In the 1,000-stone study, the mean absolute difference between binary64 RGB masters was 1.32 × 10⁻¹⁴.
+
+| Standalone scene | PLY loads | Peak process memory | Scene build | Ray tracing |
+| --- | ---: | ---: | ---: | ---: |
+| 1 placement | 4 | 18.3 MiB | 5.9 ms | 98 ms |
+| 1,000 placements | 4 | 24.4 MiB | 5.6 ms | 141 ms |
+| 10,000 placements | 4 | 55.1 MiB | 13.0 ms | 146 ms |
+| 1,000 independently transformed meshes | 1,000 | 726.1 MiB | 1,584 ms | 145 ms |
+
+Medians of three local runs at 384 × 216, four samples, four workers, BVH and no denoising. All four prototypes load even for a single placement. Scene build excludes text parsing, which took 204 ms at 10,000 placements. The renderer reused mesh caches after the first run. A 4K render was running concurrently, so the most useful differences are memory and load count. Run [the benchmark](tools/benchmark_instances.py) with `python3 -B tools/benchmark_instances.py` after building vxR. It requires NumPy.
+
+**Next.** Try a sparser patch with tighter clusters and fewer pale stones in the center. Check contact shadows and reflections during a dolly. Measure curvature error under nonuniform scaling. Explore scatter masks painted in world space, density controlled by a grid, and larger populations of leaves or grass. Investigate Blender collection instances.
 
 ## Scene and camera transforms
 

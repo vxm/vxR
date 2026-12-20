@@ -283,10 +283,11 @@ void TriangleMesh::prepareNormals()
 	}
 }
 
-const v3s *TriangleMesh::geometricNormal(const Collision &hit) const
+std::optional<v3s> TriangleMesh::geometricNormal(const Collision &hit) const
 {
-	return !m_cornerNormals.empty() && hit.m_primitiveId < m_triangles.size()
-		? &m_triangles[hit.m_primitiveId].n1 : nullptr;
+	if (!m_cornerNormals.empty() && hit.m_primitiveId < m_triangles.size())
+		return m_triangles[hit.m_primitiveId].n1;
+	return std::nullopt;
 }
 
 void TriangleMesh::prepareCurvature()

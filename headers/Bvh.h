@@ -2,6 +2,7 @@
 #define VXBVH_H
 
 #include <cstdint>
+#include <unordered_set>
 #include <vector>
 
 #include "AccelStructure.h"
@@ -124,6 +125,8 @@ private:
 	int traverse(const Ray &ray, Collision &collide, scalar bound) const;
 
 	std::vector<VisibleHandle> m_visibles;
+	// Membership follows the owning vector across tree rebuilds.
+	std::unordered_set<const Visible *> m_registered;
 	std::vector<Node> m_nodes;
 	std::vector<Item> m_prims;     // leaf order
 	std::vector<Item> m_unbounded; // insertion order

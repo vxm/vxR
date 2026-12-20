@@ -1,5 +1,7 @@
 #ifndef VXBROADPHASE_H
 #define VXBROADPHASE_H
+#include <unordered_set>
+
 #include "AccelStructure.h"
 #include "Ray.h"
 #include "Collision.h"
@@ -27,6 +29,8 @@ struct bpSearchResult
 class BroadPhase : public AccelStructure
 {
 	std::vector<VisibleHandle> m_visibles;
+	// Membership follows the owning vector across bounds updates.
+	std::unordered_set<const Visible *> m_registered;
 	BoundingBoxHandle m_bb;
 	BoundingBoxHandle m_cameraBB;
 	using collision_visibleH = std::pair<Collision, VisibleHandle>;

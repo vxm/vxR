@@ -4,7 +4,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
-#include <unordered_set>
+#include <utility>
 
 #include "PerfStats.h"
 
@@ -75,10 +75,17 @@ void Bvh::addVisible(VisibleHandle vis)
 {
 	vis->updateBoundingBox();
 
-	// never add a visible twice, same rule as BroadPhase
-	if (std::find(m_visibles.begin(), m_visibles.end(), vis) == m_visibles.end())
+	const auto [entry, added] = m_registered.insert(vis.get());
+	if (!added)
+		return;
+	try
 	{
 		m_visibles.emplace_back(std::move(vis));
+	}
+	catch (...)
+	{
+		m_registered.erase(entry);
+		throw;
 	}
 }
 

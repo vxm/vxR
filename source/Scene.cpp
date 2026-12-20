@@ -9,11 +9,13 @@
 #include <stdexcept>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "BroadPhase.h"
 #include "Conductor.h"
 #include "Light.h"
+#include "MeshInstance.h"
 #include "PerfStats.h"
 #include "Scene.h"
 #include "Subsurface.h"
@@ -812,49 +814,97 @@ void Scene::buildSpheres()
 
 void Scene::buildGeometries()
 {
+	std::unordered_map<std::string, vxTriangleMeshHandle> prototypes;
+	auto material = [&](const vxNodeHandle &node, const std::shared_ptr<Visible> &object) {
+		if (const auto *color = node->attribute("color"))
+		{
+			if (color->valueType != ValueType::kVector3d)
+				throw std::invalid_argument("Expected RGB color on " + node->name());
+			object->setColor(node->getColor("color"));
+		}
+		if (const auto *shader = node->attribute("shader"))
+		{
+			if (shader->valueType != ValueType::kString)
+				throw std::invalid_argument("Expected a shader name on " + node->name());
+			const auto ref = m_nodeDB->getNodeByName(shader->asString());
+			if (!ref || ref->type() != "vxShader" || !ref->node())
+				throw std::invalid_argument("Unknown shader on " + node->name() + ": " + shader->asString());
+			object->setShader(std::static_pointer_cast<Shader>(ref->node()));
+		}
+	};
+	auto mapped = [](const std::shared_ptr<Shader> &shader) {
+		return shader && (shader->albedoMap || shader->roughnessMap);
+	};
+
 	for (const auto &node : m_nodeDB->getNodesByType("vxGeometry"))
 	{
+		bool prototype = false;
+		if (const auto *flag = node->attribute("prototype"))
+		{
+			if (flag->valueType != ValueType::kInt || (flag->asInt() != 0 && flag->asInt() != 1))
+				throw std::invalid_argument("prototype must be 0 or 1 on " + node->name());
+			prototype = flag->asInt() == 1;
+		}
+		const auto *file = node->attribute("filePath");
+		if (!file || file->valueType != ValueType::kString || file->asString().empty())
+			throw std::invalid_argument("Missing mesh filePath on " + node->name());
 		const auto path = FileUtils::resolve(node->getString("filePath"));
+		const auto *matrix = node->attribute("transform");
+		if (matrix && matrix->valueType != ValueType::kMatrix44)
+			throw std::invalid_argument("Expected a mesh transform on " + node->name());
+		const auto transform = matrix ? matrix->asMatrix44() : Matrix44::identity44;
+		if (prototype && !transform.isEquivalent(Matrix44::identity44, 0))
+			throw std::invalid_argument("Place transforms on vxInstance nodes for " + node->name());
 
-		const auto transform = node->getMatrix("transform");
-
-		auto geo = createGeometry(path, transform);
-		geo->setColor(node->getColor("color"));
+		// Prototypes never enter the scene BVH or the automatic grid seating pass.
+		auto geo = prototype ? std::make_shared<TriangleMesh>() : createGeometry(path, transform);
+		if (prototype) geo->setConstructionPath(path);
+		material(node, geo);
 		for (const auto &attr : node->attributes())
 			if (attr.first == "smoothAngle")
 				geo->setSmoothAngle(node->getScalar("smoothAngle"));
-
-		auto &&shaderNodeName = node->getString("shader");
-		auto shaderNode = m_nodeDB->getNodeByName(shaderNodeName);
-		if (!shaderNode)
+		if (!geo->triangleCount())
 		{
-			std::cerr << "shader node name " << shaderNodeName
-					  << " does not exist in database." << std::endl;
-			static_assert(true);
-		}
-
-		geo->setShader(std::static_pointer_cast<Shader>(shaderNode->node()));
-		geo->setTransform(transform);
-
-		if (geo->triangleCount() > 0)
-		{
-			node->bind(geo);
-			continue;
-		}
-
-		auto plyReader = std::make_shared<PLYImporter>(geo);
-		const auto shader = geo->shader();
-		const bool mapped = shader && (shader->albedoMap || shader->roughnessMap);
-		if (plyReader->processPLYFile(path))
-		{
-			if (mapped && !geo->uvsCount())
-				throw std::invalid_argument("Textured mesh needs vertex UVs in " + path);
+			PLYImporter reader(geo);
+			if (!reader.processPLYFile(path) || !geo->triangleCount())
+			{
+				if (prototype || mapped(geo->shader()))
+					throw std::invalid_argument("Cannot load mesh " + path);
+				continue;
+			}
 			geo->updateBoundingBox();
-			node->bind(geo);
 		}
-		else if (mapped)
-			throw std::invalid_argument("Cannot load textured mesh " + path);
+		if (mapped(geo->shader()) && !geo->uvsCount())
+			throw std::invalid_argument("Textured mesh needs vertex UVs in " + path);
+		if (prototype) prototypes.emplace(node->name(), geo);
+		node->bind(geo);
 	}
+
+	const auto instances = m_nodeDB->getNodesByType("vxInstance");
+	for (const auto &node : instances)
+	{
+		const auto *source = node->attribute("source");
+		const auto *matrix = node->attribute("transform");
+		if (!source || source->valueType != ValueType::kString ||
+			!matrix || matrix->valueType != ValueType::kMatrix44)
+			throw std::invalid_argument("vxInstance needs a source and transform on " + node->name());
+		const auto found = prototypes.find(source->asString());
+		if (found == prototypes.end())
+			throw std::invalid_argument("Unknown mesh prototype " + source->asString() + " on " + node->name());
+		const auto &mesh = found->second;
+		auto instance = std::make_shared<MeshInstance>(mesh, matrix->asMatrix44());
+		material(node, instance);
+		const auto shader = instance->shader();
+		if (mapped(shader) && !mesh->uvsCount())
+			throw std::invalid_argument("Textured instance needs vertex UVs on " + node->name());
+		if (shader && shader->ggx() && shader->ggx()->hasCurvature())
+			mesh->prepareCurvature();
+		m_accel->addVisible(instance);
+		m_geometries.emplace_back(instance);
+		node->bind(instance);
+	}
+	if (!prototypes.empty())
+		std::cout << "Mesh prototypes: " << prototypes.size() << ", instances: " << instances.size() << '\n';
 }
 
 void Scene::buildClocks()

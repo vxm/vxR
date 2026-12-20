@@ -11,6 +11,7 @@
 #include "Vector.h"
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <set>
 #include <typeinfo>
 #include <vector>
@@ -76,7 +77,7 @@ public:
 	virtual v3s materialNormal(const v3s &world) const { return world; }
 	virtual v3s worldNormal(const v3s &local) const { return local; }
 	/// A separate face normal when the hit carries an interpolated normal.
-	virtual const v3s *geometricNormal(const Collision &) const { return nullptr; }
+	virtual std::optional<v3s> geometricNormal(const Collision &) const { return std::nullopt; }
 	/// Signed coverage in [-1, 1], positive for exposed edges and negative
 	/// for recesses. Called only at shaded hits, before perturbing normals.
 	virtual scalar curvatureMask(const Collision &, scalar) const { return 0; }
@@ -85,6 +86,7 @@ public:
 	/// \return
 	///
 	std::shared_ptr<BoundingBox> boundingBox();
+	const BoundingBox &bounds() const { return *m_bb; }
 	///
 	/// \brief baseColor
 	/// \return

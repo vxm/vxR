@@ -621,7 +621,15 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 	{
 		ScopedPhase parsePhase(Phase::kSceneParse);
 		sceneParser = std::make_shared<SceneParser>(scenePath);
-		sceneParser->procesScene();
+		try
+		{
+			if (sceneParser->procesScene() != VS::kSuccess) return 1;
+		}
+		catch (const std::exception &error)
+		{
+			std::cerr << "Invalid scene " << scenePath << ": " << error.what() << '\n';
+			return 1;
+		}
 	}
 	std::shared_ptr<Scene> m_scene;
 
@@ -733,8 +741,8 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					textured = true;
 					checkpoint->assetDependency(FileUtils::resolve(value.asString()), key);
 				}
-		if (textured)
-			for (const auto &mesh : sceneParser->getNodesByType("vxGeometry"))
+		for (const auto &mesh : sceneParser->getNodesByType("vxGeometry"))
+			if (textured || mesh->attribute("prototype"))
 				checkpoint->assetDependency(FileUtils::resolve(mesh->getString("filePath")), "mesh");
 	}
 

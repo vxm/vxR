@@ -64,7 +64,6 @@ Color Node::getColor(const std::string &attrName)
 			c.setX(c.x() / 256.0);
 			c.setY(c.y() / 256.0);
 			c.setZ(c.z() / 256.0);
-			std::cout << "Color: " << c << std::endl;
 			return Color(c);
 		}
 	}

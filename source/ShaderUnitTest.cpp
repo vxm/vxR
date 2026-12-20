@@ -29,6 +29,7 @@
 #include "Sphere.h"
 #include "Subsurface.h"
 #include "TriangleMesh.h"
+#include "MeshInstance.h"
 
 #include <string>
 #include <vector>
@@ -944,6 +945,12 @@ void testMeshCurvature()
 		if (hit.m_geo != mesh.get() || std::abs(guide.r() - expected) > 1e-13 ||
 			std::abs(lit.r() - expected) > 1e-13 || hit.color().r() != 0.25)
 			fail("signed mesh curvature, GGX lighting or first-hit guide");
+		const Matrix44 placement{0,0,3,0, 0,3,0,0, -3,0,0,0, 1,5,-2,1};
+		const MeshInstance enlarged(mesh, placement);
+		Collision copy = hit;
+		copy.setPosition(placement.transformPoint(hit.position()));
+		if (std::abs(enlarged.curvatureMask(copy, 6) - mesh->curvatureMask(hit, 2)) > 1e-13)
+			fail("instance curvature did not follow world scale");
 	}
 }
 
@@ -976,14 +983,14 @@ void testSmoothNormals()
 			fail("UV interpolation across a smooth fold");
 		const auto w = 0.75 / std::sqrt(2.0);
 		const auto expected = angle >= 90 ? v3s(0, w, 0.25 + w).unit() : v3s::constZ;
-		const auto *face = mesh.geometricNormal(hit);
+		const auto face = mesh.geometricNormal(hit);
 		if ((hit.normal() - expected).length() > 1e-12 ||
 			(angle > 0 && (!face || *face != v3s::constZ)))
 			fail("crease threshold, split edge or corner interpolation");
 		if (angle > 90)
 		{
 			const GgxBrdf brdf({0.3, 0, 1.5}, Color(0.6), hit.normal(), v3s::constZ,
-							   hit.position(), &mesh, 0, face);
+							   hit.position(), &mesh, 0, face ? &*face : nullptr);
 			const auto below = v3s(0, 1, -0.1).unit();
 			const auto offset = brdf.rayOrigin(hit.position()) - hit.position();
 			if (brdf.normal().dot(below) <= 0 || brdf.evaluate(below).pdf != 0 ||
@@ -1152,6 +1159,41 @@ void testGgxBump()
 	const GgxBrdf placed(mat, Color(1.0), world, world, transform.transformPoint(p), &mesh);
 	if (!(placed.normal().distance(transform.transformNormal(expected)) < 1e-9))
 		fail("bump tilt did not follow a rotated, nonuniformly scaled mesh");
+}
+
+void testMeshInstances()
+{
+	auto mesh = std::make_shared<TriangleMesh>();
+	mesh->setSmoothAngle(60);
+	mesh->open();
+	for (const auto &p : {v3s::zero, v3s::constX, v3s::constY, v3s::constMinusZ})
+		mesh->addVertexTransformed(p);
+	mesh->addTriangle(0, 1, 2).computeArea();
+	mesh->close();
+	const Matrix44 placement{-2,0,1,0, .5,1,0,0, 0,0,4,0, 7,-2,3,1};
+	MeshInstance first(mesh, placement), second(mesh, Matrix44::identity44);
+	const v3s sample(.25, .25, 0);
+	const auto target = placement.transformPoint(sample);
+	// Mirroring preserves the source's outward side. The normal stays
+	// perpendicular to both transformed edges, even under shear.
+	const auto normal = v3s(.5,-.25,1).unit();
+	if (&first.source() != &second.source() || !first.bounds().contains(target) ||
+		first.materialPosition(target).distance(sample) > 1e-12 ||
+		first.materialNormal(normal).unit().distance(v3s::constZ) > 1e-12)
+		fail("mesh instance source, bounds or material coordinates");
+	Ray ray(target + normal * 2, normal.inverted());
+	Collision hit;
+	if (!first.throwRay(ray, hit) || hit.position().distance(target) > 1e-12 ||
+		hit.normal().distance(normal) > 1e-12 || hit.m_primitiveId != 0 ||
+		first.geometricNormal(hit).value_or(v3s::zero).distance(normal) > 1e-12)
+		fail("transformed instance hit, shading or geometric normal");
+	ray.setLength(1.99);
+	if (first.hasCollision(ray)) fail("shadow beyond the light hit an instance");
+	ray.setLength(2.01);
+	if (!first.hasCollision(ray)) fail("shadow missed scaled instance");
+	if (!first.throwRay(Ray(target - normal * .01, normal, VisionType::kInterior), hit) ||
+		hit.position().distance(target) > 1e-12)
+		fail("interior ray missed the instance exit");
 }
 
 void testPlaneHits()
@@ -1367,6 +1409,7 @@ int ShaderUnitTest::run()
 	testSmoothNormals();
 	testGgxBump();
 	testPlaneHits();
+	testMeshInstances();
 	testGgxLighting();
 
 	{

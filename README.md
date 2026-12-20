@@ -286,7 +286,7 @@ Every queue run automatically writes checkpoints beside the queue file. For exam
 - vxR publishes a completion record by renaming a temporary file after writing all requested outputs. It checks the job position, scene path and contents, external density file contents, render options, and the paths, sizes and modification times of the output files. This includes the NPY, EXR, display image and any requested stats file. Changing the worker count alone is fine.
 - An interrupted still restarts from sample one. Dolly frames have individual checkpoints. Refusing to overwrite an existing EXR leaves its checkpoint intact. Other animations replay the whole job because simulation state depends on previous frames. Multi-frame clocks with an explicit display output write numbered frames and sidecars, for example `shot.0000.png`, `shot.0000.exr` and `shot.0000.npy`. Give each explicitly named output one active render settings node.
 - Queue-level `--resume` requires checkpoints. It cannot infer completion from older stills. For existing dolly EXRs without checkpoints, the separate per-line `--resume` option trusts nonempty frames as described in [camera dolly and EXR sequences](#camera-dolly-and-exr-sequences). Use a fresh output folder for a changed shot. vxR protects existing dolly EXRs from replacement.
-- The queue directory must be writable. Run one instance per queue and give each job its own output paths. Changes to external meshes, HDRIs or the renderer itself are not tracked. Start a fresh run after changing those inputs.
+- The queue directory must be writable. Run one instance per queue and give each job its own output paths. The queue checks PLY contents for prototypes and textured jobs. Start a fresh run after changing other external meshes, HDRIs or the renderer itself.
 
 ## Scene file
 
@@ -305,10 +305,49 @@ Common types:
 | `vxFractal` | [Mandelbrot sections](#tidal-fold) in a named grid. |
 | `vxGridGeometry` | PLY surface voxelized into a [named grid](#smooth-mesh-normals-and-physical-bevels) or all grids. |
 | `vxGeometry` | PLY triangle mesh with optional [smooth shading](#smooth-mesh-normals-and-physical-bevels). |
+| `vxInstance` | A placement of a shared [mesh prototype](#geometry-instancing) with its own transform, color and shader. |
 | `vxSphere`, `vxCylinder`, `vxPlane` | Analytic primitives. |
 | `vxDome` | Optional `yaw` in degrees rotates the background, sampled sky and sun together about +Y. `imageNode` is the background, `lightImageNode` is the light. Optional `intensity` and `lightClamp`. A compact bright disk in the light image casts shadows. |
 | `vxAreaLight`, `vxPointLight`, `vxSphereLight`, `vxSunLight`, `vxDirectLight`, `vxAmbientLight`, `vxIBLight` | Lights. |
 | `vxImage` | Image for a dome or an image-based light. `.exr` is read as linear HDR. JPEG, PNG, and the other formats stb_image supports are read as 8-bit. `gamma` and `gain` are applied when the image is sampled; use `gamma = 1.0` for an EXR sky. |
+
+## Geometry instancing
+
+Use one `vxGeometry` with `prototype = 1` for each source shape and one `vxInstance` for each placement. The prototype stays invisible. Its PLY data, normals, UVs and triangle acceleration structure are loaded once. Use `--accel bvh` for large populations so each ray tests only nearby candidates.
+
+```
+node
+{
+name = "riverStone"
+type = "vxGeometry"
+    prototype = 1
+    filePath = "pebble0.ply"
+    smoothAngle = 65
+    shader = "flint"
+    color = 82 71 61
+}
+
+node
+{
+name = "riverStone01"
+type = "vxInstance"
+    source = "riverStone"
+    transform = [0.03 0 0 0 0 0.03 0 0 0 0 0.03 0 0.6 -0.7 -2.55 1]
+    color = 74 65 51
+}
+```
+
+Leave the prototype transform at identity or omit it. Placements require an invertible affine matrix in the usual row-major convention with translation in the last row. Each placement inherits the source color and shader unless overridden. Smooth shading is set on the source. A mapped material needs UVs in the PLY, including when assigned only to a placement. Procedural patterns stay in local coordinates. Curvature uses the source field with the placement's length scale. For nonuniform scaling this is an approximation using the cube root of the absolute linear determinant.
+
+The [pebble generator](tools/instance_garden.py) creates four irregular stone meshes, two finishes and a deterministic patch of stones. Their footprints avoid each other and the brass inlay. The standalone scene needs only Python's standard library to generate. Run from the checkout root.
+
+```sh
+python3 -B tools/instance_garden.py --count 1000
+./build/vxR -r -scene images/instances/pebbles.vx --accel bvh --seed 271828 --out instances/stones.png
+python3 -B tools/test_instances.py
+```
+
+The regression test requires NumPy. For a larger population use `--count 10000 --fixture-only`. When the [painted Garden](#texture-filtering) already exists, the default invocation also writes `images/filter/garden_pebbles.vx` and `images/filter/garden_pebbles_detail.vx`. These are separate stills with the original HDR lighting. The dolly scene stays unchanged.
 
 ## Daylight Court
 

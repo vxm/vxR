@@ -39,6 +39,7 @@ set(VXR_SOURCES
 	source/BroadPhase.cpp
 	source/Bvh.cpp
 	source/MeshBvh.cpp
+	source/MeshInstance.cpp
 	source/AccelUnitTest.cpp
 	source/ShaderUnitTest.cpp
 	source/BucketList.cpp

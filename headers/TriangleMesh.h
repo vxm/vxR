@@ -73,7 +73,7 @@ public:
 	TriangleMesh();
 	/// Set before importing the mesh. Zero preserves authored normals.
 	void setSmoothAngle(scalar degrees) { m_smoothAngle = std::clamp(degrees, 0.0, 180.0); }
-	const v3s *geometricNormal(const Collision &hit) const override;
+	std::optional<v3s> geometricNormal(const Collision &hit) const override;
 	void prepareCurvature();
 	scalar curvatureMask(const Collision &hit, scalar scale) const override;
 	v3s materialPosition(const v3s &world) const override
@@ -135,6 +135,7 @@ public:
 	/// \return 
 	/// Gets a reference to the triangle references of this object
 	std::vector<TriRef>& triangles();
+	const std::vector<TriRef>& triangles() const { return m_triangles; }
 	///
 	/// \brief vertices
 	/// \return 

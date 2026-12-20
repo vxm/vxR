@@ -2,6 +2,7 @@
 #include "PerfStats.h"
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 #define DRAW_BBOX 0
 #define DRAW_OBJECT_BBOX 0
@@ -14,11 +15,17 @@ void BroadPhase::addVisible(VisibleHandle vis)
 {
 	vis->updateBoundingBox();
 
-	// never add a visible twice
-	auto v = std::find(m_visibles.begin(), m_visibles.end(), vis);
-	if (v == m_visibles.end())
+	const auto [entry, added] = m_registered.insert(vis.get());
+	if (!added)
+		return;
+	try
 	{
-		m_visibles.emplace_back(vis);
+		m_visibles.emplace_back(std::move(vis));
+	}
+	catch (...)
+	{
+		m_registered.erase(entry);
+		throw;
 	}
 }
 
