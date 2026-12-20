@@ -61,6 +61,8 @@ All renderer builds disable fast math and floating-point contraction (`-fno-fast
 | `--threads <n>` | Maximum render workers in Debug and Release. The default is `min(cores, 6)`. Workers are capped at the hardware thread count and the number of pixels. |
 | `--res <W>x<H>` | Override the scene resolution. |
 | `--samples <n>` | Override `pixelSamples`. |
+| `--start-frame <n>` | Begin at an absolute dolly frame. The original clock still controls camera speed and focus. |
+| `--frame-count <n>` | Render this many dolly frames. By default the render continues to the clock's exclusive end. |
 | `--adaptive <tolerance>` | Enable [adaptive sampling](#adaptive-sampling) with a target in (0, 1]. |
 | `--no-mis` | Sample the dome through the BRDF alone for GGX. Legacy shaders use the original GI ray and direct sun term. Skips the HDR sampling table. |
 | `--no-denoise` | Skip filtering the EXR and display image. The `.npy` master is always unfiltered. |
@@ -366,7 +368,7 @@ Add `dollyStart` and `dollyEnd` to a `vxClock` for a static scene with a moving 
 
 For improved frame coherence, add `stableSamples = 1` to `vxClock` and use a fixed `--seed` (defaults to zero in this mode). Each pixel and sample index starts an independent repeatable random stream. A change in path length then cannot shift all subsequent samples for that pixel. This adds generator setup time and cannot eliminate visibility changes or independent denoising artifacts. The default is off. Use a fresh output folder when switching modes. The painted Garden generator writes a separate `stable_dolly.vx` for this purpose.
 
-With a dolly, `--out shot.exr` writes numbered float32 EXRs only. Lighting and accumulation use binary64. The default denoiser uses float32 and operates independently on each frame. Use `--no-denoise` for raw linear EXRs. A JPEG or PNG output instead produces display proofs with NPY and EXR sidecars. For a short preview, make a copy of the scene in the same folder and set `end = 3` with `--res 960x540 --samples 20`.
+With a dolly, `--out shot.exr` writes numbered float32 EXRs only. Lighting and accumulation use binary64. The default denoiser uses float32 and operates independently on each frame. Use `--no-denoise` for raw linear EXRs. A JPEG or PNG output produces display proofs with NPY and EXR sidecars. For a short preview at the original speed, use a fresh output folder and `--frame-count 3 --res 960x540 --samples 20`.
 
 EXRs are renamed from temporary files after encoding. Use `--resume` only with unchanged settings and inputs. It trusts existing nonempty frames and renders missing ones. Choose a new folder for a different shot or sample count.
 
@@ -379,13 +381,21 @@ For a static scene with a camera dolly, filter an existing linear RGB EXR sequen
 python3 tools/compare_temporal.py --output images/filter/temporal.json
 ```
 
-Both base paths in `--temporal` are absolute or relative to the working directory. The filter inserts the frame number before `.exr` and refuses existing destinations. The count starts at the clock's inclusive `start`. Keep the full shot's original `end`, camera, geometry, seed and resolution, including any `--res WxH` override. This preserves the real camera speed for a short preview. A five-frame test of a 180-frame move uses poses 0 through 4 of the original move.
+Both base paths in `--temporal` are absolute or relative to the working directory. The filter inserts the frame number before `.exr` and refuses existing destinations. The count starts at the clock's inclusive `start` unless you specify `--start-frame`. Keep the full shot's original clock, camera, geometry, seed and resolution, including any `--res WxH` override.
+
+To compare the five frames numbered 0088 through 0092 at the fastest part of the 180-frame Garden dolly, run the following from the checkout root. The renderer and filter evaluate the same eased camera path as the complete shot. They reject ranges outside the clock. The filter uses only the five selected inputs.
+
+```sh
+./build/vxR -r -scene images/filter/stable_dolly.vx --start-frame 88 --frame-count 5 --threads 16 --res 3840x2160 --samples 192 --seed 271828 --split-glass --accel bvh --quiet --out garden-stable/garden.exr
+./build/vxR --temporal images/filter/stable_dolly.vx images/garden-stable/garden.exr images/garden-temporal/garden.exr 5 --start-frame 88 --threads 16 --accel bvh --seed 271828
+python3 tools/compare_temporal.py --start 88 --output images/filter/midpoint.json
+```
 
 vxR traces one center-of-pupil ray per pixel for depth and surface identity. It uses the camera path to align up to two earlier and two later input frames. It rejects occluded surfaces and reduces the weight of changing colors and highlights. All filter math uses binary64 with compensated sums. The source and destination EXRs store float32 RGB. Either raw or spatially denoised frames work. Keep the same spatial settings throughout a shot.
 
 The pass keeps at most five input frames in memory. The two frames at either end use shorter windows. Once the shot is complete, filter the original sequence into a fresh directory so preview frames near the cut also get their future neighbors. Object motion, refraction and reflections can move independently of the first visible surface. Check these areas for trails, especially during faster motion.
 
-`tools/compare_temporal.py` requires NumPy and a C++17 compiler. It measures the first five 3840 × 2160 Garden frames, including brightness drift and edge contrast. Fixed-pixel differences include genuine camera movement. Run `python3 tools/test_temporal.py` for small deterministic regression tests without the Garden assets.
+`tools/compare_temporal.py` requires NumPy and a C++17 compiler. It measures five consecutive 3840 × 2160 Garden frames, including brightness drift and edge contrast. Fixed-pixel differences include genuine camera movement. Run `python3 tools/test_temporal.py` for small deterministic regression tests without the Garden assets.
 
 ## GGX materials
 

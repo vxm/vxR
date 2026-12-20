@@ -316,7 +316,8 @@ struct RunOptions
 	unsigned resY{0};
 	unsigned samples{0};
 	scalar adaptive = 0;
-	int temporalCount = 0;
+	int startFrame = -1;
+	int frameCount = 0;
 	std::string temporalInput;
 };
 
@@ -325,7 +326,7 @@ struct RunOptions
 static int renderOptionArgs(const char *arg)
 {
 	for (const auto *name : {"--accel", "--seed", "--threads", "--stats-out",
-							 "--out", "--res", "--samples", "--adaptive"})
+							 "--out", "--res", "--samples", "--adaptive", "--start-frame", "--frame-count"})
 	{
 		if (name == std::string(arg))
 		{
@@ -428,6 +429,13 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 			ok = parseUnsigned(value, number);
 			opt.seeded = true;
 			opt.seed = number;
+		}
+		else if (arg == "--start-frame" || arg == "--frame-count")
+		{
+			ok = parseUnsigned(value, number) && number <= INT_MAX &&
+				 (arg == "--start-frame" || number != 0);
+			if (ok)
+				(arg == "--start-frame" ? opt.startFrame : opt.frameCount) = static_cast<int>(number);
 		}
 		else if (arg == "--threads")
 		{
@@ -674,18 +682,29 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 	if (seeded)
 		MU::seedRand(opt.seed, ~std::uint64_t(0));
 
+	// Select a window only after fixing the original easing interval. Frame
+	// numbers, camera poses and per-frame queue records stay absolute.
 	const DollyPath trajectory{frameStart, frameEnd, from, to};
-	if (opt.temporalCount)
+	if (opt.startFrame >= 0 || opt.frameCount > 0)
 	{
-		if (!dolly || frameStart < 0 || opt.temporalCount > frameEnd - frameStart ||
-			!std::isfinite(from) || !std::isfinite(to))
-			throw std::invalid_argument("Expected a dolly and a frame count within its clock range");
+		const int first = opt.startFrame >= 0 ? opt.startFrame : frameStart;
+		if (!dolly || frameStart < 0 || first < frameStart || first >= frameEnd ||
+			opt.frameCount > frameEnd - first || !std::isfinite(from) || !std::isfinite(to))
+		{
+			std::cerr << "Expected a dolly and a frame range within its clock\n";
+			return 1;
+		}
+		frameStart = first;
+		if (opt.frameCount) frameEnd = first + opt.frameCount;
+	}
+	if (!opt.temporalInput.empty())
+	{
 		const auto resolution = settings.front()->getVector2d("resolution");
 		auto properties = std::make_shared<ImageProperties>(opt.resX ? opt.resX : resolution.x(),
 														 opt.resY ? opt.resY : resolution.y());
 		auto scene = std::make_shared<Scene>(properties, opt.accel);
 		scene->build(sceneParser);
-		filterDolly(*scene, trajectory, opt.temporalCount, opt.threads, opt.temporalInput, opt.out);
+		filterDolly(*scene, trajectory, frameStart, frameEnd, opt.threads, opt.temporalInput, opt.out);
 		return 0;
 	}
 
@@ -1001,7 +1020,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					if (!opt.statsOut.empty())
 					{
 						auto path = opt.statsOut;
-						if (frameEnd - frameStart > 1)
+						if (trajectory.end - trajectory.start > 1)
 						{
 							path += "." + std::to_string(i);
 						}
@@ -1156,15 +1175,15 @@ static int executeRenderProcess(int argc, char *argv[])
 static int runTemporal(int argc, char *argv[])
 {
 	std::uint64_t count = 0;
-	if (argc < 6 || !parseUnsigned(argv[5], count) || count == 0 || count > INT_MAX)
+	if (argc < 6 || !*argv[3] || !parseUnsigned(argv[5], count) || count == 0 || count > INT_MAX)
 	{
-		std::cerr << "Usage: vxR --temporal scene.vx input.exr output.exr count [--threads N --seed N --res WxH --accel name]\n";
+		std::cerr << "Usage: vxR --temporal scene.vx input.exr output.exr count [--start-frame N --threads N --seed N --res WxH --accel name]\n";
 		return 2;
 	}
 	for (int i=6; i<argc; i+=2)
 	{
 		const std::string arg = argv[i];
-		if (arg != "--threads" && arg != "--seed" && arg != "--res" && arg != "--accel")
+		if (arg != "--threads" && arg != "--seed" && arg != "--res" && arg != "--accel" && arg != "--start-frame")
 		{
 			std::cerr << "Unsupported temporal option " << arg << '\n';
 			return 2;
@@ -1174,7 +1193,7 @@ static int runTemporal(int argc, char *argv[])
 	if (!parseRunOptions({argv + 6, argv + argc}, opt, true)) return 2;
 	opt.temporalInput = argv[3];
 	opt.out = argv[4];
-	opt.temporalCount = static_cast<int>(count);
+	opt.frameCount = static_cast<int>(count);
 	opt.quiet = true;
 	try { return renderScene(argv[2], opt); }
 	catch (const std::exception &e)
@@ -1193,7 +1212,7 @@ int printHelp()
 			  << "\t Non realtime render for solid voxels" << std::endl
 			  << "\t vxR [-at] | [-allTests] to perform unit tests." << std::endl
 			  << "\t vxR [-help] | [--help] for this help" << std::endl
-			  << "\t vxR --temporal scene.vx input.exr output.exr count [--threads N --seed N --res WxH --accel name]" << std::endl
+			  << "\t vxR --temporal scene.vx input.exr output.exr count [--start-frame N --threads N --seed N --res WxH --accel name]" << std::endl
 			  << "\t vxR --queue <file> [options] render one scene per line" << std::endl
 			  << "\t vxR -r -scene <file.vx> [options] to render" << std::endl
 			  << std::endl
@@ -1217,6 +1236,8 @@ int printHelp()
 			  << "\t                     (.0002 suffix when that file already exists)." << std::endl
 			  << "\t                     Also writes raw float64 RGB .npy and float32 .exr." << std::endl
 			  << "\t   --resume            resume a saved queue or skip completed dolly EXRs" << std::endl
+			  << "\t   --start-frame N     begin at absolute dolly frame N without retiming the shot" << std::endl
+			  << "\t   --frame-count N     render N dolly frames (default: through the clock end)" << std::endl
 			  << "\t   --stats             print counters, timings and sanity checks" << std::endl
 			  << "\t   --stats-out <file>  write them as JSON (implies --stats)" << std::endl
 			  << "\t   --quiet             skip the per ray debug print" << std::endl

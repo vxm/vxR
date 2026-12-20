@@ -3,7 +3,7 @@
 
 namespace vxCore
 {
-// Always evaluate the original trajectory, even when filtering a short prefix.
+// Always evaluate the original trajectory, even when filtering a short interval.
 struct DollyPath
 {
 	int start, end;
@@ -17,6 +17,6 @@ struct DollyPath
 };
 
 class Scene;
-void filterDolly(const Scene &scene, const DollyPath &path, int count, unsigned workers,
+void filterDolly(const Scene &scene, const DollyPath &path, int first, int end, unsigned workers,
 				 const std::filesystem::path &input, const std::filesystem::path &output);
 }

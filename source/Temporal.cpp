@@ -246,7 +246,7 @@ void writeFrame(const fs::path &file, const Projection &gate, const std::deque<F
 }
 } // namespace
 
-void filterDolly(const Scene &scene, const DollyPath &path, int count, unsigned workers,
+void filterDolly(const Scene &scene, const DollyPath &path, int first, int end, unsigned workers,
 				 const fs::path &input, const fs::path &output)
 {
 	const auto camera = scene.camera();
@@ -257,8 +257,7 @@ void filterDolly(const Scene &scene, const DollyPath &path, int count, unsigned 
 	const Projection gate(*camera);
 	if (!workers) workers = std::max(1u, std::min(6u,std::thread::hardware_concurrency()));
 	workers = std::min(workers,unsigned(gate.h));
-	const int end = path.start+count;
-	for (int i=path.start; i<end; ++i)
+	for (int i=first; i<end; ++i)
 	{
 		const auto src = numbered(input,i), dst = numbered(output,i);
 		if (!fs::is_regular_file(src)) throw std::runtime_error("missing frame "+src.string());
@@ -267,8 +266,8 @@ void filterDolly(const Scene &scene, const DollyPath &path, int count, unsigned 
 	}
 	if (output.has_parent_path()) fs::create_directories(output.parent_path());
 	std::deque<Frame> frames;
-	int next = path.start;
-	for (int i=path.start; i<end; ++i)
+	int next = first;
+	for (int i=first; i<end; ++i)
 	{
 		while (!frames.empty() && frames.front().number < i-radius) frames.pop_front();
 		while (next < end && next-i <= radius)

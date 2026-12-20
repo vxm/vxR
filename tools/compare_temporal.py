@@ -1,4 +1,4 @@
-"""Measure the first five 4K Garden dolly EXRs with NumPy and the bundled TinyEXR.
+"""Measure five consecutive 4K Garden dolly EXRs with NumPy and the bundled TinyEXR.
 
 No motion compensation is applied to this diagnostic. Differences include
 real movement, especially on silhouettes, reflective surfaces and highlights.
@@ -23,9 +23,9 @@ REGIONS = {"full": np.s_[:, :],
            "dogs": np.s_[1700:2000, 1680:2170]}
 
 
-def read_sequence(reader, directory):
-    frames = np.empty((5, 2160, 3840), dtype=np.float64)
-    for index, frame in enumerate(frames):
+def read_sequence(reader, directory, numbers):
+    frames = np.empty((len(numbers), 2160, 3840), dtype=np.float64)
+    for index, frame in zip(numbers, frames):
         path = directory / f"garden.{index:04d}.exr"
         stream = subprocess.check_output([reader, path])
         frame[:] = np.frombuffer(stream, dtype=np.float64).reshape(frame.shape)
@@ -75,9 +75,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before", type=Path, default=ROOT / "images/garden-stable")
     parser.add_argument("--after", type=Path, default=ROOT / "images/garden-temporal")
+    parser.add_argument("--start", type=int, default=0,
+                        help="First frame number (default 0). Use 88 for garden.0088.exr through garden.0092.exr.")
     parser.add_argument("--stable-only", action="store_true")
     parser.add_argument("--output", type=Path, help="Optional JSON report")
     args = parser.parse_args()
+    if args.start < 0:
+        parser.error("--start must be nonnegative")
+    numbers = list(range(args.start, args.start + 5))
     if args.output and args.output.suffix.lower() == ".exr":
         parser.error("Choose a separate JSON file for the report")
     paths = {"before": args.before}
@@ -89,9 +94,10 @@ def main():
                         "-fno-fast-math", "-ffp-contract=off", "-I", ROOT / "third_party/tinyexr",
                         ROOT / "tools/exr_luminance.cpp", ROOT / "source/tinyexr_impl.cpp",
                         "-lz", "-o", reader], check=True)
-        frames = {k: read_sequence(reader, path) for k, path in paths.items()}
+        frames = {k: read_sequence(reader, path, numbers) for k, path in paths.items()}
 
-    report = {"paths": {key: str(path) for key, path in paths.items()}}
+    report = {"paths": {key: str(path) for key, path in paths.items()}, "frame_numbers": numbers}
+    print(f"Frames {numbers[0]:04d} through {numbers[-1]:04d}")
     for mode, sequence in frames.items():
         report[mode] = {}
         print(f"{mode}  |  consecutive relative MAD %  |  average %  |  pixels changing > 0.1 stop %")

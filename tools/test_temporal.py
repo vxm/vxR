@@ -24,12 +24,12 @@ with tempfile.TemporaryDirectory(prefix="vxR temporal ") as tmp:
         "end = 1.0", "end = 12\n    dollyStart = 0\n    dollyEnd = 0.7\n    stableSamples = 1")
     scene.write_text(moving)
 
-    def render(stem):
-        run("-r", "-scene", scene, *common, "--samples", "4", "--no-denoise",
-            "--quiet", "--out", root / f"{stem}.exr")
+    def render(stem, *extra, expected=0):
+        return run("-r", "-scene", scene, *common, "--samples", "4", "--no-denoise",
+                   "--quiet", "--out", root / f"{stem}.exr", *extra, expected=expected)
 
-    def frames(stem, count=7):
-        return [(root / f"{stem}.{i:04d}.exr").read_bytes() for i in range(5, 5 + count)]
+    def frames(stem, count=7, start=5):
+        return [(root / f"{stem}.{i:04d}.exr").read_bytes() for i in range(start, start + count)]
 
     def filter_clip(src, dst, count, *extra, expected=0):
         return run("--temporal", scene, root / f"{src}.exr", root / f"{dst}.exr",
@@ -45,6 +45,22 @@ with tempfile.TemporaryDirectory(prefix="vxR temporal ") as tmp:
     # two boundary frames that no longer have both future neighbors.
     filter_clip("move", "prefix", 5)
     assert frames("prefix", 5)[:3] == frames("multi")[:3]
+    # A five-frame window inside the shot has the same poses as the full
+    # sequence. The center frame has the very same four temporal neighbors.
+    render("window", "--start-frame", "6", "--frame-count", "5")
+    assert len(list(root.glob("window.*"))) == 5
+    assert frames("window", 5, 6) == original[1:6]
+    filter_clip("window", "middle", 5, "--start-frame", "6")
+    assert len(list(root.glob("middle.*"))) == 5
+    assert frames("middle", 5, 6)[2] == frames("multi")[3]
+    render("tail", "--start-frame", "11")
+    assert frames("tail", 1, 11) == original[-1:]
+    for first in ("4", "8", "12", "2147483647"):
+        render("wrong", "--start-frame", first, "--frame-count", "5", expected=1)
+        filter_clip("move", "wrong", 5, "--start-frame", first, expected=1)
+    for option, value in (("--frame-count", "0"), ("--start-frame", "-1"),
+                          ("--start-frame", "2147483648"), ("--frame-count", "1.5")):
+        render("wrong", option, value, expected=2)
     filter_clip("move", "one", 1)
     assert frames("one", 1) == original[:1]
     assert "already exists" in filter_clip("move", "move", 7, expected=1)
@@ -65,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix="vxR temporal ") as tmp:
     filter_clip("static", "still", 7)
     assert frames("static") == frames("still")
     scene.write_text(fixture)
+    assert "dolly" in render("wrong", "--start-frame", "0", expected=1)
     assert "dolly" in filter_clip("move", "wrong", 1, expected=1)
     for invalid_end in ("4", "5", "6.5"):
         scene.write_text(moving.replace("end = 12", f"end = {invalid_end}"))
