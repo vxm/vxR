@@ -18,7 +18,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grids, studs, cylinders and [anisotropic UV filtering](README.md#texture-filtering) | Vertex colors, tangent normal maps, secondary-ray footprints, displacement, subdivision, mesh bevels and contact shading |
 | [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and bounded multiple scattering under HDR light](README.md#volumetric-fog) | Sparse traversal, interpolation, additional light types and convergence studies |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
-| Denoising and color | OIDN albedo and normal guides, filmic display and sRGB | Depth guide evaluation, exposure controls and selectable view transforms |
+| Denoising and color | OIDN albedo and normal guides, depth-guided temporal denoising for static-scene dollies, filmic display and sRGB | Faster camera motion, moving objects, reflected and refracted motion, exposure controls and selectable view transforms |
 | Sampling | Worker scheduling, mesh BVH cache, voxel occupancy skipping, adaptive sampling and roulette inside scattering solids | General path roulette and firefly bias tests |
 | Spectral transport | Measured conductor tables integrated into RGB | External spectra, spectral lights and materials, wavelength sampling, XYZ output and reference validation |
 | Blender | Separate F12 extension, scene camera and limited active camera, viewport references and attribute editing | Blender-authored triangles in memory, persistent scene reuse, compositor passes and previews |
@@ -86,7 +86,9 @@ The standalone display path already applies a filmic luminance curve and sRGB en
 
 ### 5. Denoise with guide buffers
 
-First-hit albedo and world normal guides are implemented. Evaluate a depth pass and check fine detail at matched sample counts against the unfiltered binary64 master.
+First-hit albedo and world normal guides are implemented. [Temporal denoising](README.md#temporal-denoising) reconstructs depth and surface identity for static-scene dollies. In the first five 4K Garden frames with stable samples and spatial denoising, average adjacent-frame luminance variation fell from 1.211% to 0.384%. The median contrast ratio on strong edges was 99.5%. The camera barely moves at this point and the metric includes real motion.
+
+Next, check the fastest part of the dolly against a higher-sample reference. Inspect silhouettes, newly visible surfaces, glass and floor highlights for lag. Measure how much the center-of-pupil approximation costs in defocused areas before adding more guides or separate reflected and refracted motion.
 
 ## Next tier
 

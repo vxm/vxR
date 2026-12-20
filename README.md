@@ -282,7 +282,7 @@ Every queue run automatically writes checkpoints beside the queue file. For exam
 
 - Jobs run in list order. Keep their positions stable or append new jobs. A normal run without `--resume` renders again and updates the checkpoints.
 - vxR publishes a completion record by renaming a temporary file after writing all requested outputs. It checks the job position, scene path and contents, external density file contents, render options, and the paths, sizes and modification times of the output files. This includes the NPY, EXR, display image and any requested stats file. Changing the worker count alone is fine.
-- An interrupted still restarts from sample one. Dolly frames have individual checkpoints. Other animations replay the whole job because simulation state depends on previous frames.
+- An interrupted still restarts from sample one. Dolly frames have individual checkpoints. Refusing to overwrite an existing EXR leaves its checkpoint intact. Other animations replay the whole job because simulation state depends on previous frames. Multi-frame clocks with an explicit display output write numbered frames and sidecars, for example `shot.0000.png`, `shot.0000.exr` and `shot.0000.npy`. Give each explicitly named output one active render settings node.
 - Queue-level `--resume` requires checkpoints. It cannot infer completion from older stills. For existing dolly EXRs without checkpoints, the separate per-line `--resume` option trusts nonempty frames as described in [camera dolly and EXR sequences](#camera-dolly-and-exr-sequences). Use a fresh output folder for a changed shot. vxR protects existing dolly EXRs from replacement.
 - The queue directory must be writable. Run one instance per queue and give each job its own output paths. Changes to external meshes, HDRIs or the renderer itself are not tracked. Start a fresh run after changing those inputs.
 
@@ -369,6 +369,23 @@ For improved frame coherence, add `stableSamples = 1` to `vxClock` and use a fix
 With a dolly, `--out shot.exr` writes numbered float32 EXRs only. Lighting and accumulation use binary64. The default denoiser uses float32 and operates independently on each frame. Use `--no-denoise` for raw linear EXRs. A JPEG or PNG output instead produces display proofs with NPY and EXR sidecars. For a short preview, make a copy of the scene in the same folder and set `end = 3` with `--res 960x540 --samples 20`.
 
 EXRs are renamed from temporary files after encoding. Use `--resume` only with unchanged settings and inputs. It trusts existing nonempty frames and renders missing ones. Choose a new folder for a different shot or sample count.
+
+### Temporal denoising
+
+For a static scene with a camera dolly, filter an existing linear RGB EXR sequence in a separate pass. The original frames and lighting samples stay untouched. For example, after rendering the first five stable Garden frames into `images/garden-stable/`, run these commands from the checkout root.
+
+```sh
+./build/vxR --temporal images/filter/stable_dolly.vx images/garden-stable/garden.exr images/garden-temporal/garden.exr 5 --threads 16 --accel bvh --seed 271828
+python3 tools/compare_temporal.py --output images/filter/temporal.json
+```
+
+Both base paths in `--temporal` are absolute or relative to the working directory. The filter inserts the frame number before `.exr` and refuses existing destinations. The count starts at the clock's inclusive `start`. Keep the full shot's original `end`, camera, geometry, seed and resolution, including any `--res WxH` override. This preserves the real camera speed for a short preview. A five-frame test of a 180-frame move uses poses 0 through 4 of the original move.
+
+vxR traces one center-of-pupil ray per pixel for depth and surface identity. It uses the camera path to align up to two earlier and two later input frames. It rejects occluded surfaces and reduces the weight of changing colors and highlights. All filter math uses binary64 with compensated sums. The source and destination EXRs store float32 RGB. Either raw or spatially denoised frames work. Keep the same spatial settings throughout a shot.
+
+The pass keeps at most five input frames in memory. The two frames at either end use shorter windows. Once the shot is complete, filter the original sequence into a fresh directory so preview frames near the cut also get their future neighbors. Object motion, refraction and reflections can move independently of the first visible surface. Check these areas for trails, especially during faster motion.
+
+`tools/compare_temporal.py` requires NumPy and a C++17 compiler. It measures the first five 3840 × 2160 Garden frames, including brightness drift and edge contrast. Fixed-pixel differences include genuine camera movement. Run `python3 tools/test_temporal.py` for small deterministic regression tests without the Garden assets.
 
 ## GGX materials
 

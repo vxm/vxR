@@ -587,13 +587,7 @@ static UvFootprint textureFootprint(const Camera &camera, unsigned width, unsign
 	}
 	else if (hit.m_plane)
 	{
-		gu = (hit.m_plane->pointB()-hit.m_plane->pointA()).unit();
-		gv = n.cross(gu);
-	}
-	else if (!hit.m_geo)
-	{
-		gu = v3s::constX;
-		gv = v3s::constZ;
+		hit.m_plane->uvAxes(n, gu, gv);
 	}
 	else return {};
 

@@ -696,21 +696,17 @@ void Scene::buildPlanes()
 	{
 		const auto planeTypeName = node->getString("planeType");
 		Plane::type planeType = Plane::type::kFree;
-		if (planeTypeName == "X"s)
+		if (planeTypeName == "X"s || planeTypeName == "x"s)
 		{
 			planeType = Plane::type::kX;
 		}
-		if (planeTypeName == "Y"s)
+		else if (planeTypeName == "Y"s || planeTypeName == "y"s)
 		{
 			planeType = Plane::type::kY;
 		}
-		if (planeTypeName == "z"s)
+		else if (planeTypeName == "Z"s || planeTypeName == "z"s)
 		{
 			planeType = Plane::type::kZ;
-		}
-		if (planeTypeName == "free"s)
-		{
-			planeType = Plane::type::kFree;
 		}
 		auto plane = createPlane(planeType);
 

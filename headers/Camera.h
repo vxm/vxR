@@ -197,6 +197,7 @@ public:
 	///
 	void setPixelRadius(const scalar &pixelRadius);
 	scalar lensSize() const;
+	bool thinLens() const { return m_thinLens; }
 	void setThinLens(bool enabled) { m_thinLens = enabled; }
 	void setLensSize(const scalar &lensSize);
 	scalar focalLength() const;

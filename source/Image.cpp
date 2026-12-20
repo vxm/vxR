@@ -304,7 +304,7 @@ SurfaceTexture::SurfaceTexture(const std::string &path, bool albedo, int taps)
 
 Color SurfaceTexture::bilinear(const Level &level, scalar u, scalar v) const
 {
-	const auto &[width, height, pixels] = level;
+	const int width = level.width, height = level.height;
 	if (!std::isfinite(u) || !std::isfinite(v)) return Color::zero;
 	// Bottom-left UV origin. Repeat across seams, including negative tiles.
 	const scalar x = (u - std::floor(u)) * width - 0.5;
@@ -314,7 +314,7 @@ Color SurfaceTexture::bilinear(const Level &level, scalar u, scalar v) const
 	const int y0 = j < 0 ? height-1 : j, y1 = (j+1)%height;
 	auto channel = [&](int k) {
 		auto row = [&](int r) {
-			const auto *p = pixels.data() + size_t(r)*width*channels + k;
+			const auto *p = level.pixels.data() + size_t(r)*width*channels + k;
 			return p[x0*channels]*(1-(x-i)) + p[x1*channels]*(x-i);
 		};
 		return row(y0)*(1-(y-j)) + row(y1)*(y-j);

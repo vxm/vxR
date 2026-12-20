@@ -22,6 +22,7 @@
 #include "Light.h"
 #include "MathUtils.h"
 #include "Matrix44.h"
+#include "Plane.h"
 #include "Ray.h"
 #include "RenderProcess.h"
 #include "SceneParser.h"
@@ -1153,6 +1154,46 @@ void testGgxBump()
 		fail("bump tilt did not follow a rotated, nonuniformly scaled mesh");
 }
 
+void testPlaneHits()
+{
+	const v3s target(3, -2, 6), direction(1, 2, -3);
+	auto check = [&](const Plane &plane, const v3s &normal, scalar u, scalar v) {
+		Collision hit;
+		for (const auto &d : {direction, direction.inverted()})
+		{
+			const Ray ray(target - d, d);
+			if (!plane.hasCollision(ray) || !plane.throwRay(ray, hit) ||
+				hit.m_plane != &plane || !hit.isValid() || hit.normal() != normal ||
+				!(hit.position().distance(target) < 1e-12) ||
+				!near(hit.u(), u) || !near(hit.v(), v))
+				fail("translated plane hit, surface identity or UV mapping");
+		}
+		v3s tangent, bitangent;
+		plane.uvAxes(normal, tangent, bitangent);
+		for (const auto &ray : {Ray(target - direction, direction.inverted()),
+								Ray(target + normal, tangent), Ray(target, direction)})
+			if (plane.hasCollision(ray) || plane.throwRay(ray, hit))
+				fail("plane accepted a backward, parallel or zero-distance hit");
+	};
+
+	Plane x(Plane::type::kX), y(Plane::type::kY), z(Plane::type::kZ);
+	x.setX(target.x());
+	y.setY(target.y());
+	z.setZ(target.z());
+	check(x, v3s::constX, 6, -2);
+	check(y, v3s::constY, 3, 6);
+	check(z, v3s::constZ, 3, -2);
+
+	Plane freePlane(Plane::type::kFree);
+	freePlane.setPointA({2, -5, 6});
+	freePlane.setPointB({2, -4, 6});
+	freePlane.setPointC({1, -5, 6});
+	check(freePlane, v3s::constZ, 3, -1);
+	freePlane.setPointC(freePlane.pointA());
+	if (freePlane.hasCollision(Ray(target - direction, direction)))
+		fail("degenerate free plane should have no intersections");
+}
+
 void testGgxLighting()
 {
 	// A constant white dome makes the expected value independent of the
@@ -1325,6 +1366,7 @@ int ShaderUnitTest::run()
 	testMeshCurvature();
 	testSmoothNormals();
 	testGgxBump();
+	testPlaneHits();
 	testGgxLighting();
 
 	{

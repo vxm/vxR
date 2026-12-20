@@ -99,6 +99,9 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
     frame = root / "move.0001.exr"
     frame.unlink()
     assert run(*resume).count("Skipping completed") == 2 and frame.exists()
+    # Refusing to overwrite an EXR must preserve every valid checkpoint.
+    assert "Output exists" in run("--queue", queue, *shared, expected=1)
+    assert run(*resume).count("Skipping completed") == 3
     queue.write_text(f'"{scene}" --out "{root}/pose.png"\n')
     run(*resume)
     scene.write_text(scene.read_text().replace("dollyEnd = 0.2", "dollyEnd = 0.3") + "\n")
@@ -131,4 +134,22 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
     assert "Skipping completed" not in run(*resume, "--split-glass", "--manifold")
     assert raw.read_bytes() == targeted
     assert "Skipping completed" in run(*resume, "--split-glass", "--manifold")
+    # Non-dolly clocks still need distinct outputs, including both sidecars.
+    scene.write_text(Path("scenes/ab_spheres.vx").read_text().replace("end = 1.0", "end = 2"))
+    queue.write_text(f'"{scene}" --out "{root}/animation.png"\n')
+    run(*resume)
+    for ext in ("exr", "npy", "png"):
+        assert all((root / f"animation.{i:04d}.{ext}").is_file() for i in range(2))
+    assert run(*resume).count("Skipping completed") == 1
+    (root / "animation.0000.npy").unlink()
+    assert "Skipping completed" not in run(*resume)
+
+    # Stable sampling also fixes the seed used to fill a random grid.
+    scene.write_text(Path("scenes/ab_grid.vx").read_text().replace(
+        "end = 1.0", "end = 1.0\n    stableSamples = 1").replace(
+        "../images/", str(Path("images").resolve()) + "/"))
+    for name, extra in (("default", []), ("zero", ["--seed", "0"]), ("other", ["--seed", "1"])):
+        run("-r", "-scene", scene, *shared[:-2], *extra, "--out", root / f"{name}.png")
+    assert (root / "default.npy").read_bytes() == (root / "zero.npy").read_bytes()
+    assert (root / "default.npy").read_bytes() != (root / "other.npy").read_bytes()
 print("Render queue tests passed")

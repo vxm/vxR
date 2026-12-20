@@ -28,6 +28,8 @@ class Plane
 	
 	Color m_color{Color::white};
 	Shader *m_shader{nullptr};
+
+	bool intersect(const Ray &ray, Collision *hit) const;
 	
 	public:
 
@@ -42,7 +44,7 @@ class Plane
 			kFree				// any set of values
 		};
 	
-	type m_type;
+	type m_type{type::kFree};
 	
 	Plane();
 	
@@ -107,6 +109,9 @@ class Plane
 	/// \return
 	///
 	bool hasCollision(const Ray &ray) const;
+
+	/// Share the UV directions between hit coordinates and texture filtering.
+	void uvAxes(const v3s &normal, v3s &u, v3s &v) const;
 
 	///
 	/// \brief color

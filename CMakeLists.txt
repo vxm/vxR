@@ -87,6 +87,7 @@ set(VXR_SOURCES
 	source/StandardShader.cpp
 	source/Cylinder.cpp
 	source/Denoise.cpp
+	source/Temporal.cpp
 	source/visible.cpp
 	source/LightShader.cpp
 	source/Sphere.cpp

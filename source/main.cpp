@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cctype>
 #include <cstdio>
 #include <chrono>
@@ -31,6 +32,7 @@
 #include "RenderProcess.h"
 #include "SceneParser.h"
 #include "TimeUtils.h"
+#include "Temporal.h"
 #include "Vector.h"
 #include "renderPresset.h"
 #include "stb_image_write.h"
@@ -314,6 +316,8 @@ struct RunOptions
 	unsigned resY{0};
 	unsigned samples{0};
 	scalar adaptive = 0;
+	int temporalCount = 0;
+	std::string temporalInput;
 };
 
 // Number of arguments taken by a render option (itself included) or 0 when
@@ -520,22 +524,19 @@ class QueueCheckpoint
 		return false;
 	}
 
-	void publish(bool finished) const
+	void publish() const
 	{
 		const auto temp = record.string() + ".tmp";
 		std::ofstream out(temp);
 		out << signature << '\n';
-		if (finished)
+		for (const auto &path : outputs)
 		{
-			for (const auto &path : outputs)
-			{
-				const auto entry = stamp(path);
-				if (entry.empty())
-					throw std::runtime_error("Missing or empty render output: " + path);
-				out << entry << '\n';
-			}
-			out << "done " << outputs.size() << '\n';
+			const auto entry = stamp(path);
+			if (entry.empty())
+				throw std::runtime_error("Missing or empty render output: " + path);
+			out << entry << '\n';
 		}
+		out << "done " << outputs.size() << '\n';
 		out.close();
 		if (!out)
 			throw std::runtime_error("Cannot write queue state: " + temp);
@@ -577,12 +578,13 @@ public:
 			std::cout << "[queue] Skipping completed " << unit << std::endl;
 			return false;
 		}
-		publish(false);
+		// Preserve prior records on a failed retry. complete() verifies every
+		// output stamp, so an interrupted rewrite invalidates itself.
 		return true;
 	}
 
 	void add(const std::string &path) { outputs.push_back(fs::absolute(path).string()); }
-	void finish() const { publish(true); }
+	void finish() const { publish(); }
 };
 
 static int renderScene(std::string scenePath, const RunOptions &opt,
@@ -601,12 +603,6 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 	PerfStats::enable(statsOn);
 	PerfStats::setQuiet(opt.quiet);
 
-	// The scene build draws random numbers too (Grid::createRandom).
-	if (opt.seeded)
-	{
-		MU::seedRand(opt.seed, ~std::uint64_t(0));
-	}
-
 	std::cout << "Start program" << std::endl;
 
 	FileUtils::path = FileUtils::removeLastFileOnRoute(scenePath);
@@ -621,7 +617,8 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 	}
 	std::shared_ptr<Scene> m_scene;
 
-	if (sceneParser->getNodesByType("vxRenderSettings").empty())
+	const auto settings = sceneParser->getNodesByType("vxRenderSettings");
+	if (settings.empty())
 	{
 		std::cerr << "Missing render settings in " << scenePath << '\n';
 		return 1;
@@ -633,8 +630,16 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 	int frameEnd = 1;
 	for (const auto &timeOption : sceneParser->getNodesByType("vxClock"))
 	{
-		frameStart = timeOption->getScalar("start");
-		frameEnd = timeOption->getScalar("end");
+		const scalar first = timeOption->getScalar("start");
+		const scalar end = timeOption->getScalar("end");
+		if (!(first >= INT_MIN && end <= INT_MAX && first < end && end - first <= INT_MAX &&
+			  std::trunc(first) == first && std::trunc(end) == end))
+		{
+			std::cerr << "vxClock needs an increasing range of integer frame numbers\n";
+			return 1;
+		}
+		frameStart = static_cast<int>(first);
+		frameEnd = static_cast<int>(end);
 		for (const auto &[key, value] : timeOption->attributes())
 		{
 			if (key == "stableSamples")
@@ -659,8 +664,33 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 		}
 	}
 
+	if (settings.size() > 1 && (!opt.out.empty() || !opt.statsOut.empty()))
+	{
+		std::cerr << "Explicit output names require a single active vxRenderSettings node\n";
+		return 1;
+	}
+	// The scene build draws random numbers too (Grid::createRandom).
+	const bool seeded = opt.seeded || stableSamples;
+	if (seeded)
+		MU::seedRand(opt.seed, ~std::uint64_t(0));
+
+	const DollyPath trajectory{frameStart, frameEnd, from, to};
+	if (opt.temporalCount)
+	{
+		if (!dolly || frameStart < 0 || opt.temporalCount > frameEnd - frameStart ||
+			!std::isfinite(from) || !std::isfinite(to))
+			throw std::invalid_argument("Expected a dolly and a frame count within its clock range");
+		const auto resolution = settings.front()->getVector2d("resolution");
+		auto properties = std::make_shared<ImageProperties>(opt.resX ? opt.resX : resolution.x(),
+														 opt.resY ? opt.resY : resolution.y());
+		auto scene = std::make_shared<Scene>(properties, opt.accel);
+		scene->build(sceneParser);
+		filterDolly(*scene, trajectory, opt.temporalCount, opt.threads, opt.temporalInput, opt.out);
+		return 0;
+	}
+
 	const bool exrOnly = dolly && fs::path(opt.out).extension() == ".exr";
-	if ((dolly && (opt.out.empty() || frameStart < 0 || frameEnd <= frameStart ||
+	if ((dolly && (opt.out.empty() || frameStart < 0 ||
 				   !std::isfinite(from) || !std::isfinite(to))) ||
 		(opt.resume && !exrOnly) || (exrOnly && statsOn))
 	{
@@ -694,8 +724,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 	if (checkpoint && !dolly && !checkpoint->begin("job"))
 		return 0;
 	size_t pass = 0;
-	for (const auto &renderSettings :
-		 sceneParser->getNodesByType("vxRenderSettings"))
+	for (const auto &renderSettings : settings)
 	{
 		++pass;
 		for (int i = frameStart; i < frameEnd; i++)
@@ -705,8 +734,9 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 				continue;
 			std::string pathError;
 			fs::path request(opt.out);
-			if (dolly)
+			if (dolly || (!opt.out.empty() && frameEnd - frameStart > 1))
 			{
+				if (!request.has_extension()) request.replace_extension(".jpg");
 				char suffix[32];
 				std::snprintf(suffix, sizeof(suffix), ".%04d", i);
 				request = request.parent_path() / (request.stem().string() + suffix + request.extension().string());
@@ -758,7 +788,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			{
 				rp.setNMaxThreads(opt.threads);
 			}
-			if (opt.seeded)
+			if (seeded)
 			{
 				rp.setSeed(opt.seed);
 			}
@@ -798,8 +828,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			if (dolly)
 			{
 				// Absolute poses allow any frame to restart without accumulated motion.
-				const scalar t = scalar(i - frameStart) / std::max(1, frameEnd - frameStart - 1);
-				const scalar offset = from + (to - from) * t * t * (3 - 2 * t);
+				const scalar offset = trajectory.offset(i);
 				auto camera = m_scene->camera();
 				auto transform = camera->transform();
 				transform.setOrigin(origin + forward * offset);
@@ -956,7 +985,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					info.splitGlass = opt.splitGlass && opt.mis;
 					info.threads = rp.activeThreads();
 					info.hardwareThreads = std::thread::hardware_concurrency();
-					info.seeded = opt.seeded;
+					info.seeded = seeded;
 					info.seed = opt.seed;
 					info.imageRgbaHash = PerfStats::fnv1a64(
 						bff, std::size_t(info.width) * info.height * 4);
@@ -1124,6 +1153,37 @@ static int executeRenderProcess(int argc, char *argv[])
 	return 2;
 }
 
+static int runTemporal(int argc, char *argv[])
+{
+	std::uint64_t count = 0;
+	if (argc < 6 || !parseUnsigned(argv[5], count) || count == 0 || count > INT_MAX)
+	{
+		std::cerr << "Usage: vxR --temporal scene.vx input.exr output.exr count [--threads N --seed N --res WxH --accel name]\n";
+		return 2;
+	}
+	for (int i=6; i<argc; i+=2)
+	{
+		const std::string arg = argv[i];
+		if (arg != "--threads" && arg != "--seed" && arg != "--res" && arg != "--accel")
+		{
+			std::cerr << "Unsupported temporal option " << arg << '\n';
+			return 2;
+		}
+	}
+	RunOptions opt;
+	if (!parseRunOptions({argv + 6, argv + argc}, opt, true)) return 2;
+	opt.temporalInput = argv[3];
+	opt.out = argv[4];
+	opt.temporalCount = static_cast<int>(count);
+	opt.quiet = true;
+	try { return renderScene(argv[2], opt); }
+	catch (const std::exception &e)
+	{
+		std::cerr << "Temporal filtering failed: " << e.what() << '\n';
+		return 1;
+	}
+}
+
 int printHelp()
 {
 	//! TODO: this help could be written in external file
@@ -1133,6 +1193,7 @@ int printHelp()
 			  << "\t Non realtime render for solid voxels" << std::endl
 			  << "\t vxR [-at] | [-allTests] to perform unit tests." << std::endl
 			  << "\t vxR [-help] | [--help] for this help" << std::endl
+			  << "\t vxR --temporal scene.vx input.exr output.exr count [--threads N --seed N --res WxH --accel name]" << std::endl
 			  << "\t vxR --queue <file> [options] render one scene per line" << std::endl
 			  << "\t vxR -r -scene <file.vx> [options] to render" << std::endl
 			  << std::endl
@@ -1176,6 +1237,8 @@ int printHelp()
 
 int main(int argc, char *argv[])
 {
+	if (argc > 1 && argv[1] == "--temporal"s)
+		return runTemporal(argc, argv);
 	if (argc > 1 && argv[1] == "--queue"s)
 		return runQueue(argc, argv);
 

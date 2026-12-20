@@ -2,6 +2,8 @@
 #include "MathUtils.h"
 #include "PerfStats.h"
 
+#include <cmath>
+
 using namespace vxCore;
 
 Plane::Plane() {}
@@ -36,80 +38,87 @@ scalar Plane::d() const { return m_d; }
 
 void Plane::setD(scalar d) { m_d = d; }
 
-bool Plane::throwRay(const Ray &ray) const
-{
-	if (hasCollision(ray))
-	{
-		return 1;
-	}
-
-	return 0;
-}
+bool Plane::throwRay(const Ray &ray) const { return hasCollision(ray); }
 
 int Plane::throwRay(const Ray &ray, Collision &collide) const
 {
 	PERF_COUNT(kPlaneTest);
-	if (m_type == Plane::type::kY)
-	{
-		if (std::abs(ray.direction().y()) < scalar(1e-12))
-		{
-			return 0;
-		}
-		const auto &p = MU::rectAndYPlane(ray.direction(), m_y - ray.origin().y());
-		if (p.dot(ray.direction()) > 0.0)
-		{
-			collide.setNormal(v3s::constY);
-			collide.setPosition(p + ray.origin());
-			collide.setUV({collide.position().x(), collide.position().z()});
-			collide.setColor(m_color);
-			collide.m_shader = m_shader;
-			collide.setValid(true);
-			return 1;
-		}
-	}
-	if (m_type == Plane::type::kFree)
-	{
-		auto &&n = MU::normal(m_pointA, m_pointB, m_pointC);
-		auto &&p = MU::rectAndPlane(ray, m_pointA, m_pointB, m_pointC);
-		if ((ray.origin() - p).follows(ray.direction()))
-		{
-			collide.setNormal(n);
-			collide.setPosition(p + ray.origin());
-			const auto axis = (m_pointB - m_pointA).unit();
-			const auto local = collide.position() - m_pointA;
-			collide.m_plane = this;
-			collide.setUV({local.dot(axis), local.dot(n.cross(axis))});
-			collide.setColor(m_color);
-			collide.m_shader = m_shader;
-			collide.setValid(true);
-			return 1;
-		}
-	}
-
-	return 0;
+	return intersect(ray, &collide);
 }
 
-bool Plane::hasCollision(const Ray &ray) const
-{
-	if (m_type == Plane::type::kY)
-	{
-		const auto &&p = MU::rectAndYPlane(ray.direction(), m_y);
-		if (ray.incidence(ray.origin() - p) < 0)
-		{
-			return true;
-		}
-	}
-	if (m_type == Plane::type::kFree)
-	{
-		auto &&n = MU::normal(m_pointA, m_pointB, m_pointC);
-		auto &&p = MU::rectAndPlane(ray, m_pointA, m_pointB, m_pointC);
-		if (ray.incidence(ray.origin() - p) < 0)
-		{
-			return true;
-		}
-	}
+bool Plane::hasCollision(const Ray &ray) const { return intersect(ray, nullptr); }
 
-	return false;
+void Plane::uvAxes(const v3s &normal, v3s &u, v3s &v) const
+{
+	if (m_type == type::kFree)
+	{
+		u = (m_pointB - m_pointA).unit();
+		v = normal.cross(u);
+		return;
+	}
+	// Match grid faces. Horizontal planes retain their world X/Z coordinates.
+	u = (m_type == type::kX || m_type == type::kX0) ? v3s::constZ : v3s::constX;
+	v = (m_type == type::kY || m_type == type::kY0) ? v3s::constZ : v3s::constY;
+}
+
+bool Plane::intersect(const Ray &ray, Collision *hit) const
+{
+	const auto origin = ray.origin();
+	const auto direction = ray.direction();
+	v3s normal;
+	scalar distance;
+	switch (m_type)
+	{
+	case type::kX:
+	case type::kX0:
+		normal = v3s::constX;
+		distance = (m_type == type::kX ? m_x : 0) - origin.x();
+		break;
+	case type::kY:
+	case type::kY0:
+		normal = v3s::constY;
+		distance = (m_type == type::kY ? m_y : 0) - origin.y();
+		break;
+	case type::kZ:
+	case type::kZ0:
+		normal = v3s::constZ;
+		distance = (m_type == type::kZ ? m_z : 0) - origin.z();
+		break;
+	case type::kFree:
+	{
+		const auto cross = (m_pointB - m_pointA).cross(m_pointC - m_pointA);
+		const scalar length = cross.length();
+		if (!(length > 0)) return false;
+		normal = cross / length;
+		distance = normal.dot(m_pointA - origin);
+		break;
+	}
+	default:
+		return false;
+	}
+	const scalar cosine = normal.dot(direction);
+	if (std::abs(cosine) < 1e-12) return false;
+	const scalar t = distance / cosine;
+	if (!(t > 0) || !std::isfinite(t)) return false;
+	if (!hit) return true;
+
+	// Keep the historical horizontal-plane arithmetic for existing shots.
+	const auto delta = (m_type == type::kY || m_type == type::kY0)
+		? MU::rectAndYPlane(direction, distance) : direction * t;
+	const auto position = origin + delta;
+	const auto local = m_type == type::kFree ? position - m_pointA : position;
+	v3s u, v;
+	uvAxes(normal, u, v);
+	hit->setNormal(normal);
+	hit->setPosition(position);
+	hit->setUV({local.dot(u), local.dot(v)});
+	hit->setColor(m_color);
+	hit->m_geo = nullptr;
+	hit->m_primitiveId = Collision::noPrimitive;
+	hit->m_plane = this;
+	hit->m_shader = m_shader;
+	hit->setValid(true);
+	return true;
 }
 
 scalar Plane::x() const { return m_x; }
