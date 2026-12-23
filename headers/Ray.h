@@ -37,6 +37,8 @@ private:
 	scalar m_length = 1.0;
 
 	Quadrant m_qd = Quadrant::k1;
+	/// Refractive index of the medium the ray is travelling in. Air is 1.
+	scalar m_ior = 1.0;
 
 public:
 	Ray() = default;
@@ -102,6 +104,8 @@ public:
 	void setLength(const scalar &length);
 	Quadrant qd() const;
 	void setQd(const Quadrant &qd);
+	scalar ior() const;
+	void setIor(scalar ior);
 };
 
 ///

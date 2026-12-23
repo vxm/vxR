@@ -51,6 +51,11 @@ protected:
 	scalar m_refractionRadius = 1.0;
 	scalar m_refractionCoefficent = 1.0;
 	Color m_refractionColorMultiplier{1.0, 1.0, 1.0, 1.0};
+	/// Interior index. The legacy glass path used a hard-coded 1.5.
+	scalar m_ior = 1.5;
+	/// Index on the outside of a closed dielectric. Air is 1. Fractures
+	/// inside glass use the host index here and 1 inside the void.
+	scalar m_exteriorIor = 1.0;
 
 	unsigned int m_sscSamples = 0;
 	scalar m_sscRadius = 1.0;
@@ -228,6 +233,10 @@ public:
 	/// \param refractionColorMultiplier
 	///
 	void setRefractionColorMultiplier(const Color &refractionColorMultiplier);
+	scalar ior() const { return m_ior; }
+	void setIor(scalar ior) { m_ior = ior; }
+	scalar exteriorIor() const { return m_exteriorIor; }
+	void setExteriorIor(scalar ior) { m_exteriorIor = ior; }
 	///
 	/// \brief getSscSamples
 	/// \return

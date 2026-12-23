@@ -93,6 +93,8 @@ set(VXR_SOURCES
 	source/visible.cpp
 	source/LightShader.cpp
 	source/Sphere.cpp
+	source/FractureCloud.cpp
+	source/FractureImporter.cpp
 	source/ConvexGeometry.cpp
 	source/stb_image_impl.cpp
 	source/tinyexr_impl.cpp

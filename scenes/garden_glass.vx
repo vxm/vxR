@@ -1,0 +1,3972 @@
+#vxR scene
+#format ascii 1.0
+# Garden Court | vxR
+# Solid glass sphere with laser microfractures in place of the rabbit.
+# Paths are relative to scenes/.
+# Use --accel bvh --seed 271828 --split-glass. The camera uses a 16 by 9 gate.
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 180
+    step = 1
+    stableSamples = 1
+    dollyStart = 0
+    dollyEnd = 0.65
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 3840 2160
+    pixelSamples = 192
+    rayDepth = 8
+    giMultiplier = 1
+    numThreads = -1
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.669113772 -0.0632631399 0.7404623794 0 -0.0047023122 0.995989734 0.0893439309 0 -0.7431451059 -0.0632631399 0.6661329648 0 0.55 1.66 -10.45 1]
+    focusDistance = 10.1883757292
+    thinLens = 1
+    lensSize = 0.016
+    horizontalAperture = 1.2332671535
+    verticalAperture = 1.8
+    focalLength = 2.96
+    pixelRadius = 1
+}
+
+node
+{
+name = "stoneware"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.52
+    roughnessVariation = 0.09
+    roughnessScale = 0.012
+    bumpStrength = 0.025
+    bumpScale = 0.005
+    albedoVariation = 0.17
+    albedoScale = 0.035
+    curvatureStrength = 0.34
+    curvatureScale = 0.011
+    edgeColor = 157 140 106
+    cavityColor = 15 14 12
+    curvatureRoughness = 0.22
+}
+
+node
+{
+name = "beeswax"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.315
+    roughnessVariation = 0.055
+    roughnessScale = 0.004
+    bumpStrength = 0.017
+    bumpScale = 0.0011
+    curvatureStrength = 0.18
+    curvatureScale = 0.011
+    curvatureRoughness = 0.15
+    edgeColor = 249 243 230
+    cavityColor = 208 190 159
+    ior = 1.44
+    subsurfaceMeanFreePath = 0.0038
+    roughBoundary = 1
+    subsurfaceGuides = 1
+    subsurfaceDensityVariation = 0.39
+    subsurfaceAbsorptionVariation = 0.12
+    subsurfaceScale = 0.012
+    subsurfaceSeed = 41
+    subsurfaceAnisotropy = 0.32
+}
+
+node
+{
+name = "jade"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.313
+    metallic = 0.038
+    roughnessVariation = 0.075
+    roughnessScale = 0.024
+    roughnessSeed = 19
+    bumpStrength = 0.023
+    bumpScale = 0.0104
+    bumpSeed = 74
+    albedoVariation = 0.42
+    albedoScale = 0.08
+    albedoSeed = 81
+    albedoColor = 4 34 38
+    curvatureStrength = 0.64
+    curvatureVariation = 0.83
+    curvatureScale = 0.016
+    edgeColor = 55 112 90
+    cavityColor = 1 12 13
+    curvatureRoughness = 0.1
+}
+
+node
+{
+name = "onyx"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.46
+    metallic = 0.055
+    roughnessVariation = 0.095
+    roughnessScale = 0.0255
+    roughnessSeed = 19
+    bumpStrength = 0.039
+    bumpScale = 0.01105
+    bumpSeed = 74
+    albedoVariation = 0.3
+    albedoScale = 0.085
+    albedoSeed = 81
+    curvatureStrength = 0.5
+    curvatureVariation = 0.83
+    curvatureScale = 0.028
+    edgeColor = 30 52 55
+    cavityColor = 3 4 5
+    curvatureRoughness = 0.1
+}
+
+node
+{
+name = "ivory"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.32
+    metallic = 0.008
+    roughnessVariation = 0.068
+    roughnessScale = 0.0177
+    roughnessSeed = 19
+    bumpStrength = 0.012
+    bumpScale = 0.00767
+    bumpSeed = 74
+    albedoVariation = 0.16
+    albedoScale = 0.059
+    albedoSeed = 81
+    curvatureStrength = 0.58
+    curvatureVariation = 0.83
+    curvatureScale = 0.025
+    edgeColor = 234 200 140
+    cavityColor = 124 61 28
+    curvatureRoughness = 0.144
+}
+
+node
+{
+name = "cinnabar"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.28
+    metallic = 0.03
+    roughnessVariation = 0.07
+    roughnessScale = 0.0192
+    roughnessSeed = 19
+    bumpStrength = 0.019
+    bumpScale = 0.00832
+    bumpSeed = 74
+    albedoVariation = 0.26
+    albedoScale = 0.064
+    albedoSeed = 81
+    curvatureStrength = 0.59
+    curvatureVariation = 0.83
+    curvatureScale = 0.025
+    edgeColor = 168 64 14
+    cavityColor = 39 5 3
+    curvatureRoughness = 0.17
+}
+
+node
+{
+name = "sun"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 1
+    anisotropy = 0.45
+    anisotropyRotation = 90
+    conductor = "gold"
+    roughness = 0.228
+    metallic = 1
+    roughnessVariation = 0.047
+    roughnessScale = 0.018
+    roughnessSeed = 47
+    bumpStrength = 0.014
+    bumpScale = 0.004
+    bumpSeed = 71
+    curvatureStrength = 0.8
+    curvatureScale = 0.021
+    curvatureRoughness = 0.155
+    curvatureVariation = 0.71
+    curvatureMetallic = 0
+}
+
+node
+{
+name = "rose"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 1
+    anisotropy = 0.67
+    anisotropyRotation = 90
+    conductor = "copper"
+    roughness = 0.277
+    metallic = 1
+    roughnessVariation = 0.075
+    roughnessScale = 0.018
+    roughnessSeed = 47
+    bumpStrength = 0.021
+    bumpScale = 0.004
+    bumpSeed = 71
+    curvatureStrength = 0.8
+    curvatureScale = 0.021
+    curvatureRoughness = 0.155
+    curvatureVariation = 0.71
+    curvatureMetallic = 0
+}
+
+node
+{
+name = "satin_copper"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 1
+    anisotropy = 0.24
+    anisotropyRotation = 90
+    conductor = "copper"
+    roughness = 0.465
+    metallic = 1
+    roughnessVariation = 0.042
+    roughnessScale = 0.018
+    roughnessSeed = 47
+    bumpStrength = 0.012
+    bumpScale = 0.004
+    bumpSeed = 71
+    curvatureStrength = 0.24
+    curvatureScale = 0.012
+    curvatureRoughness = 0.155
+    curvatureVariation = 0.71
+    curvatureMetallic = 0
+}
+
+node
+{
+name = "venus_marble"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    metallic = 0
+    roughness = 0.36
+    roughnessVariation = 0.055
+    roughnessScale = 0.027
+    bumpStrength = 0.009
+    bumpScale = 0.003
+    ior = 1.52
+    subsurfaceMeanFreePath = 0.0028
+    roughBoundary = 1
+    subsurfaceGuides = 1
+    subsurfaceDensityVariation = 0.23
+    subsurfaceAbsorptionVariation = 0.1
+    subsurfaceScale = 0.058
+    subsurfaceSeed = 19
+    subsurfaceAnisotropy = 0.18
+}
+
+node
+{
+name = "veined_marble"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    metallic = 0
+    roughness = 0.36
+    roughnessVariation = 0.055
+    roughnessScale = 0.027
+    bumpStrength = 0.009
+    bumpScale = 0.003
+    ior = 1.52
+    subsurfaceMeanFreePath = 0.0028
+    roughBoundary = 1
+    subsurfaceGuides = 1
+    subsurfaceDensityVariation = 0.72
+    subsurfaceAbsorptionVariation = 0.23
+    subsurfaceScale = 0.235
+    subsurfaceVeinWidth = 0.098
+    subsurfaceVeinStretch = 5.5
+    subsurfaceSeed = 19
+    subsurfaceAnisotropy = 0.18
+}
+
+node
+{
+name = "alloy"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    multipleScattering = 1
+    anisotropy = 0.38
+    anisotropyRotation = 15
+    conductor = "bronze"
+    roughness = 0.394
+    metallic = 0.74
+    roughnessVariation = 0.105
+    roughnessScale = 0.018
+    roughnessSeed = 47
+    bumpStrength = 0.054
+    bumpScale = 0.004
+    bumpSeed = 71
+    curvatureStrength = 0.8
+    curvatureScale = 0.021
+    curvatureRoughness = 0.155
+    curvatureVariation = 0.71
+    curvatureMetallic = 0.7
+    albedoVariation = 0.3
+    albedoColor = 12 60 60
+    albedoSeed = 9
+    cavityColor = 3 29 24
+}
+
+node
+{
+name = "glass"
+type = "vxShader"
+active = "true"
+    diffuseColor = 255 255 255
+    diffuseCoeficent = 0
+    giCoeficent = 0
+    giColorMultiplier = 255 255 255
+    rayDepth = 6
+    reflectionRadius = 0
+    reflectionCoefficent = 0.1
+    reflectionColorMultiplier = 255 255 255
+    refractionRadius = 0
+    refractionSamples = 1
+    refractionCoefficent = 0.9
+    refractionColorMultiplier = 255 255 255
+    sscSamples = 0
+    sscRadius = 0
+    sscCoefficent = 0
+    sscColorMultiplier = 255 255 255
+    ior = 1.5
+    exteriorIor = 1.0
+}
+
+node
+{
+name = "slate"
+type = "vxShader"
+active = "true"
+    textureFilter = "anisotropic"
+    albedoMap = "garden/instances/marquetry.ppm"
+    roughnessMap = "garden/instances/finish.ppm"
+    brdf = "ggx"
+    roughness = 0.215
+    metallic = 0
+    ior = 1.48
+    albedoVariation = 0.32
+    albedoScale = 0.23
+    albedoOctaves = 5
+    albedoSeed = 31
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0
+    y = -0.7
+    z = 0
+    pointA = 0 0 0
+    pointB = 1 0 0
+    pointC = 0 0 1
+    shader = "slate"
+    color = 32 61 66
+}
+
+node
+{
+name = "moon_foot"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.6285 0 1]
+    radius = 1.23
+    height = 0.143
+    color = 3 13 16
+    shader = "onyx"
+    bevelRadius = 0.03146
+}
+
+node
+{
+name = "foot_wire"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.541 0 1]
+    radius = 1.17
+    height = 0.032
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00704
+}
+
+node
+{
+name = "porcelain_drum"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.3915 0 1]
+    radius = 1.115
+    height = 0.267
+    color = 5 53 50
+    shader = "jade"
+    bevelRadius = 0.032
+}
+
+node
+{
+name = "moon_bezel"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.239 0 1]
+    radius = 1.153
+    height = 0.038
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00836
+}
+
+node
+{
+name = "table"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.18 0 1]
+    radius = 1.15
+    height = 0.08
+    color = 5 39 33
+    shader = "paint"
+    bevelRadius = 0.0176
+}
+
+node
+{
+name = "guilloche"
+type = "vxGeometry"
+active = "true"
+    transform = [1 0 0 0 0 0 1 0 0 -1 0 0 -0.265 -0.3915 0 1]
+    filePath = "lunar_court/guilloche.ply"
+    smoothAngle = 44
+    color = 130 66 27
+    shader = "sun"
+}
+
+node
+{
+name = "orbit"
+type = "vxGeometry"
+active = "true"
+    transform = [1 0 0 0 0 0 1 0 0 -1 0 0 -0.265 -0.701 0 1]
+    filePath = "lunar_court/orbit.ply"
+    smoothAngle = 44
+    color = 130 66 27
+    shader = "alloy"
+}
+
+node
+{
+name = "fracture"
+type = "vxShader"
+active = "true"
+    diffuseColor = 255 255 255
+    diffuseCoeficent = 0.12
+    giCoeficent = 0
+    giColorMultiplier = 255 255 255
+    rayDepth = 8
+    reflectionRadius = 0.02
+    reflectionCoefficent = 0.35
+    reflectionColorMultiplier = 255 255 255
+    refractionRadius = 0.04
+    refractionSamples = 1
+    refractionCoefficent = 0.80
+    refractionColorMultiplier = 255 255 255
+    sscSamples = 0
+    sscRadius = 0
+    sscCoefficent = 0
+    sscColorMultiplier = 255 255 255
+    ior = 1.0
+    exteriorIor = 1.5
+}
+
+node
+{
+name = "glass_host"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.294 0.78 -0.104 1]
+    radius = 0.92
+    color = 220 245 240
+    shader = "glass"
+    shadowTransmit = 1
+}
+
+node
+{
+name = "rabbit_fractures"
+type = "vxFractureCloud"
+active = "true"
+    transform = [-12.3515944184 0 1.7359033895 0 0 12.4729806082 0 0 -1.7359033895 0 -12.3515944184 0 -0.47300085 -0.5514512005 -0.0357673869 1]
+    filePath = "lunar_court/rabbit_closed.ply"
+    color = 255 255 255
+    shader = "fracture"
+    radius = 0.014
+    minDistance = 0.055
+    hostCenter = -0.294 0.78 -0.104
+    hostRadius = 0.92
+    hostFill = 0.82
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+node
+{
+name = "harbour"
+type = "vxGrid"
+active = "false"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.02 0.01 0.41 1]
+    size = 1.42
+    resolution = 10
+    fill = "cave"
+    roomMin = -10 -0.274 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 17 34
+    shader = "paint"
+    bevelRadius = 0.02201
+}
+
+node
+{
+name = "echo_base"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.38 -0.676 1.65 1]
+    radius = 0.7626
+    height = 0.048
+    color = 237 166 64
+    shader = "alloy"
+    bevelRadius = 0.01056
+}
+
+node
+{
+name = "echo_line"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.38 -0.642 1.65 1]
+    radius = 0.7464799999999999
+    height = 0.02
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.0044
+}
+
+node
+{
+name = "vmilo_1"
+type = "vxGeometry"
+active = "true"
+    transform = [-0.8570268315244312 0 0.3289817776825858 0 0 0.918 0 0 -0.3289817776825858 0 -0.8570268315244312 0 2.4748723176888126 -0.683569568 1.7050298620055782 1]
+    filePath = "garden/venus.ply"
+    color = 250 249 246
+    shader = "veined_marble"
+    smoothAngle = 58
+}
+
+node
+{
+name = "terrace"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.332 0.0025 0.762 1]
+    size = 1.405
+    resolution = 23
+    fill = "cave"
+    roomMin = -10 -0.0891304348 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 30 4 3
+    shader = "paint"
+    bevelRadius = 0.0094684783
+}
+
+node
+{
+name = "saturn_ring"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.332 -0.0656347826 0.762 1]
+    radius = 0.6874199999999999
+    height = 0.025
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.0055
+}
+
+node
+{
+name = "sphere_seat"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.332 -0.0256347826 0.762 1]
+    radius = 0.6703199999999999
+    height = 0.055
+    color = 210 99 48
+    shader = "rose"
+    bevelRadius = 0.0121
+}
+
+node
+{
+name = "tiger_snake"
+type = "vxGeometry"
+active = "true"
+    transform = [-0.09003429905304906 0.0 0.862245686605437 0.0 0.0 0.866933560944 0.0 0.0 -0.862245686605437 0.0 -0.09003429905304905 0.0 -2.32601470803286 0.374432286124 0.669398413730339 1.0]
+    filePath = "../geometry/tiger_snake.ply"
+    color = 68 81 77
+    shader = "stoneware"
+    smoothAngle = 58
+}
+
+node
+{
+name = "crystal_mount"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.30 -0.6285 -1.66 1]
+    radius = 0.484
+    height = 0.143
+    color = 3 13 16
+    shader = "onyx"
+    bevelRadius = 0.03146
+}
+
+node
+{
+name = "crystal_wire"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.30 -0.533 -1.66 1]
+    radius = 0.451
+    height = 0.048
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.01056
+}
+
+node
+{
+name = "stargazer_band"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.30 -0.64 -1.66 1]
+    radius = 0.488
+    height = 0.016
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00352
+}
+
+node
+{
+name = "crystal"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.30 0.1435 -1.66 1]
+    radius = 0.6525
+    color = 197 249 241
+    shader = "glass"
+}
+
+node
+{
+name = "almanac"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.592 -0.224 -0.924 1]
+    size = 0.952
+    resolution = 15
+    fill = "cave"
+    roomMin = -10 -0.5730666667 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 81 19 6
+    shader = "cinnabar"
+    bevelRadius = 0.0098373333
+}
+
+node
+{
+name = "evening_star"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.592 -0.231 -0.924 1]
+    radius = 0.249
+    color = 237 166 64
+    shader = "sun"
+}
+
+node
+{
+name = "seed_ring"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.478 -0.5355 -1.99 1]
+    radius = 0.183
+    height = 0.021
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00462
+}
+
+node
+{
+name = "ember"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.478 -0.071 -1.99 1]
+    radius = 0.454
+    color = 253 242 225
+    shader = "moonstone"
+}
+
+node
+{
+name = "dust"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.508 -0.288 -0.904 1]
+    size = 0.824
+    resolution = 32
+    color = 52 68 58
+    shader = "alloy"
+    bevelRadius = 0.0037
+    studs = 1
+}
+
+node
+{
+name = "oyster"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.478 -0.5909707692307693 -1.99 1]
+    radius = 0.206
+    height = 0.0899415384615384
+    color = 3 13 16
+    shader = "onyx"
+    bevelRadius = 0.032
+}
+
+node
+{
+name = "moonstone"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    textureFilter = "anisotropic"
+    albedoMap = "garden/instances/ember.ppm"
+    roughnessMap = "garden/instances/polish.ppm"
+    roughness = 0.34
+    ior = 1.48
+    subsurfaceMeanFreePath = 0.0085
+    roughBoundary = 1
+    subsurfaceGuides = 1
+    subsurfaceDensityVariation = 0.4
+    subsurfaceAbsorptionVariation = 0.4
+    subsurfaceScale = 0.052
+    subsurfaceSeed = 23
+    subsurfaceAnisotropy = 0.25
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../../../HDRI/pretoria_gardens_4k.exr"
+    gain = 0
+    gamma = 1
+}
+
+node
+{
+name = "dome"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    radius = 1000
+    intensity = 0.16
+    yaw = 132
+    lightClamp = 0
+}
+
+node
+{
+name = "miniature"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.592 -0.231 -0.924 1]
+    size = 0.767
+    resolution = 19
+    fill = "sphere"
+    noiseScale = 0.107
+    noiseCarve = 0.556
+    noiseAdd = 1
+    studs = 0
+    bevelRadius = 0.006
+    color = 13 78 83
+    shader = "jade"
+}
+
+node
+{
+name = "paint"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.37
+    metallic = 0
+    ior = 1.5
+    bumpStrength = 0.012
+    bumpScale = 0.022
+}
+
+node
+{
+name = "wing2"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.79 2.3 -0.21 1]
+    size = 6
+    resolution = 51
+    fill = "mesh"
+    color = 3 17 34
+    shader = "paint"
+    bevelRadius = 0.013
+    studs = 0
+}
+
+node
+{
+name = "wing2_source"
+type = "vxGridGeometry"
+active = "true"
+    grid = "wing2"
+    transform = [0 0 -5.766 0 0 5.766 0 0 5.766 0 0 0 3.79 2.3 -0.21 1]
+    filePath = "lattice.ply"
+}
+
+node
+{
+name = "wing0"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.79 2.3 -0.21 1]
+    size = 6
+    resolution = 51
+    fill = "mesh"
+    color = 247 2 1
+    shader = "scarlet"
+    bevelRadius = 0.013
+    studs = 0
+}
+
+node
+{
+name = "wing0_source"
+type = "vxGridGeometry"
+active = "true"
+    grid = "wing0"
+    transform = [0 0 -5.766 0 0 5.766 0 0 5.766 0 0 0 -3.79 2.3 -0.21 1]
+    filePath = "lattice.ply"
+}
+
+node
+{
+name = "dogs_foot"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.03 -0.515 -0.44 1]
+    radius = 0.60388
+    height = 0.37
+    color = 4 21 23
+    shader = "onyx"
+    bevelRadius = 0.032
+}
+
+node
+{
+name = "dogs_gilt"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.03 -0.314 -0.44 1]
+    radius = 0.5741200000000001
+    height = 0.032
+    color = 228 140 56
+    shader = "sun"
+    bevelRadius = 0.00704
+}
+
+node
+{
+name = "vase"
+type = "vxGeometry"
+active = "true"
+    transform = [1.19000000000 0.00000000000 -0.00000000000 0.00000000000 0.00000000000 1.19000000000 0.00000000000 0.00000000000 0.00000000000 0.00000000000 1.19000000000 0.00000000000 3.03000000000 -0.29800000000 -0.44000000000 1.00000000000]
+    filePath = "garden/vase.ply"
+    color = 18 62 62
+    shader = "jade"
+    smoothAngle = 58
+}
+
+node
+{
+name = "tennyson_1_foot"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.993 -0.645 -1.306 1]
+    radius = 0.70875
+    height = 0.11
+    color = 4 21 23
+    shader = "onyx"
+    bevelRadius = 0.0242
+}
+
+node
+{
+name = "tennyson_1_gilt"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.993 -0.574 -1.306 1]
+    radius = 0.66675
+    height = 0.032
+    color = 228 140 56
+    shader = "sun"
+    bevelRadius = 0.00704
+}
+
+node
+{
+name = "juno"
+type = "vxGeometry"
+active = "true"
+    transform = [-1.9395255693021147 0 -0.7059295758241806 0 0 2.064 0 0 0.7059295758241806 0 -1.9395255693021147 0 -2.906 -0.558 -1.306 1]
+    filePath = "garden/juno.ply"
+    color = 248 242 228
+    shader = "satin_copper"
+    smoothAngle = 58
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+node
+{
+name = "tile000"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.318 -1.996 1]
+    size = 0.764
+    resolution = 60
+    fill = "cave"
+    roomMin = -10 -0.48777777777777775 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 9 18 24
+    shader = "paint"
+    bevelRadius = 0.001528
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile000_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile000"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.49117333 -1.996 1]
+    filePath = "garden/relief5.ply"
+}
+
+node
+{
+name = "tile001"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 72
+    fill = "cave"
+    roomMin = -10 -0.47716666666666663 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 35 48
+    shader = "paint"
+    bevelRadius = 0.0012733333333333333
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile001_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile001"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.48353333 -2.76 1]
+    filePath = "garden/relief8.ply"
+}
+
+node
+{
+name = "tile010"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.318 -1.996 1]
+    size = 0.764
+    resolution = 60
+    fill = "cave"
+    roomMin = -10 -0.5908571428571427 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 35 48
+    shader = "paint"
+    bevelRadius = 0.001528
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile010_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile010"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.59304000 -1.996 1]
+    filePath = "garden/relief5.ply"
+}
+
+node
+{
+name = "tile011"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 24
+    fill = "cave"
+    roomMin = -10 -0.606 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 29 23 17
+    shader = "paint"
+    bevelRadius = 0.004138333333333333
+    studs = 1
+    grounded = 1
+}
+
+node
+{
+name = "tile011_section0"
+type = "vxFractal"
+active = "true"
+    grid = "tile011"
+    axis = "y"
+    center = -2.5540000 -0.3940000 -2.7150000
+    width = 0.94
+    depth = 0.456
+    roll = 49
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.32
+    trapRadius = 0.92
+    noiseRelief = 0.12
+    terraces = 6
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile011_section1"
+type = "vxFractal"
+active = "false"
+    grid = "tile011"
+    axis = "y"
+    center = -2.3680000 -0.4930000 -2.8770000
+    width = 0.54
+    depth = 0.258
+    roll = 129
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.55
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile011_section2"
+type = "vxFractal"
+active = "false"
+    grid = "tile011"
+    axis = "y"
+    center = -2.7330000 -0.4556000 -2.9270000
+    width = 0.398
+    depth = 0.3328
+    roll = -64
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 1.22
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile011_section3"
+type = "vxFractal"
+active = "false"
+    grid = "tile011"
+    axis = "y"
+    center = -2.5290000 -0.5326000 -2.9860000
+    width = 0.37
+    depth = 0.17880000000000001
+    roll = 196
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.82
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile011_section4"
+type = "vxFractal"
+active = "true"
+    grid = "tile011"
+    axis = "z"
+    center = -2.5340000 -0.4476000 -2.9000000
+    width = 0.23320000000000002
+    depth = 0.59
+    roll = 14.7
+    iterations = 82
+    bands = 5
+    orbitRelief = 0.26
+    trapRadius = 0.08
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile011_section5"
+type = "vxFractal"
+active = "true"
+    grid = "tile011"
+    axis = "x"
+    center = -2.6140000 -0.3244000 -2.7270000
+    width = 0.1716
+    depth = 0.65
+    roll = 27
+    iterations = 82
+    bands = 4
+    orbitRelief = 0.33
+    trapRadius = 0.24
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile021"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.79 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 18
+    fill = "cave"
+    roomMin = -10 -0.606 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 62 39 19
+    shader = "paint"
+    bevelRadius = 0.005517777777777778
+    studs = 1
+    grounded = 1
+}
+
+node
+{
+name = "tile021_section0"
+type = "vxFractal"
+active = "true"
+    grid = "tile021"
+    axis = "y"
+    center = -1.7900000 -0.4540000 -2.7150000
+    width = 0.94
+    depth = 0.336
+    roll = -28
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.32
+    trapRadius = 0.92
+    noiseRelief = 0.12
+    terraces = 6
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile021_section1"
+type = "vxFractal"
+active = "false"
+    grid = "tile021"
+    axis = "y"
+    center = -1.9760000 -0.5260000 -2.8770000
+    width = 0.54
+    depth = 0.192
+    roll = 52
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.55
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile021_section2"
+type = "vxFractal"
+active = "false"
+    grid = "tile021"
+    axis = "y"
+    center = -1.6110000 -0.4988000 -2.9270000
+    width = 0.398
+    depth = 0.2464
+    roll = -141
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 1.22
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile021_section3"
+type = "vxFractal"
+active = "false"
+    grid = "tile021"
+    axis = "y"
+    center = -1.7650000 -0.5548000 -2.9860000
+    width = 0.37
+    depth = 0.13440000000000002
+    roll = 119
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.82
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile021_section4"
+type = "vxFractal"
+active = "true"
+    grid = "tile021"
+    axis = "z"
+    center = -1.8100000 -0.4908000 -2.9000000
+    width = 0.1696
+    depth = 0.59
+    roll = -8.4
+    iterations = 82
+    bands = 5
+    orbitRelief = 0.26
+    trapRadius = 0.08
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile021_section5"
+type = "vxFractal"
+active = "true"
+    grid = "tile021"
+    axis = "x"
+    center = -1.7300000 -0.4012000 -2.7270000
+    width = 0.12480000000000001
+    depth = 0.65
+    roll = -50
+    iterations = 82
+    bands = 4
+    orbitRelief = 0.33
+    trapRadius = 0.24
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile200"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.318 -0.318 -1.996 1]
+    size = 0.764
+    resolution = 22
+    fill = "cave"
+    roomMin = -10 -0.606 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 24 20 16
+    shader = "paint"
+    bevelRadius = 0.004514545454545455
+    studs = 1
+    grounded = 1
+}
+
+node
+{
+name = "tile200_section0"
+type = "vxFractal"
+active = "true"
+    grid = "tile200"
+    axis = "y"
+    center = 3.3180000 -0.3490000 -1.9510000
+    width = 0.94
+    depth = 0.546
+    roll = 25
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.32
+    trapRadius = 0.92
+    noiseRelief = 0.12
+    terraces = 6
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile200_section1"
+type = "vxFractal"
+active = "false"
+    grid = "tile200"
+    axis = "y"
+    center = 3.5040000 -0.4682500 -2.1130000
+    width = 0.54
+    depth = 0.30750000000000005
+    roll = 105
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.55
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile200_section2"
+type = "vxFractal"
+active = "false"
+    grid = "tile200"
+    axis = "y"
+    center = 3.1390000 -0.4232000 -2.1630000
+    width = 0.398
+    depth = 0.3976
+    roll = -88
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 1.22
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile200_section3"
+type = "vxFractal"
+active = "false"
+    grid = "tile200"
+    axis = "y"
+    center = 3.3430000 -0.5159500 -2.2220000
+    width = 0.37
+    depth = 0.2121
+    roll = 172
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.82
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile200_section4"
+type = "vxFractal"
+active = "true"
+    grid = "tile200"
+    axis = "z"
+    center = 3.3380000 -0.4152000 -2.1360000
+    width = 0.28090000000000004
+    depth = 0.59
+    roll = 7.5
+    iterations = 82
+    bands = 5
+    orbitRelief = 0.26
+    trapRadius = 0.08
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile200_section5"
+type = "vxFractal"
+active = "true"
+    grid = "tile200"
+    axis = "x"
+    center = 3.2580000 -0.2668000 -1.9630000
+    width = 0.20670000000000002
+    depth = 0.65
+    roll = 3
+    iterations = 82
+    bands = 4
+    orbitRelief = 0.33
+    trapRadius = 0.24
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile201"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.318 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 16
+    fill = "cave"
+    roomMin = -10 -0.606 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 59 39 20
+    shader = "paint"
+    bevelRadius = 0.0062075
+    studs = 1
+    grounded = 1
+}
+
+node
+{
+name = "tile201_section0"
+type = "vxFractal"
+active = "true"
+    grid = "tile201"
+    axis = "y"
+    center = 3.3180000 -0.4290000 -2.7150000
+    width = 0.94
+    depth = 0.386
+    roll = -46
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.32
+    trapRadius = 0.92
+    noiseRelief = 0.12
+    terraces = 6
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile201_section1"
+type = "vxFractal"
+active = "false"
+    grid = "tile201"
+    axis = "y"
+    center = 3.1320000 -0.5122500 -2.8770000
+    width = 0.54
+    depth = 0.21950000000000003
+    roll = 34
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.55
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile201_section2"
+type = "vxFractal"
+active = "false"
+    grid = "tile201"
+    axis = "y"
+    center = 3.4970000 -0.4808000 -2.9270000
+    width = 0.398
+    depth = 0.2824
+    roll = -159
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 1.22
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile201_section3"
+type = "vxFractal"
+active = "false"
+    grid = "tile201"
+    axis = "y"
+    center = 3.3430000 -0.5455500 -2.9860000
+    width = 0.37
+    depth = 0.15289999999999998
+    roll = 101
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.82
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile201_section4"
+type = "vxFractal"
+active = "true"
+    grid = "tile201"
+    axis = "z"
+    center = 3.2980000 -0.4728000 -2.9000000
+    width = 0.1961
+    depth = 0.59
+    roll = -13.799999999999999
+    iterations = 82
+    bands = 5
+    orbitRelief = 0.26
+    trapRadius = 0.08
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile201_section5"
+type = "vxFractal"
+active = "true"
+    grid = "tile201"
+    axis = "x"
+    center = 3.3780000 -0.3692000 -2.7270000
+    width = 0.1443
+    depth = 0.65
+    roll = -68
+    iterations = 82
+    bands = 4
+    orbitRelief = 0.33
+    trapRadius = 0.24
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile210"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.554 -0.318 -1.996 1]
+    size = 0.764
+    resolution = 60
+    fill = "cave"
+    roomMin = -10 -0.6412307692307692 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 3 35 48
+    shader = "paint"
+    bevelRadius = 0.001528
+    studs = 1
+    fillColumns = 1
+}
+
+node
+{
+name = "tile210_relief"
+type = "vxGridGeometry"
+active = "true"
+    grid = "tile210"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.554 -0.64397333 -1.996 1]
+    filePath = "garden/relief5.ply"
+}
+
+node
+{
+name = "tile211"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.554 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 12
+    fill = "cave"
+    roomMin = -10 -0.606 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 17 15 13
+    shader = "paint"
+    bevelRadius = 0.008276666666666667
+    studs = 1
+    grounded = 1
+}
+
+node
+{
+name = "tile211_section0"
+type = "vxFractal"
+active = "true"
+    grid = "tile211"
+    axis = "y"
+    center = 2.5540000 -0.5040000 -2.7150000
+    width = 0.94
+    depth = 0.236
+    roll = 109
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.32
+    trapRadius = 0.92
+    noiseRelief = 0.12
+    terraces = 6
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile211_section1"
+type = "vxFractal"
+active = "false"
+    grid = "tile211"
+    axis = "y"
+    center = 2.7400000 -0.5535000 -2.8770000
+    width = 0.54
+    depth = 0.137
+    roll = 189
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.55
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile211_section2"
+type = "vxFractal"
+active = "false"
+    grid = "tile211"
+    axis = "y"
+    center = 2.3750000 -0.5348000 -2.9270000
+    width = 0.398
+    depth = 0.1744
+    roll = -4
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 1.22
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile211_section3"
+type = "vxFractal"
+active = "false"
+    grid = "tile211"
+    axis = "y"
+    center = 2.5790000 -0.5733000 -2.9860000
+    width = 0.37
+    depth = 0.0974
+    roll = 256
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.82
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile211_section4"
+type = "vxFractal"
+active = "true"
+    grid = "tile211"
+    axis = "z"
+    center = 2.5740000 -0.5268000 -2.9000000
+    width = 0.11660000000000001
+    depth = 0.59
+    roll = 32.699999999999996
+    iterations = 82
+    bands = 5
+    orbitRelief = 0.26
+    trapRadius = 0.08
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile211_section5"
+type = "vxFractal"
+active = "true"
+    grid = "tile211"
+    axis = "x"
+    center = 2.4940000 -0.4652000 -2.7270000
+    width = 0.0858
+    depth = 0.65
+    roll = 87
+    iterations = 82
+    bands = 4
+    orbitRelief = 0.33
+    trapRadius = 0.24
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
+}
+
+node
+{
+name = "tile221"
+type = "vxGrid"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.79 -0.318 -2.76 1]
+    size = 0.764
+    resolution = 20
+    fill = "cave"
+    roomMin = -10 -0.606 -10
+    roomMax = 10 15 10
+    mouthRadius = 0
+    skylightRadius = 0
+    color = 5 42 58
+    shader = "paint"
+    bevelRadius = 0.004966
+    studs = 1
+    grounded = 1
+}
+
+node
+{
+name = "tile221_section0"
+type = "vxFractal"
+active = "true"
+    grid = "tile221"
+    axis = "y"
+    center = 1.7900000 -0.3790000 -2.7150000
+    width = 0.94
+    depth = 0.486
+    roll = -113
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.32
+    trapRadius = 0.92
+    noiseRelief = 0.12
+    terraces = 6
+    growth = 1
+    operation = "add"
+    layerPalette = "23 23 9 9 9 9 12 12 12 15 15"
+}
+
+node
+{
+name = "tile221_section1"
+type = "vxFractal"
+active = "false"
+    grid = "tile221"
+    axis = "y"
+    center = 1.6040000 -0.4847500 -2.8770000
+    width = 0.54
+    depth = 0.2745
+    roll = -33
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.55
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "23 23 9 9 9 9 12 12 12 15 15"
+}
+
+node
+{
+name = "tile221_section2"
+type = "vxFractal"
+active = "false"
+    grid = "tile221"
+    axis = "y"
+    center = 1.9690000 -0.4448000 -2.9270000
+    width = 0.398
+    depth = 0.3544
+    roll = -226
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 1.22
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "23 23 9 9 9 9 12 12 12 15 15"
+}
+
+node
+{
+name = "tile221_section3"
+type = "vxFractal"
+active = "false"
+    grid = "tile221"
+    axis = "y"
+    center = 1.8150000 -0.5270500 -2.9860000
+    width = 0.37
+    depth = 0.1899
+    roll = 34
+    iterations = 82
+    bands = 3
+    orbitRelief = 0.72
+    trapRadius = 0.82
+    noiseRelief = 0.72
+    terraces = 28
+    growth = 1
+    operation = "add"
+    layerPalette = "23 23 9 9 9 9 12 12 12 15 15"
+}
+
+node
+{
+name = "tile221_section4"
+type = "vxFractal"
+active = "true"
+    grid = "tile221"
+    axis = "z"
+    center = 1.7700000 -0.4368000 -2.9000000
+    width = 0.2491
+    depth = 0.59
+    roll = -33.9
+    iterations = 82
+    bands = 5
+    orbitRelief = 0.26
+    trapRadius = 0.08
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "23 23 9 9 9 9 12 12 12 15 15"
+}
+
+node
+{
+name = "tile221_section5"
+type = "vxFractal"
+active = "true"
+    grid = "tile221"
+    axis = "x"
+    center = 1.8500000 -0.3052000 -2.7270000
+    width = 0.1833
+    depth = 0.65
+    roll = -135
+    iterations = 82
+    bands = 4
+    orbitRelief = 0.33
+    trapRadius = 0.24
+    noiseRelief = 0
+    terraces = 28
+    growth = -1
+    operation = "subtract"
+    layerPalette = "23 23 9 9 9 9 12 12 12 15 15"
+}
+
+node
+{
+name = "vessel_copper"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urncopper.ply"
+    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
+    color = 19 11 5
+    shader = "jade"
+    smoothAngle = 48
+}
+
+node
+{
+name = "vessel_gold"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urngold.ply"
+    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
+    color = 221 165 55
+    shader = "sun"
+    smoothAngle = 48
+}
+
+node
+{
+name = "vessel_oxide"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urnoxide.ply"
+    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
+    color = 5 6 6
+    shader = "onyx"
+    smoothAngle = 48
+}
+
+node
+{
+name = "vessel_patina"
+type = "vxGeometry"
+active = "true"
+    filePath = "verdigris/urnpatina.ply"
+    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
+    color = 34 19 7
+    shader = "jade"
+    smoothAngle = 48
+}
+
+node
+{
+name = "old_white"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.66
+    roughnessVariation = 0.16
+    roughnessScale = 0.025
+    albedoVariation = 0.26
+    albedoScale = 0.064
+    albedoSeed = 27
+    albedoColor = 124 94 50
+    bumpScale = 0.012
+    bumpStrength = 0.07
+    bumpSeed = 514
+}
+
+node
+{
+name = "leaf"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.72
+    ior = 1.32
+}
+
+node
+{
+name = "pickets0"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pickets0.ply"
+    transform = [1 0 0 0 0 8 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 196 182 141
+    shader = "old_white"
+}
+
+node
+{
+name = "pickets1"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pickets1.ply"
+    transform = [1 0 0 0 0 8 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 181 164 122
+    shader = "old_white"
+}
+
+node
+{
+name = "pickets2"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pickets2.ply"
+    transform = [1 0 0 0 0 8 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 205 191 152
+    shader = "old_white"
+}
+
+node
+{
+name = "rails"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/rails.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 153 137 94
+    shader = "old_white"
+}
+
+node
+{
+name = "pins"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pins.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 -1.93 0 1]
+    color = 51 28 14
+    shader = "alloy"
+}
+
+node
+{
+name = "leaves95"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/leaves95.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.65 0 0 1]
+    color = 11 14 5
+    shader = "leaf"
+}
+
+node
+{
+name = "seconds"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/seconds.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 255 46 2
+    shader = "dial_white"
+}
+
+node
+{
+name = "vein_bezel"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/vein_bezel.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 217 158 64
+    shader = "sun"
+}
+
+node
+{
+name = "vein_numerals"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/vein_numerals.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 4 6 9
+    shader = "dial_white"
+}
+
+node
+{
+name = "watch_porcelain"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/watch_porcelain.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 241 247 255
+    shader = "dial_white"
+}
+
+node
+{
+name = "watch_crystal"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/watch_crystal.ply"
+    transform = [1.112 0 0 0 0 1.112 0 0 0 0 1.112 0 -0.265 1.91 1.306 1]
+    color = 255 255 255
+    shader = "glass"
+}
+
+node
+{
+name = "plaster"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/plaster.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+    color = 13 32 49
+    shader = "limewash"
+}
+
+node
+{
+name = "limewash"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.79
+    roughnessVariation = 0.085
+    roughnessScale = 0.13
+    albedoVariation = 0.36
+    albedoScale = 0.177
+    albedoOctaves = 5
+    albedoColor = 29 46 54
+    albedoSeed = 73
+    bumpStrength = 0.061
+    bumpScale = 0.021
+    bumpOctaves = 4
+}
+node
+{
+name = "dial_white"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.38
+    metallic = 0
+}
+node
+{
+name = "high_leaves"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/leaves73.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.85 0 7.27 1]
+    color = 11 14 5
+    shader = "leaf"
+}
+
+node
+{
+name = "spray"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/spray.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0.16 0 0.25 1]
+    color = 8 14 4
+    shader = "leaf"
+}
+
+node
+{
+name = "near_faun"
+type = "vxGeometry"
+active = "true"
+    filePath = "../geometry/dancing_faun_low.ply"
+    transform = [2.192438991050925 0 -3.017633389018554 0 0 3.73 0 0 3.017633389018554 0 2.192438991050925 0 1.536 -0.7 -8.3 1]
+    color = 80 49 24
+    shader = "alloy"
+    smoothAngle = 58
+}
+
+
+node
+{
+name = "bisque"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.63
+    diffuseSigma = 0.58
+    albedoVariation = 0.24
+    albedoScale = 0.021
+    bumpScale = 0.002
+    bumpStrength = 0.04
+}
+
+node
+{
+name = "lapis"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.19
+    ior = 1.55
+    albedoVariation = 0.52
+    albedoScale = 0.018
+    roughnessVariation = 0.06
+    roughnessScale = 0.009
+}
+
+
+node
+{
+name = "ground_mist"
+type = "vxVolume"
+active = "true"
+    boundsMin = -4.2 -0.7 -3.4
+    boundsMax = 4.2 2.9 3.9
+    absorption = 0.003 0.003 0.003
+    scattering = 0.158 0.158 0.158
+    anisotropy = 0.40
+    scatterOrders = 8
+    resolution = 64 64 40
+    densityFile = "garden/fog_bank.txt"
+}
+
+node
+{
+name = "raptor"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/raptor.ply"
+    transform = [0.748173037695 0 0.0523173553081 0 0 0.75 0 0 -0.0523173553081 0 0.748173037695 0 1.03 -0.7 -2.97 1]
+    smoothAngle = 48
+    shader = "satin_copper"
+    color = 200 92 44
+}
+
+node
+{
+name = "colima"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/colima.ply"
+    transform = [-0.587754871874 0 0.0514218882211 0 0 0.59 0 0 -0.0514218882211 0 -0.587754871874 0 -0.08 -0.7 -2.66 1]
+    smoothAngle = 48
+    shader = "bisque"
+    color = 203 146 112
+}
+
+node
+{
+name = "oil_lamp"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/oil_lamp.ply"
+    transform = [-0.387164094537 0 -0.552927629895 0 0 0.675 0 0 0.552927629895 0 -0.387164094537 0 -0.9 -0.7 -2.4 1]
+    smoothAngle = 48
+    shader = "lapis"
+    color = 74 9 4
+}
+
+node
+{
+name = "foreground_leaves"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/instances/foreground.ply"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]
+    color = 11 14 5
+    shader = "leaf"
+}
+
+node
+{
+name = "tiger_riser"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.332 0.1818652174 0.762 1]
+    radius = 0.668
+    height = 0.36
+    color = 12 15 14
+    shader = "onyx"
+    bevelRadius = 0.011
+}
+
+node
+{
+name = "scarlet"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    textureFilter = "anisotropic"
+    albedoMap = "garden/instances/paint.ppm"
+    roughness = 0.38
+    bumpStrength = 0.012
+    bumpScale = 0.022
+}
+
+node
+{
+name = "warm_cup"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/cup.ply"
+    transform = [1.015389731787766 0 -0.5398922972037744 0 0 1.15 0 0 0.5398922972037744 0 1.015389731787766 0 1.62 -0.7 -3.18 1]
+    shader = "stoneware"
+    color = 168 92 54
+    smoothAngle = 48
+}
+
+node
+{
+name = "warm_pomegranate"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/pomegranate.ply"
+    transform = [0.8749719949915413 0 0.2842956348249516 0 0 0.92 0 0 -0.2842956348249516 0 0.8749719949915413 0 1.18 -0.7 -3.34 1]
+    shader = "bisque"
+    color = 148 42 36
+    smoothAngle = 42
+}
+
+node
+{
+name = "warm_bud"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/bud.ply"
+    transform = [0.34192949449548043 0 -0.7010593561133502 0 0 0.78 0 0 0.7010593561133502 0 0.34192949449548043 0 -1.72 -0.7 -3.22 1]
+    shader = "jade"
+    color = 46 92 78
+    smoothAngle = 40
+}
+
+node
+{
+name = "warm_sprig"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/sprig.ply"
+    transform = [0.6847033205136639 0 -0.14553818357243153 0 0 0.7 0 0 0.14553818357243153 0 0.6847033205136639 0 -1.48 -0.7 -3.05 1]
+    shader = "leaf"
+    color = 28 46 18
+    smoothAngle = 36
+}
+
+node
+{
+name = "warm_finial"
+type = "vxGeometry"
+active = "true"
+    filePath = "garden/finial.ply"
+    transform = [0.32173866610997076 0 0.26997079606834645 0 0 0.42 0 0 -0.26997079606834645 0 0.32173866610997076 0 2.28 -0.7 -2.18 1]
+    shader = "sun"
+    color = 186 142 62
+    smoothAngle = 50
+}
+
+node
+{
+name = "cup_proto"
+type = "vxGeometry"
+active = "true"
+    prototype = 1
+    filePath = "garden/cup.ply"
+    shader = "stoneware"
+    color = 154 118 86
+    smoothAngle = 48
+}
+
+node
+{
+name = "bud_proto"
+type = "vxGeometry"
+active = "true"
+    prototype = 1
+    filePath = "garden/bud.ply"
+    shader = "jade"
+    color = 52 88 74
+    smoothAngle = 40
+}
+
+node
+{
+name = "lamp_proto"
+type = "vxGeometry"
+active = "true"
+    prototype = 1
+    filePath = "garden/oil_lamp.ply"
+    shader = "lapis"
+    color = 92 28 18
+    smoothAngle = 48
+}
+
+node
+{
+name = "cup_000"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.2061920167914187 0 -0.17288852293154472 0 0 0.2690828666971644 0 0 0.17288852293154472 0 -0.2061920167914187 0 0.9414175266086691 -0.7 -2.57290108514678 1]
+    color = 140 96 70
+}
+
+node
+{
+name = "cup_001"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.26177794431196383 0 -0.010825617750736566 0 0 0.2620016910782881 0 0 0.010825617750736566 0 0.26177794431196383 0 2.078599880839577 -0.7 -2.8351796971322387 1]
+    color = 141 96 70
+}
+
+node
+{
+name = "cup_002"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.10369071701406987 0 0.16502488224805123 0 0 0.1948973487656389 0 0 -0.16502488224805123 0 -0.10369071701406987 0 -2.48305680536482 -0.7 -3.233141475538069 1]
+    color = 142 96 70
+}
+
+node
+{
+name = "cup_003"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.1706750752792094 0 -0.0055847280930453914 0 0 0.17076642090714744 0 0 0.0055847280930453914 0 -0.1706750752792094 0 0.5549420182925924 -0.7 -3.1001203895721323 1]
+    color = 143 96 70
+}
+
+node
+{
+name = "cup_004"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.18158660476401617 0 0.08551879277936882 0 0 0.20071661353301984 0 0 -0.08551879277936882 0 0.18158660476401617 0 0.3267686766249849 -0.7 -3.038627925106945 1]
+    color = 144 96 70
+}
+
+node
+{
+name = "cup_005"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.16763927917414484 0 0.12016190077919477 0 0 0.20625666127642017 0 0 -0.12016190077919477 0 0.16763927917414484 0 -1.5235392605710885 -0.7 -2.880431495936355 1]
+    color = 145 96 70
+}
+
+node
+{
+name = "cup_006"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.0060106370443027985 0 -0.22960353452490356 0 0 0.22968219526991404 0 0 0.22960353452490356 0 0.0060106370443027985 0 0.30066574830211756 -0.7 -3.160052715388834 1]
+    color = 146 96 70
+}
+
+node
+{
+name = "cup_007"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.22139580161190783 0 0.1564933266458661 0 0 0.2711203833282717 0 0 -0.1564933266458661 0 0.22139580161190783 0 0.5575564779672035 -0.7 -3.374347082106571 1]
+    color = 147 96 70
+}
+
+node
+{
+name = "cup_008"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.16463283385267122 0 0.12337470149758077 0 0 0.20573110351130286 0 0 -0.12337470149758077 0 0.16463283385267122 0 -0.8163556717491671 -0.7 -2.796903848266333 1]
+    color = 148 96 70
+}
+
+node
+{
+name = "cup_009"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.26572632896065124 0 0.05124103212058242 0 0 0.27062173836498576 0 0 -0.05124103212058242 0 0.26572632896065124 0 0.38368945249750475 -0.7 -3.1238793404912415 1]
+    color = 149 96 70
+}
+
+node
+{
+name = "cup_010"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.09466976910518178 0 0.23542346675192632 0 0 0.25374509626773833 0 0 -0.23542346675192632 0 -0.09466976910518178 0 1.190429362596904 -0.7 -3.1304652274915488 1]
+    color = 150 96 70
+}
+
+node
+{
+name = "cup_011"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.24884308120007267 0 -0.11031473451808341 0 0 0.27219886060184234 0 0 0.11031473451808341 0 0.24884308120007267 0 -1.0354469815078475 -0.7 -2.8967704201862126 1]
+    color = 151 96 70
+}
+
+node
+{
+name = "cup_012"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.09647876807658609 0 -0.17211961884374588 0 0 0.1973152702668804 0 0 0.17211961884374588 0 -0.09647876807658609 0 0.37784120178664615 -0.7 -3.3515198080514628 1]
+    color = 152 96 70
+}
+
+node
+{
+name = "cup_013"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.026426404734440846 0 -0.17052293047789951 0 0 0.17255846744207898 0 0 0.17052293047789951 0 -0.026426404734440846 0 0.08422593589614547 -0.7 -3.281470946572492 1]
+    color = 153 96 70
+}
+
+node
+{
+name = "cup_014"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.10043154212594224 0 0.19408218346596154 0 0 0.21852777533464726 0 0 -0.19408218346596154 0 -0.10043154212594224 0 -0.7472330394754956 -0.7 -2.678331501176782 1]
+    color = 154 96 70
+}
+
+node
+{
+name = "cup_015"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.07466601028995605 0 0.16307580404863797 0 0 0.17935643550965655 0 0 -0.16307580404863797 0 -0.07466601028995605 0 2.0338871983359113 -0.7 -2.943805462900873 1]
+    color = 155 96 70
+}
+
+node
+{
+name = "cup_016"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.21090397206272235 0 -0.1215107327282416 0 0 0.2434036639000895 0 0 0.1215107327282416 0 0.21090397206272235 0 2.4148646064971757 -0.7 -2.9448619274315693 1]
+    color = 156 96 70
+}
+
+node
+{
+name = "cup_017"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.11393135522828193 0 -0.14126660452795683 0 0 0.18148445459325468 0 0 0.14126660452795683 0 0.11393135522828193 0 1.6719303806529622 -0.7 -2.95462733345036 1]
+    color = 157 96 70
+}
+
+node
+{
+name = "cup_018"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.12333949587488734 0 0.1940613477757313 0 0 0.22994007467860988 0 0 -0.1940613477757313 0 -0.12333949587488734 0 -0.04941252557639686 -0.7 -3.211124019769865 1]
+    color = 158 96 70
+}
+
+node
+{
+name = "cup_019"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.16190713928465136 0 0.08354247756610789 0 0 0.1821901954256132 0 0 -0.08354247756610789 0 0.16190713928465136 0 -0.7402318026432295 -0.7 -3.380626894922627 1]
+    color = 159 96 70
+}
+
+node
+{
+name = "cup_020"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.245442355583206 0 0.13469870757946473 0 0 0.27997444836593766 0 0 -0.13469870757946473 0 -0.245442355583206 0 -2.4045961357086725 -0.7 -2.900759563040214 1]
+    color = 160 96 70
+}
+
+node
+{
+name = "cup_021"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.18908561848138636 0 -0.031019069844828086 0 0 0.19161303142147385 0 0 0.031019069844828086 0 -0.18908561848138636 0 -1.5515946423769997 -0.7 -2.894105392127706 1]
+    color = 161 96 70
+}
+
+node
+{
+name = "cup_022"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.1257422859095877 0 0.10078154004117165 0 0 0.16114602470690606 0 0 -0.10078154004117165 0 0.1257422859095877 0 -0.8334976032192316 -0.7 -3.3351446034658316 1]
+    color = 162 96 70
+}
+
+node
+{
+name = "cup_023"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.025722249524194853 0 -0.23757440598129778 0 0 0.23896282660269869 0 0 0.23757440598129778 0 0.025722249524194853 0 1.848638643536832 -0.7 -3.258987126729533 1]
+    color = 163 96 70
+}
+
+node
+{
+name = "cup_024"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.17404785482398497 0 0.11604390866212745 0 0 0.20918614797929408 0 0 -0.11604390866212745 0 -0.17404785482398497 0 0.19965304930545935 -0.7 -2.977223659079633 1]
+    color = 164 96 70
+}
+
+node
+{
+name = "cup_025"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.021019847648235813 0 0.20405074030970624 0 0 0.20513054042753903 0 0 -0.20405074030970624 0 0.021019847648235813 0 0.7980581906528772 -0.7 -2.635865820964064 1]
+    color = 165 96 70
+}
+
+node
+{
+name = "cup_026"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.1049756316939193 0 -0.12241896417406575 0 0 0.16126464596739296 0 0 0.12241896417406575 0 0.1049756316939193 0 0.9283040951079373 -0.7 -3.00256356844693 1]
+    color = 166 96 70
+}
+
+node
+{
+name = "cup_027"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.04255247631190514 0 0.2504452867017634 0 0 0.254034554483054 0 0 -0.2504452867017634 0 0.04255247631190514 0 1.88094632761928 -0.7 -2.7397408409817836 1]
+    color = 167 96 70
+}
+
+node
+{
+name = "cup_028"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.15715855381998542 0 -0.12867135789582249 0 0 0.20311358738780647 0 0 0.12867135789582249 0 0.15715855381998542 0 1.359405131070806 -0.7 -2.599605115678704 1]
+    color = 168 96 70
+}
+
+node
+{
+name = "cup_029"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.24431709985607644 0 0.007747900985693842 0 0 0.24443992155899608 0 0 -0.007747900985693842 0 -0.24431709985607644 0 -2.3493303226942785 -0.7 -3.0257400729658226 1]
+    color = 169 96 70
+}
+
+node
+{
+name = "cup_030"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.1490512059732845 0 -0.19585470181096737 0 0 0.24612055221690332 0 0 0.19585470181096737 0 -0.1490512059732845 0 -0.7253220028026726 -0.7 -3.287263504666331 1]
+    color = 170 96 70
+}
+
+node
+{
+name = "cup_031"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.14680486328349235 0 -0.20439580927210346 0 0 0.2516531635638284 0 0 0.20439580927210346 0 -0.14680486328349235 0 2.0053250749670326 -0.7 -3.092764990698185 1]
+    color = 171 96 70
+}
+
+node
+{
+name = "cup_032"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.22267440012860587 0 0.07594449411079632 0 0 0.23526889862108685 0 0 -0.07594449411079632 0 0.22267440012860587 0 1.4757945550582345 -0.7 -3.1910203183206884 1]
+    color = 172 96 70
+}
+
+node
+{
+name = "cup_033"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.13669806744454002 0 0.15348737788554717 0 0 0.20553524469845255 0 0 -0.15348737788554717 0 -0.13669806744454002 0 2.397153518845685 -0.7 -3.2236384987874587 1]
+    color = 173 96 70
+}
+
+node
+{
+name = "cup_034"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.0922349657914259 0 0.22373319543912168 0 0 0.24199965218145608 0 0 -0.22373319543912168 0 0.0922349657914259 0 -1.7483122627383025 -0.7 -3.285438770551352 1]
+    color = 174 96 70
+}
+
+node
+{
+name = "cup_035"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.062339735984722165 0 -0.25436607636370123 0 0 0.2618937637426847 0 0 0.25436607636370123 0 -0.062339735984722165 0 0.47666292737546456 -0.7 -3.334085142417453 1]
+    color = 175 96 70
+}
+
+node
+{
+name = "cup_036"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.1987638301592906 0 -0.14309276069614515 0 0 0.2449134507193012 0 0 0.14309276069614515 0 -0.1987638301592906 0 -2.253305890475349 -0.7 -3.257898570018412 1]
+    color = 176 96 70
+}
+
+node
+{
+name = "cup_037"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.13482535705717863 0 -0.09621961840941727 0 0 0.16563843718306925 0 0 0.09621961840941727 0 -0.13482535705717863 0 -0.9029806628372226 -0.7 -3.1935134795203273 1]
+    color = 177 96 70
+}
+
+node
+{
+name = "cup_038"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.03890245379419379 0 -0.23124867714050285 0 0 0.2344980844067642 0 0 0.23124867714050285 0 -0.03890245379419379 0 1.952194260358766 -0.7 -2.7554666603908315 1]
+    color = 178 96 70
+}
+
+node
+{
+name = "cup_039"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.12845147916060307 0 -0.14368898558164722 0 0 0.1927337725361844 0 0 0.14368898558164722 0 0.12845147916060307 0 -2.2058190158534785 -0.7 -2.9286442571513653 1]
+    color = 179 96 70
+}
+
+node
+{
+name = "cup_040"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.21813240844989307 0 0.0011001935698619787 0 0 0.21813518295323694 0 0 -0.0011001935698619787 0 0.21813240844989307 0 -0.5224065099343504 -0.7 -3.3453929973546437 1]
+    color = 140 96 70
+}
+
+node
+{
+name = "cup_041"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.1663004302986782 0 0.0010665133391859968 0 0 0.16630385013050114 0 0 -0.0010665133391859968 0 -0.1663004302986782 0 1.0650603279986064 -0.7 -2.918561037839867 1]
+    color = 141 96 70
+}
+
+node
+{
+name = "cup_042"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.20069143953635799 0 0.1563831205021756 0 0 0.2544262845721204 0 0 -0.1563831205021756 0 0.20069143953635799 0 0.7054402288021966 -0.7 -3.1786272760876706 1]
+    color = 142 96 70
+}
+
+node
+{
+name = "cup_043"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.1754309694744715 0 -0.18239908385461645 0 0 0.25307202698393266 0 0 0.18239908385461645 0 -0.1754309694744715 0 2.459869839041292 -0.7 -3.1285876220629256 1]
+    color = 143 96 70
+}
+
+node
+{
+name = "cup_044"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.10339908497861261 0 0.23682900635739185 0 0 0.2584170060708929 0 0 -0.23682900635739185 0 0.10339908497861261 0 2.1088794915508133 -0.7 -2.6894345471150545 1]
+    color = 144 96 70
+}
+
+node
+{
+name = "cup_045"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.1935075459506888 0 -0.03536283524271233 0 0 0.1967122275209682 0 0 0.03536283524271233 0 0.1935075459506888 0 1.3252659356383587 -0.7 -3.149019903092708 1]
+    color = 145 96 70
+}
+
+node
+{
+name = "cup_046"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.09661603868988262 0 -0.1355586176081924 0 0 0.1664656052761922 0 0 0.1355586176081924 0 -0.09661603868988262 0 2.5376669915272547 -0.7 -2.5692510394693553 1]
+    color = 146 96 70
+}
+
+node
+{
+name = "cup_047"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.14793976033760206 0 0.0774001889724743 0 0 0.16696395401918904 0 0 -0.0774001889724743 0 0.14793976033760206 0 -1.149352839422786 -0.7 -2.728686147543139 1]
+    color = 147 96 70
+}
+
+node
+{
+name = "cup_048"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.035518827438065996 0 -0.17540834290630303 0 0 0.1789683599514459 0 0 0.17540834290630303 0 -0.035518827438065996 0 -0.6707829814139539 -0.7 -3.2717591348139305 1]
+    color = 148 96 70
+}
+
+node
+{
+name = "cup_049"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.15804962620271165 0 -0.21523754879605564 0 0 0.26703349369423923 0 0 0.21523754879605564 0 0.15804962620271165 0 -0.04822064258607517 -0.7 -3.170763918549334 1]
+    color = 149 96 70
+}
+
+node
+{
+name = "cup_050"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.24443391983979862 0 -0.060870440606681585 0 0 0.2518990903276561 0 0 0.060870440606681585 0 0.24443391983979862 0 2.322157732217091 -0.7 -3.375829647063106 1]
+    color = 150 96 70
+}
+
+node
+{
+name = "cup_051"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.2115360951150834 0 -0.0467911605636767 0 0 0.21664933012458953 0 0 0.0467911605636767 0 -0.2115360951150834 0 -2.4776788739059734 -0.7 -2.938732282588986 1]
+    color = 151 96 70
+}
+
+node
+{
+name = "cup_052"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.13785100863568417 0 0.15660609319449714 0 0 0.20863453455149508 0 0 -0.15660609319449714 0 0.13785100863568417 0 0.8916605742645003 -0.7 -3.011894566376099 1]
+    color = 152 96 70
+}
+
+node
+{
+name = "cup_053"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.15864183379965568 0 -0.04743203367632648 0 0 0.16558088431334622 0 0 0.04743203367632648 0 -0.15864183379965568 0 -1.0911000018435628 -0.7 -2.940894955447118 1]
+    color = 153 96 70
+}
+
+node
+{
+name = "cup_054"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.08855389173162184 0 0.1551724452987692 0 0 0.17866247373417654 0 0 -0.1551724452987692 0 -0.08855389173162184 0 1.9957484552216789 -0.7 -2.9006157678536804 1]
+    color = 154 96 70
+}
+
+node
+{
+name = "cup_055"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.21354611250520272 0 -0.1209675379988696 0 0 0.2454283753268816 0 0 0.1209675379988696 0 0.21354611250520272 0 1.6723960949665573 -0.7 -2.96152512014555 1]
+    color = 155 96 70
+}
+
+node
+{
+name = "cup_056"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.06663080783997492 0 -0.17035903153522972 0 0 0.1829258433875024 0 0 0.17035903153522972 0 0.06663080783997492 0 -2.3764446339675036 -0.7 -2.5612915715699835 1]
+    color = 156 96 70
+}
+
+node
+{
+name = "cup_057"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.18002711970174376 0 0.01958266840902157 0 0 0.18108905193336142 0 0 -0.01958266840902157 0 -0.18002711970174376 0 0.7078166376280599 -0.7 -2.8651696301237175 1]
+    color = 157 96 70
+}
+
+node
+{
+name = "cup_058"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.21435456613440512 0 0.086614932736447 0 0 0.23119261795223545 0 0 -0.086614932736447 0 0.21435456613440512 0 1.262539316847354 -0.7 -3.045898841189852 1]
+    color = 158 96 70
+}
+
+node
+{
+name = "cup_059"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.05316774330203732 0 0.21161500368781663 0 0 0.21819193090860622 0 0 -0.21161500368781663 0 -0.05316774330203732 0 0.8243157716744336 -0.7 -2.8380570229276074 1]
+    color = 159 96 70
+}
+
+node
+{
+name = "cup_060"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.09765617120906044 0 0.16528963128613547 0 0 0.19198278564996377 0 0 -0.16528963128613547 0 0.09765617120906044 0 1.5359561668727721 -0.7 -3.3665991761789478 1]
+    color = 160 96 70
+}
+
+node
+{
+name = "cup_061"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.11832261504351509 0 0.1129774671791855 0 0 0.16359752235581015 0 0 -0.1129774671791855 0 -0.11832261504351509 0 1.9771451365286579 -0.7 -2.8933153674730403 1]
+    color = 161 96 70
+}
+
+node
+{
+name = "cup_062"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.004726675865537967 0 -0.22191721707186088 0 0 0.22196754874903962 0 0 0.22191721707186088 0 -0.004726675865537967 0 -1.2616992227071786 -0.7 -2.7137149616405223 1]
+    color = 162 96 70
+}
+
+node
+{
+name = "cup_063"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.20537207467025845 0 -0.08484135989535103 0 0 0.22220653771493468 0 0 0.08484135989535103 0 0.20537207467025845 0 -1.2840090538050442 -0.7 -3.1019067070504796 1]
+    color = 163 96 70
+}
+
+node
+{
+name = "cup_064"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.1660460518830503 0 0.12828943738305887 0 0 0.20983200682929765 0 0 -0.12828943738305887 0 0.1660460518830503 0 2.3602775785674144 -0.7 -3.31833830774839 1]
+    color = 164 96 70
+}
+
+node
+{
+name = "cup_065"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.0012339975505682285 0 0.21872776280246478 0 0 0.21873124369994815 0 0 -0.21872776280246478 0 0.0012339975505682285 0 2.2565436993426733 -0.7 -3.128507596611876 1]
+    color = 165 96 70
+}
+
+node
+{
+name = "cup_066"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.17893892628145505 0 0.1100350976344565 0 0 0.21006394752594834 0 0 -0.1100350976344565 0 -0.17893892628145505 0 0.0634576722907485 -0.7 -3.368761412730609 1]
+    color = 166 96 70
+}
+
+node
+{
+name = "cup_067"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.06580160617036816 0 -0.22662366102948645 0 0 0.23598333651554257 0 0 0.22662366102948645 0 -0.06580160617036816 0 1.0925563840834638 -0.7 -3.0378172253677356 1]
+    color = 167 96 70
+}
+
+node
+{
+name = "cup_068"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.19639127867395995 0 0.05471024923970184 0 0 0.20386943299833668 0 0 -0.05471024923970184 0 -0.19639127867395995 0 -2.1764207833874356 -0.7 -3.071671838375295 1]
+    color = 168 96 70
+}
+
+node
+{
+name = "cup_069"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.03152575861260253 0 0.18758573296222925 0 0 0.1902164048316466 0 0 -0.18758573296222925 0 0.03152575861260253 0 1.9777665647010894 -0.7 -2.7708304181104015 1]
+    color = 169 96 70
+}
+
+node
+{
+name = "cup_070"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.15680133940221921 0 0.17473592753316683 0 0 0.23477500805921842 0 0 -0.17473592753316683 0 0.15680133940221921 0 -1.8085494880549216 -0.7 -3.10759631038049 1]
+    color = 170 96 70
+}
+
+node
+{
+name = "cup_071"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.055052471094072956 0 0.18583738889725035 0 0 0.19382030256325472 0 0 -0.18583738889725035 0 0.055052471094072956 0 2.388859858499745 -0.7 -2.733483884143081 1]
+    color = 171 96 70
+}
+
+node
+{
+name = "cup_072"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.11175517422730465 0 0.11858049551812092 0 0 0.16294340392878232 0 0 -0.11858049551812092 0 0.11175517422730465 0 1.5620623248585321 -0.7 -2.718572978924948 1]
+    color = 172 96 70
+}
+
+node
+{
+name = "cup_073"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.12757372793704286 0 -0.1362824548994078 0 0 0.18667609266631802 0 0 0.1362824548994078 0 -0.12757372793704286 0 -0.5707016670669409 -0.7 -3.0798070094583956 1]
+    color = 173 96 70
+}
+
+node
+{
+name = "cup_074"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.19063108329253026 0 -0.14289722509569117 0 0 0.23824320946741007 0 0 0.14289722509569117 0 -0.19063108329253026 0 -1.1114693783338543 -0.7 -2.925667809328582 1]
+    color = 174 96 70
+}
+
+node
+{
+name = "cup_075"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.13660737278830534 0 -0.20289768835397845 0 0 0.244599767455963 0 0 0.20289768835397845 0 0.13660737278830534 0 1.636908406685726 -0.7 -2.6649434113955968 1]
+    color = 175 96 70
+}
+
+node
+{
+name = "cup_076"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.1355215527379432 0 0.20096554452265694 0 0 0.24239067915617368 0 0 -0.20096554452265694 0 -0.1355215527379432 0 -2.2482122521644774 -0.7 -2.7941516700909093 1]
+    color = 176 96 70
+}
+
+node
+{
+name = "cup_077"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [-0.023197029019528304 0 0.2552793262085107 0 0 0.2563311072515469 0 0 -0.2552793262085107 0 -0.023197029019528304 0 -1.1671908945184093 -0.7 -3.1325432816001273 1]
+    color = 177 96 70
+}
+
+node
+{
+name = "cup_078"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.23918076460180618 0 -0.06389099634718587 0 0 0.24756715769613047 0 0 0.06389099634718587 0 0.23918076460180618 0 -0.49132121453508537 -0.7 -3.2279272821574576 1]
+    color = 178 96 70
+}
+
+node
+{
+name = "cup_079"
+type = "vxInstance"
+active = "true"
+    source = "cup_proto"
+    transform = [0.023108777033180882 0 0.21832955932827613 0 0 0.2195491107985831 0 0 -0.21832955932827613 0 0.023108777033180882 0 1.7319377233444593 -0.7 -3.2985695174690264 1]
+    color = 179 96 70
+}
+
+node
+{
+name = "bud_000"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.06650851086894086 0 -0.19231942916131872 0 0 0.2034948275778515 0 0 0.19231942916131872 0 0.06650851086894086 0 1.5567386580976361 -0.7 -3.3792570013366485 1]
+}
+
+node
+{
+name = "bud_001"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.13498539967881584 0 -0.147237824303803 0 0 0.19974993124446178 0 0 0.147237824303803 0 0.13498539967881584 0 1.992638661693567 -0.7 -2.65224484551559 1]
+}
+
+node
+{
+name = "bud_002"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.197510992047836 0 0.08659475555164367 0 0 0.21566001870715223 0 0 -0.08659475555164367 0 -0.197510992047836 0 -0.12022496974055352 -0.7 -3.362808021196502 1]
+}
+
+node
+{
+name = "bud_003"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.21142091590825787 0 0.10288264337232078 0 0 0.2351247370881311 0 0 -0.10288264337232078 0 0.21142091590825787 0 -0.6487095013200121 -0.7 -2.6651119881335656 1]
+}
+
+node
+{
+name = "bud_004"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.038843606338816304 0 -0.13611143694791378 0 0 0.14154557224240835 0 0 0.13611143694791378 0 0.038843606338816304 0 2.4473061088987738 -0.7 -3.083951589089503 1]
+}
+
+node
+{
+name = "bud_005"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.11717879671887325 0 0.17934038766740829 0 0 0.21422848794961727 0 0 -0.17934038766740829 0 0.11717879671887325 0 -1.3114966437951638 -0.7 -2.942140113266784 1]
+}
+
+node
+{
+name = "bud_006"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.13645610686888712 0 0.005585448875009983 0 0 0.1365703713876055 0 0 -0.005585448875009983 0 0.13645610686888712 0 -0.9817575427460421 -0.7 -3.261231110282826 1]
+}
+
+node
+{
+name = "bud_007"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.1275028696377263 0 0.10249605452169715 0 0 0.16359224602153288 0 0 -0.10249605452169715 0 0.1275028696377263 0 -1.757651928439441 -0.7 -3.3954355115783352 1]
+}
+
+node
+{
+name = "bud_008"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.06571023084126211 0 -0.1485029736566635 0 0 0.16239140254977677 0 0 0.1485029736566635 0 -0.06571023084126211 0 -1.382193160288749 -0.7 -3.131278370227217 1]
+}
+
+node
+{
+name = "bud_009"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.16686024745896272 0 -0.1426150533057127 0 0 0.2195026095777851 0 0 0.1426150533057127 0 0.16686024745896272 0 -2.30005780468629 -0.7 -3.339437824504129 1]
+}
+
+node
+{
+name = "bud_010"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.2236825330294293 0 0.022048771153765058 0 0 0.22476659870152602 0 0 -0.022048771153765058 0 -0.2236825330294293 0 -1.4895365095861246 -0.7 -3.121333932882697 1]
+}
+
+node
+{
+name = "bud_011"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.2058144215689727 0 0.004877022271075301 0 0 0.20587219693781716 0 0 -0.004877022271075301 0 -0.2058144215689727 0 2.4777723730118293 -0.7 -3.0905034318619755 1]
+}
+
+node
+{
+name = "bud_012"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.08694880526055207 0 0.1961373101742841 0 0 0.21454589061233667 0 0 -0.1961373101742841 0 0.08694880526055207 0 -1.155241834947651 -0.7 -2.9257538806573304 1]
+}
+
+node
+{
+name = "bud_013"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.16164912245906524 0 -0.08802775608651435 0 0 0.18406337124320182 0 0 0.08802775608651435 0 -0.16164912245906524 0 -2.3542412215158275 -0.7 -3.2166306655192933 1]
+}
+
+node
+{
+name = "bud_014"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.05333277875957375 0 -0.2022456091843276 0 0 0.20915944091663044 0 0 0.2022456091843276 0 -0.05333277875957375 0 2.4327417399817666 -0.7 -3.281765141093649 1]
+}
+
+node
+{
+name = "bud_015"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.16349409889436034 0 0.03689993010959344 0 0 0.1676064593485936 0 0 -0.03689993010959344 0 -0.16349409889436034 0 -0.05269052334290647 -0.7 -3.2477955008522668 1]
+}
+
+node
+{
+name = "bud_016"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.19392660572193937 0 -0.03493112045558421 0 0 0.1970474856046508 0 0 0.03493112045558421 0 -0.19392660572193937 0 1.0891061178265429 -0.7 -2.762549103431703 1]
+}
+
+node
+{
+name = "bud_017"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.21824948507695507 0 -0.07989726022880876 0 0 0.2324143066345659 0 0 0.07989726022880876 0 -0.21824948507695507 0 -0.13192885254885445 -0.7 -3.159439235786545 1]
+}
+
+node
+{
+name = "bud_018"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.023591052218238817 0 0.14360154370934064 0 0 0.14552642749847652 0 0 -0.14360154370934064 0 0.023591052218238817 0 -0.25705291925618834 -0.7 -3.3363567441022868 1]
+}
+
+node
+{
+name = "bud_019"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.10339929802565175 0 0.13373779209375736 0 0 0.1690479572970659 0 0 -0.13373779209375736 0 0.10339929802565175 0 1.7937127435797464 -0.7 -3.1854980449606787 1]
+}
+
+node
+{
+name = "bud_020"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.03523624370223363 0 -0.17590959875899279 0 0 0.17940395705165768 0 0 0.17590959875899279 0 -0.03523624370223363 0 1.7838122043980613 -0.7 -2.9466424160612994 1]
+}
+
+node
+{
+name = "bud_021"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.06873265302290256 0 -0.16599654805018743 0 0 0.17966366231418335 0 0 0.16599654805018743 0 -0.06873265302290256 0 -0.6249493624631262 -0.7 -2.9971143333746957 1]
+}
+
+node
+{
+name = "bud_022"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.10607797982389931 0 0.16640941278449015 0 0 0.19734393952386384 0 0 -0.16640941278449015 0 -0.10607797982389931 0 -2.2288715655175695 -0.7 -2.7005232551934704 1]
+}
+
+node
+{
+name = "bud_023"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.10488750883276406 0 -0.14789889382453072 0 0 0.18131594608214405 0 0 0.14789889382453072 0 -0.10488750883276406 0 1.6649885688124488 -0.7 -2.8793545771269287 1]
+}
+
+node
+{
+name = "bud_024"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.10200958010920236 0 0.17251966683848546 0 0 0.2004220294281988 0 0 -0.17251966683848546 0 -0.10200958010920236 0 2.1222355353565314 -0.7 -2.8273142746884448 1]
+}
+
+node
+{
+name = "bud_025"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.19718647685993274 0 -0.09047187388865079 0 0 0.21695083918103825 0 0 0.09047187388865079 0 -0.19718647685993274 0 1.328659277042143 -0.7 -3.089332676902487 1]
+}
+
+node
+{
+name = "bud_026"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.05625661096122951 0 -0.2041526359529506 0 0 0.21176190649732335 0 0 0.2041526359529506 0 -0.05625661096122951 0 1.243512474197749 -0.7 -2.7327810147783023 1]
+}
+
+node
+{
+name = "bud_027"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.09438013302117573 0 0.15513864014527537 0 0 0.1815918697938321 0 0 -0.15513864014527537 0 -0.09438013302117573 0 -1.815177341694143 -0.7 -2.973599428700952 1]
+}
+
+node
+{
+name = "bud_028"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.019974344369982498 0 0.20994076944193116 0 0 0.21088883589910765 0 0 -0.20994076944193116 0 -0.019974344369982498 0 -0.4016452877918648 -0.7 -3.3436629896871164 1]
+}
+
+node
+{
+name = "bud_029"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.08606819641022673 0 0.1846413878921582 0 0 0.2037159212139586 0 0 -0.1846413878921582 0 -0.08606819641022673 0 -1.8697248607593928 -0.7 -3.23749694114627 1]
+}
+
+node
+{
+name = "bud_030"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.10623834741656533 0 -0.13708873489442377 0 0 0.17343560100728003 0 0 0.13708873489442377 0 0.10623834741656533 0 0.6891050224910042 -0.7 -3.1842987299931917 1]
+}
+
+node
+{
+name = "bud_031"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.019942868863058256 0 -0.20010252293880715 0 0 0.20109385297657653 0 0 0.20010252293880715 0 0.019942868863058256 0 1.5491094762293534 -0.7 -2.7651239373755003 1]
+}
+
+node
+{
+name = "bud_032"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.1704838165053526 0 -0.07017532901196459 0 0 0.1843618954452579 0 0 0.07017532901196459 0 -0.1704838165053526 0 -1.4415177370545798 -0.7 -2.6187578487632814 1]
+}
+
+node
+{
+name = "bud_033"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.22529857981052528 0 0.015742075010510156 0 0 0.2258478757710069 0 0 -0.015742075010510156 0 0.22529857981052528 0 -0.6907182373480552 -0.7 -2.5552594394877173 1]
+}
+
+node
+{
+name = "bud_034"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.13524287852730754 0 0.047722680985439275 0 0 0.14341579575761546 0 0 -0.047722680985439275 0 0.13524287852730754 0 0.27039668168368447 -0.7 -3.0944074066976803 1]
+}
+
+node
+{
+name = "bud_035"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.14196925828998852 0 -0.03908742680820946 0 0 0.1472518157235985 0 0 0.03908742680820946 0 -0.14196925828998852 0 1.6745923035831574 -0.7 -2.6729589750506304 1]
+}
+
+node
+{
+name = "bud_036"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.13097165895942445 0 0.15167907253127863 0 0 0.20039989145339543 0 0 -0.15167907253127863 0 -0.13097165895942445 0 -2.1537166718335037 -0.7 -2.582894497804695 1]
+}
+
+node
+{
+name = "bud_037"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.05543355388027418 0 -0.14521516324625974 0 0 0.15543591133465628 0 0 0.14521516324625974 0 -0.05543355388027418 0 -0.9309208540934553 -0.7 -2.5565584312791376 1]
+}
+
+node
+{
+name = "bud_038"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.144174612423726 0 0.18823768599005852 0 0 0.23710703341407544 0 0 -0.18823768599005852 0 0.144174612423726 0 -1.7439468347941973 -0.7 -2.7914453060137547 1]
+}
+
+node
+{
+name = "bud_039"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.01878736264435771 0 -0.19615365587984687 0 0 0.1970513174534999 0 0 0.19615365587984687 0 -0.01878736264435771 0 -1.1974803916464039 -0.7 -2.8492394385019737 1]
+}
+
+node
+{
+name = "bud_040"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.12721502476793584 0 -0.14243601272589163 0 0 0.19097560118496 0 0 0.14243601272589163 0 0.12721502476793584 0 0.5616537931296506 -0.7 -3.0237535860392937 1]
+}
+
+node
+{
+name = "bud_041"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.1835679593855811 0 -0.010066508543081748 0 0 0.18384376602766353 0 0 0.010066508543081748 0 0.1835679593855811 0 -0.20176933733503866 -0.7 -3.072783810583336 1]
+}
+
+node
+{
+name = "bud_042"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.02450576527489918 0 0.13946758490915873 0 0 0.14160416580066368 0 0 -0.13946758490915873 0 0.02450576527489918 0 -1.2099274867526066 -0.7 -2.8641279950946616 1]
+}
+
+node
+{
+name = "bud_043"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.15976684537149616 0 -0.06417865519495725 0 0 0.1721753311673678 0 0 0.06417865519495725 0 -0.15976684537149616 0 2.431286946128269 -0.7 -2.9117452736741183 1]
+}
+
+node
+{
+name = "bud_044"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.11408979088705164 0 0.16877803377153236 0 0 0.20372163623050862 0 0 -0.16877803377153236 0 0.11408979088705164 0 1.3212723710968057 -0.7 -2.6139916405236168 1]
+}
+
+node
+{
+name = "bud_045"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.09723307048281896 0 0.10058933401102252 0 0 0.13990169445827985 0 0 -0.10058933401102252 0 0.09723307048281896 0 1.944297206762461 -0.7 -3.390157972939109 1]
+}
+
+node
+{
+name = "bud_046"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.12003520529870734 0 -0.08630504272667326 0 0 0.1478411678496748 0 0 0.08630504272667326 0 -0.12003520529870734 0 -0.8241921351894281 -0.7 -3.3369474956736456 1]
+}
+
+node
+{
+name = "bud_047"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.08072216954833301 0 0.20715884940518212 0 0 0.22233051419782385 0 0 -0.20715884940518212 0 0.08072216954833301 0 2.26086749507124 -0.7 -2.5771674013224612 1]
+}
+
+node
+{
+name = "bud_048"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.11557483084858954 0 -0.17795933024669006 0 0 0.21219581698876766 0 0 0.17795933024669006 0 -0.11557483084858954 0 -0.05342251208344484 -0.7 -2.9788330705656536 1]
+}
+
+node
+{
+name = "bud_049"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.10656006062596625 0 0.15072928134022692 0 0 0.18459242339259455 0 0 -0.15072928134022692 0 0.10656006062596625 0 -1.8187826482903602 -0.7 -2.893653090823543 1]
+}
+
+node
+{
+name = "bud_050"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.14942625522022254 0 -0.15884887190844527 0 0 0.2180852352996982 0 0 0.15884887190844527 0 0.14942625522022254 0 -0.06009523901924352 -0.7 -3.1125806826598037 1]
+}
+
+node
+{
+name = "bud_051"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.12243962473137274 0 -0.06175012328417785 0 0 0.13712964460673902 0 0 0.06175012328417785 0 -0.12243962473137274 0 0.9089100023183501 -0.7 -2.9072038685253627 1]
+}
+
+node
+{
+name = "bud_052"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.17736736840230366 0 0.11325189922193647 0 0 0.210440433499207 0 0 -0.11325189922193647 0 0.17736736840230366 0 -1.3956579560657332 -0.7 -2.993083901191303 1]
+}
+
+node
+{
+name = "bud_053"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.13902337612789165 0 -0.04984896662128558 0 0 0.14769027924412384 0 0 0.04984896662128558 0 0.13902337612789165 0 -1.983727753603566 -0.7 -2.8463545912011305 1]
+}
+
+node
+{
+name = "bud_054"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.05363585681036275 0 -0.22904052204311431 0 0 0.23523682933070678 0 0 0.22904052204311431 0 0.05363585681036275 0 0.990056193921665 -0.7 -2.6216918936323723 1]
+}
+
+node
+{
+name = "bud_055"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.04844565873409506 0 0.145796014223107 0 0 0.15363417462766812 0 0 -0.145796014223107 0 0.04844565873409506 0 -1.0903589481522387 -0.7 -3.0461367149747547 1]
+}
+
+node
+{
+name = "bud_056"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.13621480495060467 0 0.07402166556837853 0 0 0.1550279976689635 0 0 -0.07402166556837853 0 -0.13621480495060467 0 -2.2578245700805404 -0.7 -3.332567000801205 1]
+}
+
+node
+{
+name = "bud_057"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.19237442183192863 0 -0.12707328835933823 0 0 0.23055484985058186 0 0 0.12707328835933823 0 -0.19237442183192863 0 1.5784822797611318 -0.7 -3.3296127851329773 1]
+}
+
+node
+{
+name = "bud_058"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [0.14054532721775778 0 -0.09336205063271798 0 0 0.1687289586914256 0 0 0.09336205063271798 0 0.14054532721775778 0 1.0577695030020604 -0.7 -3.1570787617129574 1]
+}
+
+node
+{
+name = "bud_059"
+type = "vxInstance"
+active = "true"
+    source = "bud_proto"
+    transform = [-0.08129057825783269 0 -0.15635543416963718 0 0 0.17622479935544988 0 0 0.15635543416963718 0 -0.08129057825783269 0 -0.4364979594230909 -0.7 -3.194801636119836 1]
+}
+
+node
+{
+name = "lamp_copy_0"
+type = "vxInstance"
+active = "true"
+    source = "lamp_proto"
+    transform = [0.5024500017034306 0 -0.22370515369169014 0 0 0.55 0 0 0.22370515369169014 0 0.5024500017034306 0 -2.18 -0.7 -2.48 1]
+    color = 92 28 18
+}
+
+node
+{
+name = "lamp_copy_1"
+type = "vxInstance"
+active = "true"
+    source = "lamp_proto"
+    transform = [0.16416966879632103 0 0.451052457977236 0 0 0.48 0 0 -0.451052457977236 0 0.16416966879632103 0 2.05 -0.7 -2.36 1]
+    color = 48 62 88
+}
+
+node
+{
+name = "lamp_copy_2"
+type = "vxInstance"
+active = "true"
+    source = "lamp_proto"
+    transform = [-0.1299676544637541 0 -0.35708319589864523 0 0 0.38 0 0 0.35708319589864523 0 -0.1299676544637541 0 0.92 -0.7 -3.38 1]
+    color = 120 78 32
+}
+
+node
+{
+name = "warm_spot"
+type = "vxSpotLight"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.6 4.1 -7.2 1]
+    orientation = -0.18 -0.62 0.76
+    minAngle = 16
+    maxAngle = 28
+    intensity = 4.2
+    color = 255 255 255
+    temperature = 2700
+    castShadows = "true"
+}
+
+node
+{
+name = "candle_spot"
+type = "vxSpotLight"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.1 3.6 -6.6 1]
+    orientation = 0.28 -0.58 0.76
+    minAngle = 14
+    maxAngle = 26
+    intensity = 2.8
+    color = 255 255 255
+    temperature = 2200
+    castShadows = "true"
+}
+
+node
+{
+name = "fill_area"
+type = "vxAreaLight"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.4 3.2 -7.4 1]
+    intensity = 0.7
+    color = 255 255 255
+    temperature = 3000
+    minX = -2.2
+    maxX = 2.2
+    minY = -1.0
+    maxY = 1.0
+    samples = 4
+    castShadows = "true"
+}

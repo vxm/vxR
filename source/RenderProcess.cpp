@@ -17,6 +17,7 @@
 #include "TriangleMesh.h"
 #include "MeshInstance.h"
 #include "CausticCone.h"
+#include "FractureCloud.h"
 #include "SphereManifold.h"
 #include "CompensatedSum.h"
 #include "Denoise.h"
@@ -254,7 +255,11 @@ Color RenderProcess::computeReflection(const Ray &ray, const Collision &col,
 	PathRng::Scope branch(PathRng::kReflect);
 	mirrorRay += MU::getSolidSphereRand3(sh->getReflectionRadius());
 
-	auto reflexRay = Ray(col.position() + n.small(), mirrorRay, VisionType::kAll);
+	scalar bias = smallScalar;
+	if (const auto *cloud = dynamic_cast<const FractureCloud *>(col.m_geo))
+		bias = std::max(scalar(1e-4), cloud->radius() * scalar(0.2));
+	auto reflexRay = Ray(col.position() + n * bias, mirrorRay, VisionType::kAll);
+	reflexRay.setIor(ray.ior());
 
 	Collision refxCollision;
 
@@ -335,23 +340,24 @@ Color RenderProcess::computeGI(const Ray &ray, const Collision &col,
 Color RenderProcess::computeRefraction(const Ray &ray, const Collision &col,
 									   unsigned int bounces)
 {
-	// Glass against air. There is no per-shader index; 1.5 is the one this
-	// path uses.
-	const scalar ior = 1.5;
+	// Nested dielectrics: the ray carries the current medium, and the
+	// shader names the index on each side of a closed interface.
+	auto sh = getShader(col);
 	auto n = col.normal().unit();
 	const auto incoming = ray.direction().unit();
 	auto cosi = n.dot(incoming);
-	scalar eta;
+	const scalar nFrom = ray.ior() > 0 ? ray.ior() : scalar(1);
+	scalar nTo = sh->ior() > 0 ? sh->ior() : scalar(1.5);
 	if (cosi < 0.0)
 	{
-		eta = scalar(1.0) / ior;
 		cosi = -cosi;
 	}
 	else
 	{
 		n = n.inverted();
-		eta = ior;
+		nTo = sh->exteriorIor() > 0 ? sh->exteriorIor() : scalar(1);
 	}
+	const scalar eta = nFrom / nTo;
 
 	const auto k = scalar(1.0) - eta * eta * (scalar(1.0) - cosi * cosi);
 	v3s dir;
@@ -364,7 +370,6 @@ Color RenderProcess::computeRefraction(const Ray &ray, const Collision &col,
 		dir = incoming * eta + n * (eta * cosi - sqrt(k));
 	}
 
-	auto sh = getShader(col);
 	PathRng::Scope branch(PathRng::kRefract);
 	dir += MU::getSolidSphereRand3(sh->getRefractionRadius());
 	if (dir.length() < scalar(1e-8))
@@ -373,7 +378,11 @@ Color RenderProcess::computeRefraction(const Ray &ray, const Collision &col,
 	}
 	dir.setUnit();
 
-	const Ray next(col.position() + dir.small(), dir, VisionType::kAll);
+	scalar bias = smallScalar;
+	if (const auto *cloud = dynamic_cast<const FractureCloud *>(col.m_geo))
+		bias = std::max(scalar(1e-4), cloud->radius() * scalar(0.2));
+	Ray next(col.position() + dir * bias, dir, VisionType::kAll);
+	next.setIor(k < 0.0 ? nFrom : nTo);
 	Collision hit;
 
 	if (bounces)

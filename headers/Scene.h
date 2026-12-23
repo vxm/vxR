@@ -24,6 +24,7 @@
 #include "Ray.h"
 #include "SceneParser.h"
 #include "Shader.h"
+#include "FractureCloud.h"
 #include "Sphere.h"
 #include "TriangleMesh.h"
 
@@ -372,6 +373,11 @@ public:
   /// \brief buildSpheres
   ///
   void buildSpheres();
+  ///
+  /// \brief buildFractureClouds
+  /// Point-cloud microfractures imported from a mesh.
+  ///
+  void buildFractureClouds();
 
   ///
   /// \brief accelName

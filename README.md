@@ -306,11 +306,18 @@ Common types:
 | `vxGridGeometry` | PLY surface voxelized into a [named grid](#smooth-mesh-normals-and-physical-bevels) or all grids. |
 | `vxGridCut` | [Ellipsoidal cut](#carving-the-voxel-tiger) into a named grid after voxelization and filling. |
 | `vxGeometry` | PLY triangle mesh with optional [smooth shading](#smooth-mesh-normals-and-physical-bevels) and [emission](#incandescent-garden). |
+| `vxFractureCloud` | [Laser microfractures](#glass-microfractures) imported from a PLY point set. |
 | `vxInstance` | A placement of a shared [mesh prototype](#geometry-instancing) with its own transform, color and shader. |
-| `vxSphere`, `vxCylinder`, `vxPlane` | Analytic primitives. |
+| `vxSphere`, `vxCylinder`, `vxPlane` | Analytic primitives. A sphere with `shadowTransmit = 1` lets shadow rays pass, so a glass host can light what sits inside it. |
 | `vxDome` | Optional `yaw` in degrees rotates the background, sampled sky and sun together about +Y. `imageNode` is the background, `lightImageNode` is the light. Optional `intensity` and `lightClamp`. A compact bright disk in the light image casts shadows. |
 | `vxAreaLight`, `vxPointLight`, `vxSphereLight`, `vxSunLight`, `vxDirectLight`, `vxAmbientLight`, `vxIBLight` | Lights. |
 | `vxImage` | Image for a dome or an image-based light. `.exr` is read as linear HDR. JPEG, PNG, and the other formats stb_image supports are read as 8-bit. `gamma` and `gain` are applied when the image is sampled; use `gamma = 1.0` for an EXR sky. |
+
+## Glass microfractures
+
+`vxFractureCloud` reads the vertices of an ASCII PLY and ignores the faces. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.
+
+The fracture shader is a dielectric. `ior` is the index inside each sphere and `exteriorIor` is the index of the surrounding glass. A typical host uses `ior = 1.5` in air. A fracture void uses `ior = 1` and `exteriorIor = 1.5`. Rays carry the current medium, so Snell's law uses the correct ratio on the way into the glass, into a fracture, and back out. Shadow rays skip the host and the fractures when `shadowTransmit` is set, which lets the lamps reach the inscribed points. The [Garden glass scene](scenes/garden_glass.vx) keeps the warm-spot set and inscribes the rabbit as a point cloud inside a solid sphere.
 
 ## Incandescent Garden
 

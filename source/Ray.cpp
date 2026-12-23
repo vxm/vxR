@@ -26,14 +26,14 @@ Ray::Ray(scalar x, scalar y, scalar z) : m_direction(v3s(x, y, z).unit())
 
 Ray::Ray(const Ray &ray)
 	: m_direction{ray.m_direction.unit()}, m_origin{ray.m_origin},
-	  m_qd(ray.m_qd), m_vision(ray.m_vision)
+	  m_qd(ray.m_qd), m_vision(ray.m_vision), m_ior(ray.m_ior)
 {
 }
 
 Ray::Ray(const Ray &&ray)
 	: m_direction{std::move(ray.m_direction.unit())}, m_origin{std::move(
 														  ray.m_origin)},
-	  m_qd(ray.m_qd), m_vision(ray.m_vision)
+	  m_qd(ray.m_qd), m_vision(ray.m_vision), m_ior(ray.m_ior)
 {
 }
 
@@ -44,6 +44,10 @@ void Ray::setLength(const scalar &length) { m_length = fabs(length); }
 Quadrant Ray::qd() const { return m_qd; }
 
 void Ray::setQd(const Quadrant &qd) { m_qd = qd; }
+
+scalar Ray::ior() const { return m_ior; }
+
+void Ray::setIor(scalar ior) { m_ior = ior > 0 ? ior : scalar(1); }
 
 void Ray::placeQuadrant()
 {

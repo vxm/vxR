@@ -25,7 +25,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Sampling | Worker scheduling, mesh BVH cache, stable per-sample streams, adaptive sampling with highlight detection and roulette inside scattering solids | Rare indirect paths missed by the pilot, general path roulette and firefly bias tests |
 | Spectral transport | Measured conductor tables integrated into RGB | External spectra, spectral lights and materials, wavelength sampling, XYZ output and reference validation |
 | Blender | Separate F12 extension, scene camera and limited active camera, viewport references and attribute editing | Blender-authored triangles in memory, persistent scene reuse, compositor passes and previews |
-| Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths), [sphere targeting](README.md#caustic-sampling) and [sphere manifold sampling](README.md#sphere-manifold-sampling) | Mesh caustics, reflective chains and multi-object specular chains |
+| Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths), [sphere targeting](README.md#caustic-sampling), [sphere manifold sampling](README.md#sphere-manifold-sampling) and [glass microfractures](#glass-microfractures) | Mesh caustics, reflective chains and multi-object specular chains |
 | Diffuse research | Lambert and [qualitative Oren–Nayar](README.md#garden-harvest) | EON and Burley comparisons, basalt turntable and layered patina study |
 | Neural research | Offline synthetic [copper history, alloy transfer and held-out brass tests](#embedding-experiments) | Calibrated real samples, unseen shapes and lighting, unresolved normal distributions and directional models |
 
@@ -118,6 +118,14 @@ Optional `temperature` on analytic lights integrates Planck radiance times a vis
 The [4K area tests](images/advance/area_small.jpg) compare a small 3200 K panel with a large panel of similar power. The small source keeps a compact highlight; the large source spreads the reflection and softens the terminator.
 
 The painted Garden warmth stills at frame 88 add unused meshes and 143 instances, then light the set with incandescent sources. [Dim 2200 K](images/warmth/dim.0088.jpg), [strong 2700 K](images/warmth/strong.0088.jpg), [3200 K halogen](images/warmth/halogen.0088.jpg), [mixed warm and cool panels](images/warmth/mixed.0088.jpg) and [warm spots](images/warmth/spots.0088.jpg) are 3840 × 2160 at 64 samples. The dim frame stays candle-warm and dark; the spot frame throws a hotter pool across the rabbit, bust and foreground cups.
+
+### Glass microfractures
+
+`vxFractureCloud` imports the vertices of an ASCII PLY and ignores the faces. Each kept point becomes a bounding sphere. `minDistance` keeps the laser dots separate. When `hostRadius` is set, the cloud is centered and scaled to fit inside the host glass.
+
+The fracture shader is a dielectric void: `ior = 1` inside each sphere and `exteriorIor = 1.5` for the surrounding glass. Rays carry the current medium, so Snell's law uses the correct ratio on entry, inside a fracture and on exit. Shadow rays skip a host with `shadowTransmit = 1` and the fracture cloud, so the lamps can light the inscribed points. An `ior` attribute alone does not turn a legacy glass shader into GGX.
+
+The [Garden glass still](images/garden_glass/glass.0088.0088.jpg) keeps the warm-spot camera, floor, fence and walls at frame 88 and replaces the porcelain rabbit with a solid glass sphere. The [scene](scenes/garden_glass.vx) inscribes the rabbit mesh as 544 spaced fracture spheres. The 3840 × 2160 frame used 64 samples, seed 271828, 16 workers, BVH and `--split-glass`. Scene build took 5.1 s and the render 47 min 10 s. The unfiltered RGB64 master and linear EXR passed finite-value checks.
 
 ### Incandescent Garden
 

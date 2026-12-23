@@ -28,11 +28,14 @@
 #include "RenderProcess.h"
 #include "Scene.h"
 #include "SceneParser.h"
+#include "FractureCloud.h"
+#include "FractureImporter.h"
 #include "Sphere.h"
 #include "Subsurface.h"
 #include "TriangleMesh.h"
 #include "MeshInstance.h"
 
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -1503,6 +1506,62 @@ void testAreaLights()
 	}
 }
 
+void testFractures()
+{
+	const std::string ply = "/tmp/vxr_fracture_test.ply";
+	{
+		std::ofstream out(ply);
+		out << "ply\nformat ascii 1.0\n"
+			   "element vertex 5\n"
+			   "property float x\nproperty float y\nproperty float z\n"
+			   "element face 0\nproperty list uchar int vertex_indices\n"
+			   "end_header\n"
+			   "0 0 0\n"
+			   "0.01 0 0\n"
+			   "0.08 0 0\n"
+			   "0 0.08 0\n"
+			   "0 0 0.08\n";
+	}
+
+	std::vector<v3s> points;
+	if (!FractureImporter::readPoints(ply, points) || points.size() != 5)
+	{
+		fail("fracture importer did not read the PLY vertices");
+		return;
+	}
+
+	FractureCloud cloud;
+	cloud.setRadius(0.02);
+	cloud.setMinDistance(0.04);
+	cloud.setHost({0, 0, 0}, 0.25, 0.8);
+	cloud.setPoints(points);
+	if (cloud.pointCount() < 3 || cloud.pointCount() > 4)
+		fail("fracture thinning kept the wrong number of points");
+	for (std::size_t i = 0; i < cloud.centers().size(); ++i)
+	{
+		if ((cloud.centers()[i] - v3s(0, 0, 0)).length() + cloud.radius() > 0.25 + 1e-9)
+			fail("a fracture sphere left the host glass");
+		for (std::size_t j = i + 1; j < cloud.centers().size(); ++j)
+		{
+			if ((cloud.centers()[i] - cloud.centers()[j]).length() + 1e-9 < 0.04)
+				fail("fracture points closer than minDistance survived");
+		}
+	}
+
+	const auto &c = cloud.centers().front();
+	const Ray ray(c + v3s(0, 0, -1), v3s(0, 0, 1));
+	Collision hit;
+	if (cloud.throwRay(ray, hit) != 1 || !hit.isValid())
+		fail("a ray missed a fracture bounding sphere");
+	else if (std::fabs((hit.position() - c).length() - cloud.radius()) > 1e-6)
+		fail("fracture hit was not on the bounding sphere");
+
+	const Ray inside(c, v3s(1, 0, 0));
+	Collision exitHit;
+	if (cloud.throwRay(inside, exitHit) != 1)
+		fail("a ray starting inside a fracture missed the exit");
+}
+
 void testPhysicalAreaAndFog()
 {
 	{
@@ -1643,6 +1702,7 @@ int ShaderUnitTest::run()
 	testAreaLights();
 	testWarmLights();
 	testPhysicalAreaAndFog();
+	testFractures();
 
 	{
 		const Color a(1, 0, 0, 0);

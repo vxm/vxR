@@ -363,7 +363,8 @@ int BroadPhase::throwRay(const Ray &ray, Collision &collide) const
 
 		/// if ray can only see opaque and this is a light we move on.
 		if (ray.m_vision == VisionType::kOpaque &&
-			visbl->type() == VisibleType::kLight)
+			(visbl->type() == VisibleType::kLight ||
+			 visbl->type() == VisibleType::kSemitransparent))
 		{
 			PERF_COUNT(kAccelLightSkip);
 			continue;
@@ -499,7 +500,8 @@ bool BroadPhase::hasCollision(const Ray &ray) const
 	{
 		/// if ray can only see opaque and this is a light we move on.
 		if (ray.m_vision == VisionType::kOpaque &&
-			visbl->type() == VisibleType::kLight)
+			(visbl->type() == VisibleType::kLight ||
+			 visbl->type() == VisibleType::kSemitransparent))
 		{
 			continue;
 		}

@@ -405,6 +405,11 @@ int Bvh::traverse(const Ray &ray, Collision &collide, scalar bound) const
 
 	// The legacy leaf protocol, line by line what BroadPhase does per visible.
 	auto testItem = [&](const Item &it) {
+		if (opaqueOnly && it.vis->type() == VisibleType::kSemitransparent)
+		{
+			++lightSkips;
+			return;
+		}
 		Collision temp = seed;
 		++boxTests;
 		if (!it.vis->testBoundingBox(ray, temp))
@@ -556,7 +561,8 @@ bool Bvh::hasCollision(const Ray &ray) const
 	for (auto &visbl : m_visibles)
 	{
 		if (ray.m_vision == VisionType::kOpaque &&
-			visbl->type() == VisibleType::kLight)
+			(visbl->type() == VisibleType::kLight ||
+			 visbl->type() == VisibleType::kSemitransparent))
 		{
 			continue;
 		}
