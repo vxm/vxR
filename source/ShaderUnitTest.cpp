@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "Camera.h"
+#include "Colorimetry.h"
 #include "CausticCone.h"
 #include "SphereManifold.h"
 #include "Collision.h"
@@ -25,6 +26,7 @@
 #include "Plane.h"
 #include "Ray.h"
 #include "RenderProcess.h"
+#include "Scene.h"
 #include "SceneParser.h"
 #include "Sphere.h"
 #include "Subsurface.h"
@@ -1384,6 +1386,233 @@ void testGgxLighting()
 
 } // namespace
 
+void testAreaLights()
+{
+	MU::seedRand(4242, 7);
+
+	auto makeLamp = [](AreaLight &lamp) {
+		lamp.setColor(Color(1, 1, 1, 1));
+		lamp.setIntensity(1);
+		lamp.setSamples(1);
+		lamp.setComputeShadows(false);
+		lamp.setMinX(3);
+		lamp.setMaxX(3);
+		lamp.setMinY(0);
+		lamp.setMaxY(0);
+	};
+
+	{
+		AreaLight lamp;
+		makeLamp(lamp);
+		Matrix44 place = Matrix44::identity44;
+		place.setOrigin(v3s(0, 2, 0));
+		lamp.setTransform(place);
+
+		const Ray side(v3s(0, 1, 0), v3s(-1, 0, 0));
+		const auto lit =
+			lamp.acummulationLight(side, hitAt(v3s(0, 0, 0), v3s(1, 0, 0)));
+		if (lit.r() <= 0)
+			fail("unrotated area light did not light a wall facing the sample");
+	}
+
+	{
+		AreaLight lamp;
+		makeLamp(lamp);
+		// Maya yaw 90: local +X maps to world -Z, so the sample leaves +X.
+		Matrix44 yaw{0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+					 1.0, 0.0, 0.0,  0.0, 0.0, 2.0, 0.0, 1.0};
+		lamp.setTransform(yaw);
+
+		const Ray side(v3s(0, 1, 0), v3s(-1, 0, 0));
+		const auto facingX =
+			lamp.acummulationLight(side, hitAt(v3s(0, 0, 0), v3s(1, 0, 0)));
+		if (facingX.r() != 0 || facingX.g() != 0 || facingX.b() != 0)
+			fail("yawed area light still lit a wall that no longer faces the sample");
+
+		const auto facingMinusZ =
+			lamp.acummulationLight(side, hitAt(v3s(0, 0, 0), v3s(0, 0, -1)));
+		if (facingMinusZ.r() <= 0)
+			fail("yawed area light did not light the wall facing the rotated sample");
+
+		lamp.setMinX(2.9);
+		lamp.setMaxX(3.1);
+		lamp.setMinY(-0.1);
+		lamp.setMaxY(0.1);
+		const GgxBrdf wall({0.5, 0, 1.5}, Color(1), v3s(0, 0, -1), v3s(0, 0, -1));
+		const auto ggx =
+			lamp.acummulationLight(side, hitAt(v3s(0, 0, 0), v3s(0, 0, -1)), &wall);
+		if (ggx.r() <= 0)
+			fail("yawed area light did not light a GGX wall facing the rotated sample");
+	}
+
+	{
+		AreaLight lamp;
+		lamp.setColor(Color(1, 1, 1, 1));
+		lamp.setIntensity(1);
+		lamp.setSamples(32);
+		lamp.setComputeShadows(false);
+		lamp.setMinX(-2);
+		lamp.setMaxX(2);
+		lamp.setMinY(0);
+		lamp.setMaxY(0);
+		Matrix44 place = Matrix44::identity44;
+		place.setOrigin(v3s(0, 3, 0));
+		lamp.setTransform(place);
+
+		const Ray side(v3s(0, 1, 0), v3s(-1, 0, 0));
+		const auto lit =
+			lamp.acummulationLight(side, hitAt(v3s(0, 0, 0), v3s(1, 0, 0)));
+		if (lit.r() <= 0)
+			fail("legacy area light samples missed the positive X half of the rectangle");
+	}
+
+	{
+		auto props = std::make_shared<ImageProperties>(1, 1);
+		Scene scene(props);
+		auto lamp = scene.createAreaLight();
+		lamp->setColor(Color(1, 1, 1, 1));
+		lamp->setIntensity(1);
+		lamp->setSamples(1);
+		lamp->setComputeShadows(true);
+		lamp->setMinX(0);
+		lamp->setMaxX(0);
+		lamp->setMinY(0);
+		lamp->setMaxY(0);
+		Matrix44 place = Matrix44::identity44;
+		place.setOrigin(v3s(0, 2, 0));
+		lamp->setTransform(place);
+
+		const Ray down(v3s(0, 1, 0), v3s(0, -1, 0));
+		const auto open =
+			lamp->acummulationLight(down, hitAt(v3s(0, 0, 0), v3s(0, 1, 0)));
+		if (open.r() <= 0)
+			fail("area light with a clear path did not light the surface");
+
+		auto blocker = scene.createPlane(Plane::type::kY);
+		blocker->setY(1);
+		const auto shadowed =
+			lamp->acummulationLight(down, hitAt(v3s(0, 0, 0), v3s(0, 1, 0)));
+		if (shadowed.r() != 0 || shadowed.g() != 0 || shadowed.b() != 0)
+			fail("area light ignored a blocker between the surface and the sample");
+
+		blocker->setY(3);
+		const auto behind =
+			lamp->acummulationLight(down, hitAt(v3s(0, 0, 0), v3s(0, 1, 0)));
+		if (behind.r() <= 0)
+			fail("area light treated geometry behind the sample as a shadow");
+	}
+}
+
+void testPhysicalAreaAndFog()
+{
+	{
+		AreaLight lamp;
+		lamp.setMinX(-1);
+		lamp.setMaxX(1);
+		lamp.setMinY(-1);
+		lamp.setMaxY(1);
+		Matrix44 place = Matrix44::identity44;
+		place.setOrigin(v3s(0, 2, 0));
+		lamp.setTransform(place);
+		if (!(lamp.worldArea() > 3.9 && lamp.worldArea() < 4.1))
+			fail("unit area light did not keep a world area of 4");
+		const Ray hitRay(v3s(0, 0, 0), v3s(0, 1, 0));
+		Collision hit;
+		if (lamp.throwRay(hitRay, hit) != 1 || std::abs(hit.position().y() - 2) > 1e-9)
+			fail("area light missed a ray aimed at its rectangle");
+		const Ray missRay(v3s(3, 0, 0), v3s(0, 1, 0));
+		if (lamp.throwRay(missRay, hit) == 1)
+			fail("area light reported a hit outside its rectangle");
+		const scalar pdf = lamp.pdfSa(v3s(0, 0, 0), v3s(0, 2, 0));
+		if (!(pdf > 0))
+			fail("area light solid-angle PDF was not positive");
+	}
+
+	{
+		auto props = std::make_shared<ImageProperties>(1, 1);
+		struct FogScene : Scene
+		{
+			using Scene::Scene;
+			void addFog()
+			{
+				m_volumes.emplace_back(v3s(-2, -2, -2), v3s(2, 2, 2), v3s::zero);
+				m_volumes.back().setScattering({0.2, 0.2, 0.2}, 0);
+			}
+		};
+		FogScene scene(props);
+		scene.addFog();
+		auto lamp = scene.createAreaLight();
+		lamp->setColor(Color(1, 1, 1, 1));
+		lamp->setIntensity(4);
+		lamp->setMinX(-0.4);
+		lamp->setMaxX(0.4);
+		lamp->setMinY(-0.4);
+		lamp->setMaxY(0.4);
+		Matrix44 place = Matrix44::identity44;
+		place.setOrigin(v3s(0, 1.2, 0));
+		lamp->setTransform(place);
+		MU::seedRand(19, 3);
+		const auto lit = scene.propagate(Color::zero, Ray(v3s(0, -1.5, 0), v3s(0, 1, 0)), 3);
+		if (!(lit.r() > 0 && lit.g() > 0 && lit.b() > 0))
+			fail("area light did not scatter in fog without a dome");
+	}
+}
+
+void testWarmLights()
+{
+	const Color candle = Colorimetry::incandescent(2200);
+	const Color tungsten = Colorimetry::incandescent(2700);
+	const Color halogen = Colorimetry::incandescent(3200);
+	const Color day = Colorimetry::incandescent(6500);
+	if (!(candle.r() > candle.g() && candle.g() > candle.b() && candle.b() > 0))
+		fail("2200 K incandescent spectrum was not warm");
+	if (!(tungsten.b() > candle.b() && halogen.b() > tungsten.b() && day.b() > halogen.b()))
+		fail("hotter incandescent temperatures did not gain blue");
+	if (!(day.r() < tungsten.r()))
+		fail("6500 K stayed as red as household tungsten");
+
+	{
+		AreaLight lamp;
+		lamp.setColor(Color(1, 1, 1, 1));
+		lamp.setIntensity(1);
+		lamp.setSamples(1);
+		lamp.setComputeShadows(false);
+		lamp.setMinX(0);
+		lamp.setMaxX(0);
+		lamp.setMinY(0);
+		lamp.setMaxY(0);
+		lamp.setTemperature(2700);
+		Matrix44 place = Matrix44::identity44;
+		place.setOrigin(v3s(0, 2, 0));
+		lamp.setTransform(place);
+		const Ray down(v3s(0, 1, 0), v3s(0, -1, 0));
+		const auto lit = lamp.acummulationLight(down, hitAt(v3s(0, 0, 0), v3s(0, 1, 0)));
+		if (!(lit.r() > lit.g() && lit.g() > lit.b() && lit.b() > 0))
+			fail("2700 K area light did not warm a facing surface");
+	}
+
+	{
+		SpotLight spot;
+		spot.setColor(Color(1, 1, 1, 1));
+		spot.setIntensity(2);
+		spot.setComputeShadows(false);
+		spot.setTemperature(2700);
+		Matrix44 place = Matrix44::identity44;
+		place.setOrigin(v3s(0, 3, 0));
+		spot.setTransform(place);
+		spot.setOrientation(v3s(0, -1, 0));
+		spot.setCone(0.2, 0.4);
+		const Ray down(v3s(0, 1, 0), v3s(0, -1, 0));
+		const auto lit = spot.acummulationLight(down, hitAt(v3s(0, 0, 0), v3s(0, 1, 0)));
+		if (!(lit.r() > lit.g() && lit.g() > lit.b()))
+			fail("2700 K spot light did not warm the surface inside its cone");
+		const auto missed =
+			spot.acummulationLight(down, hitAt(v3s(4, 0, 0), v3s(0, 1, 0)));
+		if (missed.r() != 0 || missed.g() != 0 || missed.b() != 0)
+			fail("spot light lit a surface outside its cone");
+	}
+}
+
 int ShaderUnitTest::run()
 {
 	std::cout << "== shaders: color, reflection, GGX, white furnace, lights\n";
@@ -1411,6 +1640,9 @@ int ShaderUnitTest::run()
 	testPlaneHits();
 	testMeshInstances();
 	testGgxLighting();
+	testAreaLights();
+	testWarmLights();
+	testPhysicalAreaAndFog();
 
 	{
 		const Color a(1, 0, 0, 0);

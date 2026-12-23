@@ -23,6 +23,8 @@
 #include "Grid.h"
 #include "ImageProperties.h"
 #include "Mis.h"
+#include "PathRng.h"
+#include "PathTrace.h"
 #include "Subsurface.h"
 #include "PerfStats.h"
 #include "Pixel.h"
@@ -137,6 +139,11 @@ Status::code RenderProcess::execute()
 	if (m_mis && m_scene->dome())
 		m_scene->dome()->prepareSky();
 
+	PathRng::setEnabled(m_pathRng);
+	if (PathTrace::enabled())
+		PathTrace::beginFrame(m_properties->rx(), m_properties->ry(), m_samples,
+							  m_seed, m_pathRng);
+
 	m_filteredRgb.clear();
 	m_stochasticGuides.store(false, std::memory_order_relaxed);
 	m_contactBuffer.reserve(count);
@@ -197,6 +204,8 @@ Status::code RenderProcess::execute()
 	}
 	m_renderNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
 					 std::chrono::steady_clock::now() - begin).count();
+	if (PathTrace::enabled() && !PathTrace::writeFrame())
+		return Status::code::kError;
 	std::cout << "Render Process done, took: " << TimeUtils::decorateTime(start, 2);
 	return Status::code::kSuccess;
 }
@@ -242,6 +251,7 @@ Color RenderProcess::computeReflection(const Ray &ray, const Collision &col,
 	auto mirrorRay = MU::reflect(incoming, n);
 
 	auto sh = getShader(col);
+	PathRng::Scope branch(PathRng::kReflect);
 	mirrorRay += MU::getSolidSphereRand3(sh->getReflectionRadius());
 
 	auto reflexRay = Ray(col.position() + n.small(), mirrorRay, VisionType::kAll);
@@ -272,6 +282,7 @@ Color RenderProcess::computeGI(const Ray &ray, const Collision &col,
 		n = n.inverted();
 	}
 
+	PathRng::Scope branch(PathRng::kGi);
 	v3s dir;
 	if (weightDome)
 	{
@@ -354,6 +365,7 @@ Color RenderProcess::computeRefraction(const Ray &ray, const Collision &col,
 	}
 
 	auto sh = getShader(col);
+	PathRng::Scope branch(PathRng::kRefract);
 	dir += MU::getSolidSphereRand3(sh->getRefractionRadius());
 	if (dir.length() < scalar(1e-8))
 	{
@@ -378,6 +390,7 @@ Color RenderProcess::computeSubsurface(const Ray &ray, const Collision &col,
 									   unsigned int bounces)
 {
 	auto sh = getShader(col);
+	PathRng::Scope branch(PathRng::kSss);
 	auto n = col.normal().unit();
 	if (n.dot(ray.direction()) > 0.0)
 	{
@@ -416,6 +429,10 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 										   unsigned int bounces, v3s *shadingNormal,
 										   Color *shadingAlbedo, bool deferMiss)
 {
+	if (m_rayDepth >= bounces)
+	{
+		PathRng::setBounce(m_rayDepth - bounces);
+	}
 	m_scene->throwRay(ray, col);
 
 	// A ray that misses every surface takes its light from the dome (light
@@ -425,6 +442,8 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 	// afterwards; secondary rays keep this light sample.
 	if (!col.isValid())
 	{
+		if (PathTrace::enabled())
+			PathTrace::miss();
 		if (m_scene->domeComputeLight(ray, col))
 		{
 			return deferMiss ? col.color() : m_scene->propagate(col.color(), ray);
@@ -433,7 +452,14 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 		return Color::zero;
 	}
 
-	auto energy = shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo);
+	if (PathTrace::enabled())
+		PathTrace::hit(*m_scene, col);
+
+	Color energy;
+	if (const auto *area = dynamic_cast<const AreaLight *>(col.m_geo))
+		energy = area->radiance();
+	else
+		energy = shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo);
 	const auto &lights = m_scene->meshLights();
 	if (!lights.empty())
 		energy += lights.evaluate(ray, col).radiance;
@@ -447,7 +473,11 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 	if (shadingNormal)
 		*shadingNormal = col.normal();
 	if (sh->ggx())
+	{
+		if (PathTrace::enabled())
+			PathTrace::lobes(PathTrace::kGgxShader);
 		return shadeGgx(ray, col, *sh, bounces, shadingNormal, shadingAlbedo);
+	}
 
 	Collision ref = col;
 	Collision ref2 = col;
@@ -458,8 +488,12 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 
 	if (!m_mis)
 	{
+		PathRng::Scope lobes(PathRng::kLobes);
+		std::uint16_t flags = 0;
 		if (MU::getBoolRand(sh->getDiffuseCoeficent()) || bounces == 0)
 		{
+			flags |= PathTrace::kDiffuse;
+			PathRng::Scope direct(PathRng::kDirect);
 			retColor.add(baseColor * sh->getLumminance(ray, ref));
 		}
 
@@ -467,24 +501,31 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 		{
 			if (MU::getBoolRand(sh->getReflectionCoefficent()))
 			{
+				flags |= PathTrace::kReflect;
 				retColor.add(baseColor * computeReflection(ray, ref, bounces));
 			}
 
 			if (MU::getBoolRand(sh->getRefractionCoefficent()))
 			{
+				flags |= PathTrace::kRefract;
 				retColor.add(baseColor * computeRefraction(ray, ref, bounces));
 			}
 
 			if (MU::getBoolRand(sh->getSscCoefficent()))
 			{
+				flags |= PathTrace::kSubsurface;
 				retColor.add(baseColor * computeSubsurface(ray, ref2, bounces));
 			}
 
 			if (MU::getBoolRand(sh->getGiCoeficent()))
 			{
+				flags |= PathTrace::kGi;
 				retColor.add(baseColor * computeGI(ray, ref2, bounces, false));
 			}
 		}
+
+		if (PathTrace::enabled())
+			PathTrace::lobes(flags);
 
 		return retColor.value();
 	}
@@ -492,6 +533,7 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 	// Draw every lobe coin before tracing so the sun sample knows whether a
 	// BRDF sample shares this vertex. --no-mis keeps the old order, where a
 	// reflection can consume random numbers before the GI coin is drawn.
+	PathRng::Scope lobes(PathRng::kLobes);
 	const bool doDiffuse =
 		MU::getBoolRand(sh->getDiffuseCoeficent()) || bounces == 0;
 	// Include entry and exit after one indirect bounce. Bounding the depth
@@ -509,9 +551,21 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 		doSss = MU::getBoolRand(sh->getSscCoefficent());
 		doGI = MU::getBoolRand(sh->getGiCoeficent());
 	}
+	if (PathTrace::enabled())
+	{
+		std::uint16_t flags = 0;
+		if (doDiffuse) flags |= PathTrace::kDiffuse;
+		if (doReflect) flags |= PathTrace::kReflect;
+		if (doRefract) flags |= PathTrace::kRefract;
+		if (doSss) flags |= PathTrace::kSubsurface;
+		if (doGI) flags |= PathTrace::kGi;
+		if (split) flags |= PathTrace::kSplit;
+		PathTrace::lobes(flags);
+	}
 
 	if (doDiffuse)
 	{
+		PathRng::Scope direct(PathRng::kDirect);
 		auto lum = sh->getLumminance(ray, ref);
 		lum += domeNextEvent(ray, ref, doGI, sh->getGiColorMultiplier());
 		retColor.add(baseColor * lum);
@@ -658,6 +712,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 	if (guide)
 		*shadingAlbedo = Subsurface::guide(material, brdf.albedo(), col.m_geo->materialPosition(col.position()));
 
+	PathRng::Scope walk(PathRng::kWalk);
 	if (material.roughBoundary)
 	{
 		// A noisy exit estimate complements the smooth local proxy. The
@@ -734,9 +789,15 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 	{
 		const Ray next(brdf.rayOrigin(col.position()), *transmitted, VisionType::kOpaque);
 		Collision hit;
+		if (m_rayDepth >= bounces)
+			PathRng::setBounce(m_rayDepth - bounces + 1);
 		if (m_scene->throwRay(next, hit))
 		{
+			if (PathTrace::enabled())
+				PathTrace::hit(*m_scene, hit);
 			auto energy = bounces ? shadeHit(next, hit, bounces - 1) : Color::zero;
+			if (m_rayDepth >= bounces)
+				PathRng::setBounce(m_rayDepth - bounces);
 			if (!lights.empty())
 				energy += lights.evaluate(next, hit).radiance;
 			return m_scene->propagateHit(energy, next, hit);
@@ -770,13 +831,13 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 						 dome->sunDirection(), dome->sunSolidAngle());
 
 	// At the depth limit still sample direct environment light.
-	enum class Path { shadow, diffuse, specular, caustic };
+	enum class Path { shadow, sun, diffuse, specular, caustic };
 	auto trace = [&](const v3s &dir, Path path = Path::shadow) -> Color {
 		const auto e = brdf.evaluate(dir);
 		if (!(e.pdf > 0))
 			return Color::zero;
 
-		const bool continuation = bounces > 0 && path != Path::shadow;
+		const bool continuation = bounces > 0 && path != Path::shadow && path != Path::sun;
 		if (!continuation)
 			PERF_COUNT(kRayShadow);
 		else if (path == Path::specular)
@@ -789,24 +850,55 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		Collision hit;
 		if (m_scene->throwRay(next, hit))
 		{
-			if (path == Path::shadow)
+			if (path == Path::shadow || path == Path::sun)
+			{
+				if (PathTrace::enabled())
+					PathTrace::visibility(path == Path::sun ? PathTrace::kSun : PathTrace::kSky, true);
 				return Color::zero;
+			}
+			if (const auto *area = dynamic_cast<const AreaLight *>(hit.m_geo))
+			{
+				const scalar pdfL = area->pdfSa(origin, hit.position());
+				const scalar weight = m_mis && pdfL > 0 ? e.pdf / (e.pdf + pdfL) : 0;
+				return m_scene->propagateHit(area->radiance() * weight, next, hit) *
+					   e.projected / e.pdf;
+			}
+			if (PathTrace::enabled())
+			{
+				if (m_rayDepth >= bounces)
+					PathRng::setBounce(m_rayDepth - bounces + 1);
+				PathTrace::hit(*m_scene, hit);
+				if (m_rayDepth >= bounces)
+					PathRng::setBounce(m_rayDepth - bounces);
+			}
 			// The cone estimator integrates only paths whose first hit is the
 			// chosen glass. Blockers retain their full BRDF weight.
 			const bool onGlass = target && hit.m_geo == target;
 			if (path == Path::caustic && !onGlass)
 				return Color::zero;
 			const scalar density = e.pdf + (onGlass ? cone.pdf(dir) + manifold.pdf(dir) : 0);
-			auto energy = continuation ? shadeHit(next, hit, bounces - 1) : Color::zero;
+			Color energy = Color::zero;
+			if (continuation)
+			{
+				if (m_rayDepth >= bounces)
+					PathRng::setBounce(m_rayDepth - bounces + 1);
+				energy = shadeHit(next, hit, bounces - 1);
+				if (m_rayDepth >= bounces)
+					PathRng::setBounce(m_rayDepth - bounces);
+			}
 			if (!lights.empty())
 			{
 				// Only emitted light competes with an area sample. Reflected
 				// radiance and in-scattering keep the full continuation weight.
 				const auto le = lights.evaluate(next, hit);
-				energy += le.radiance * (m_mis ? density / (density + le.pdf) : 1);
+				energy += le.radiance * (m_mis ? density / (density + m_meshLightSamples * le.pdf) : 1);
 			}
 			return m_scene->propagateHit(energy, next, hit) * e.projected / density;
 		}
+		if ((path == Path::shadow || path == Path::sun) && PathTrace::enabled())
+			PathTrace::visibility(path == Path::sun ? PathTrace::kSun : PathTrace::kSky, false);
+		if (continuation && PathTrace::enabled())
+			PathTrace::miss();
 		if (!dome || path == Path::caustic)
 			return Color::zero;
 
@@ -819,9 +911,14 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		return m_scene->propagate(le, next) * e.projected / (e.pdf + lightPdf);
 	};
 
-	if (m_mis && !lights.empty())
+	// One point per equal-area stratum. The mixture has N times the
+	// uniform area PDF, including when the BSDF hits the emitter first.
+	const unsigned count = m_mis && !lights.empty() ? m_meshLightSamples : 0;
+	for (unsigned i = 0; i < count; ++i)
 	{
-		const auto point = lights.sample(origin);
+		PathRng::Scope meshBranch(PathRng::kMeshLight);
+		PathRng::setWalk(i);
+		const auto point = lights.sample(origin, i, count);
 		if (point.mesh)
 		{
 			const Ray shadow(origin, point.direction, VisionType::kOpaque);
@@ -831,13 +928,16 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 				PERF_COUNT(kRayShadow);
 				Collision hit;
 				// A nearer triangle of the same mesh can hide the sample.
-				if (m_scene->throwRay(shadow, hit) && hit.m_geo == point.mesh &&
-					hit.m_primitiveId == point.triangle)
+				const bool lit = m_scene->throwRay(shadow, hit) && hit.m_geo == point.mesh &&
+					hit.m_primitiveId == point.triangle;
+				if (PathTrace::enabled())
+					PathTrace::visibility(PathTrace::kMesh, !lit);
+				if (lit)
 				{
 					const auto le = lights.evaluate(shadow, hit);
 					const auto distance = (hit.position() - origin).length();
 					result.add(m_scene->attenuate(le.radiance, shadow, distance) *
-							   e.projected / (le.pdf + e.pdf));
+							   e.projected / (count * le.pdf + e.pdf));
 				}
 			}
 		}
@@ -845,22 +945,33 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 	if (m_mis && dome)
 	{
 		if (dome->hasSun() && n.dot(dome->sunDirection()) > 0)
-			result.add(trace(sampleDome(*dome, n, true)));
-		result.add(trace(sampleDome(*dome, n, false)));
+		{
+			PathRng::Scope sunBranch(PathRng::kSun);
+			result.add(trace(sampleDome(*dome, n, true), Path::sun));
+		}
+		{
+			PathRng::Scope skyBranch(PathRng::kSky);
+			result.add(trace(sampleDome(*dome, n, false)));
+		}
 	}
 	if (target)
 	{
+		PathRng::Scope causticBranch(PathRng::kCaustic);
 		const scalar u = MU::getRand();
 		result.add(trace(cone.sample(u, MU::getRand()), Path::caustic));
 	}
 	if (solveSun)
 	{
+		PathRng::Scope manifoldBranch(PathRng::kManifold);
 		const auto light = sampleDome(*dome, n, true);
 		v3s dir;
 		if (manifold.solve(light, MU::getRand(), dir))
 			result.add(trace(dir, Path::caustic));
 	}
+	PathRng::Scope ggxBranch(PathRng::kGgx);
 	const auto sample = transmitted ? GgxBrdf::Sample{*transmitted, true} : brdf.sample();
+	if (PathTrace::enabled())
+		PathTrace::ggx(sample.specular);
 	result.add(trace(sample.direction, sample.specular ? Path::specular : Path::diffuse));
 	return result.value();
 }
@@ -906,6 +1017,7 @@ Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
 		return Color::zero;
 	}
 
+	PathRng::Scope branch(sunStrategy ? PathRng::kSun : PathRng::kSky);
 	const v3s dir = sampleDome(*dome, normal, sunStrategy);
 	const scalar cosTheta = normal.dot(dir);
 	if (!(cosTheta > scalar(0.0)))
@@ -916,7 +1028,10 @@ Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
 	const Ray shadow(origin, dir, VisionType::kOpaque);
 	Collision blocked;
 	PERF_COUNT(kRayShadow);
-	if (m_scene->throwRay(shadow, blocked) == 1)
+	const bool occluded = m_scene->throwRay(shadow, blocked) == 1;
+	if (PathTrace::enabled())
+		PathTrace::visibility(sunStrategy ? PathTrace::kSun : PathTrace::kSky, occluded);
+	if (occluded)
 	{
 		return Color::zero;
 	}
@@ -986,7 +1101,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 		v3s normalSum(0, 0, 0);
 		const v2s hitCoordinates((id / width) / scalar(height), (id % width) / scalar(width));
 
-		if (m_seeded && !m_stableSamples)
+		if (m_seeded && !m_stableSamples && !m_pathRng)
 		{
 			MU::seedRand(m_seed, id);
 		}
@@ -998,9 +1113,17 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 		{
 			// Keep variable path lengths from shifting subsequent lens,
 			// sky and BSDF draws. Reuse the same streams across poses.
-			if (m_stableSamples)
+			if (m_pathRng || PathTrace::enabled())
+			{
+				PathRng::beginSample(m_seed, id, s);
+				PathTrace::beginSample(id, s);
+			}
+			if (m_stableSamples && !m_pathRng)
 				MU::seedRand(m_seed, (std::uint64_t(s) << 32) | id);
-			const auto ray = camera.ray(hitCoordinates, sampler);
+			const auto ray = [&] {
+				PathRng::Scope cameraBranch(PathRng::kCamera);
+				return camera.ray(hitCoordinates, sampler);
+			}();
 			// What this pixel sees: the traced color, or the visible dome
 			// when the ray misses. The dome sample stays unclamped.
 			auto seen = [&](const Ray &in, bool guides) {
@@ -1051,7 +1174,14 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			if (camera.glow() > scalar(0.0))
 			{
 				PERF_COUNT(kRayGlow);
+				PathRng::Scope glowBranch(PathRng::kGlow);
 				localColor += seen(camera.glowRay(ray), false) * camera.glow();
+			}
+
+			if (m_pathRng || PathTrace::enabled())
+			{
+				PathTrace::endSample();
+				PathRng::endSample();
 			}
 
 			radiance.add(localColor * weight);
@@ -1277,6 +1407,8 @@ void RenderProcess::setMis(bool mis)
 {
 	m_mis = mis;
 	applyMisFlag();
+	if (m_scene != nullptr)
+		m_scene->setLightMis(m_mis);
 }
 
 void RenderProcess::applyMisFlag()
@@ -1291,5 +1423,7 @@ void RenderProcess::setScene(Scene *scene)
 {
 	m_scene = scene;
 	applyMisFlag();
+	if (m_scene != nullptr)
+		m_scene->setLightMis(m_mis);
 }
 } // namespace vxCompute

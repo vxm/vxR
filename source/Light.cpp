@@ -1,9 +1,14 @@
 #include "Light.h"
+#include "Colorimetry.h"
 #include "CompensatedSum.h"
 #include "Ggx.h"
 #include "LightShader.h"
+#include "PathRng.h"
+#include "PathTrace.h"
 #include "PerfStats.h"
 #include "Scene.h"
+#include <algorithm>
+#include <cmath>
 
 using namespace vxCore;
 
@@ -53,7 +58,10 @@ bool Light::reachesLightSource(const Ray &ray) const
 {
 	Collision col;
 	PERF_COUNT(kRayShadow);
-	return m_scene->throwRay(ray, col) != 1;
+	const bool visible = m_scene->throwRay(ray, col) != 1;
+	if (vxCompute::PathTrace::enabled())
+		vxCompute::PathTrace::visibility(vxCompute::PathTrace::kLight, !visible);
+	return visible;
 }
 
 Color Light::directSample(const Collision &hit, const GgxBrdf &brdf,
@@ -72,7 +80,7 @@ Color Light::directSample(const Collision &hit, const GgxBrdf &brdf,
 			(directional || (blocker.position() - hit.position()).dot(dir) < toLight.length()))
 			return Color::zero;
 	}
-	return incident(m_scene, m_color * brdf.evaluate(dir).projected * m_intensity,
+	return incident(m_scene, emitted() * brdf.evaluate(dir).projected * m_intensity,
 					hit, toLight, directional);
 }
 
@@ -98,6 +106,22 @@ void Light::set(scalar intensity, const v3s &color)
 }
 
 void Light::setIntensity(scalar intensity) { m_intensity = intensity; }
+
+void Light::setTemperature(scalar kelvin)
+{
+	if (!(kelvin > 0) || !std::isfinite(kelvin))
+		throw std::invalid_argument("temperature requires a finite positive kelvin value");
+	m_kelvin = kelvin;
+	m_temperature = Colorimetry::incandescent(kelvin);
+}
+
+bool Light::sampleConnection(const v3s &from, v3s &toLight, Color &Le, scalar &pdf) const
+{
+	toLight = (m_position + m_transform.origin()) - from;
+	Le = radiance();
+	pdf = 0;
+	return toLight.length() > 0;
+}
 
 v3s Light::position() const { return m_position; }
 
@@ -222,7 +246,7 @@ Color PointLight::acummulationLight(const Ray &, const Collision &collision,
 		// light with castShadows false contributed nothing.
 		if (!m_castShadows || reachesLightSource(ff))
 		{
-			ret = incident(m_scene, color().gained(lumm), collision, p.inverted());
+			ret = incident(m_scene, emitted().gained(lumm), collision, p.inverted());
 		}
 	}
 
@@ -260,7 +284,7 @@ int SphereLight::throwRay(const Ray &ray, Collision &col) const
 	if (incidence < atan(m_radius) / v2.length())
 	{
 		col.setPosition(p);
-		col.setColor(m_color);
+		col.setColor(emitted());
 	}
 	else
 	{
@@ -283,7 +307,7 @@ Color SphereLight::acummulationLight(const Ray &, const Collision &collision,
 	auto sphr = MU::getHollowSphereRand(m_radius);
 
 	v3s pointLightPosition = sphr + (m_position + m_transform.origin());
-	Color c = m_color;
+	Color c = emitted();
 	scalar i = m_intensity;
 
 	const auto &cp = collision.position();
@@ -350,7 +374,7 @@ Color SunLight::acummulationLight(const Ray &, const Collision &col,
 	auto sphr = MU::getSolidSphereRand(m_sunRadius * m_radiusMultiplier);
 
 	v3s pointLightPosition = sphr + (m_position + m_transform.origin());
-	Color c = m_color;
+	Color c = emitted();
 	scalar i = m_intensity;
 
 	const auto &cp = col.position();
@@ -465,7 +489,7 @@ Color DirectLight::acummulationLight(const Ray &, const Collision &collision,
 		if (!m_castShadows ||
 			(PERF_COUNT(kRayShadow), !(m_scene->throwRay(ff, col) == 1)))
 		{
-			ret = incident(m_scene, color().gained(lumm), collision, m_orientation.inverted(), true);
+			ret = incident(m_scene, emitted().gained(lumm), collision, m_orientation.inverted(), true);
 		}
 	}
 
@@ -558,9 +582,9 @@ Color AmbientLight::acummulationLight(const Ray &, const Collision &hit,
 		const auto e = brdf->evaluate(dir);
 		if (!(e.pdf > 0))
 			return Color::zero;
-		return incident(m_scene, m_color * e.projected * (m_intensity / e.pdf), hit, dir, true);
+		return incident(m_scene, emitted() * e.projected * (m_intensity / e.pdf), hit, dir, true);
 	}
-	return m_color * m_intensity;
+	return emitted() * m_intensity;
 }
 
 scalar AreaLight::minY() const { return m_minY; }
@@ -581,6 +605,95 @@ void AreaLight::setNormal(const v3s &normal) { m_normal = normal; }
 
 AreaLight::AreaLight() : m_sampler(8) {}
 
+scalar AreaLight::worldArea() const
+{
+	const v3s u = m_transform.transformVector(v3s(m_maxX - m_minX, 0, 0));
+	const v3s v = m_transform.transformVector(v3s(0, 0, m_maxY - m_minY));
+	return u.cross(v).length();
+}
+
+v3s AreaLight::worldNormal() const
+{
+	return m_transform.transformNormal(m_normal);
+}
+
+v3s AreaLight::samplePoint() const
+{
+	const auto u = MU::getRand(m_maxX - m_minX) + m_minX;
+	const auto v = MU::getRand(m_maxY - m_minY) + m_minY;
+	return m_transform.transformPoint(v3s(u, 0.0, v));
+}
+
+scalar AreaLight::pdfSa(const v3s &from, const v3s &onLight) const
+{
+	const v3s toLight = onLight - from;
+	const scalar r2 = toLight.dot(toLight);
+	const scalar area = worldArea();
+	const scalar cosine = std::abs(worldNormal().dot(toLight.unit()));
+	if (!(r2 > 0) || !(area > 0) || !(cosine > 0))
+		return 0;
+	return r2 / (cosine * area);
+}
+
+bool AreaLight::sampleConnection(const v3s &from, v3s &toLight, Color &Le, scalar &pdf) const
+{
+	const v3s sample = samplePoint();
+	toLight = sample - from;
+	Le = radiance();
+	pdf = pdfSa(from, sample);
+	return pdf > 0 && toLight.length() > 0;
+}
+
+void AreaLight::updateBoundingBox()
+{
+	m_bb->clear();
+	for (scalar x : {m_minX, m_maxX})
+		for (scalar z : {m_minY, m_maxY})
+			m_bb->extend(m_transform.transformPoint(v3s(x, 0, z)));
+}
+
+bool AreaLight::throwRay(const Ray &ray) const
+{
+	Collision col;
+	return throwRay(ray, col) == 1;
+}
+
+int AreaLight::throwRay(const Ray &ray, Collision &col) const
+{
+	const Matrix44 inverse = m_transform.inverse();
+	const v3s origin = inverse.transformPoint(ray.origin());
+	const v3s direction = inverse.transformVector(ray.direction());
+	if (std::abs(direction.y()) < scalar(1e-12))
+	{
+		col.setValid(false);
+		return 0;
+	}
+	const scalar t = -origin.y() / direction.y();
+	if (!(t > 0) || !std::isfinite(t))
+	{
+		col.setValid(false);
+		return 0;
+	}
+	const v3s local = origin + direction * t;
+	if (local.x() < m_minX || local.x() > m_maxX || local.z() < m_minY || local.z() > m_maxY)
+	{
+		col.setValid(false);
+		return 0;
+	}
+	const v3s world = m_transform.transformPoint(local);
+	col.setPosition(world);
+	col.setNormal(worldNormal());
+	col.setColor(radiance());
+	col.setValid(true);
+	return 1;
+}
+
+bool AreaLight::hasCollision(const Ray &ray) const
+{
+	Collision col;
+	return throwRay(ray, col) == 1;
+}
+
 Color AreaLight::acummulationLight(const Ray &, const Collision &collision,
 									 const GgxBrdf *brdf) const
 {
@@ -589,29 +702,64 @@ Color AreaLight::acummulationLight(const Ray &, const Collision &collision,
 	const auto &&cPnt = collision.position();
 
 	const auto littleNormal = collision.normal().small();
+	const scalar spanX = m_maxX - m_minX;
+	const scalar spanY = m_maxY - m_minY;
+	const scalar area = worldArea();
+	const v3s nLight = worldNormal();
 
 	for (auto x = 0u; x < m_samples; x++)
 	{
-		auto u = MU::getRand(brdf ? m_maxX - m_minX : m_maxX) + m_minX;
-		auto v = MU::getRand(brdf ? m_maxY - m_minY : m_maxY) + m_minY;
-
-		const auto &&orientation = m_transform.origin() - cPnt + v3s(u, 0.0, v);
+		const auto u = MU::getRand(spanX) + m_minX;
+		const auto v = MU::getRand(spanY) + m_minY;
+		// Local rectangle is the XZ plane; minY/maxY are the Z extents.
+		const v3s sample = m_transform.transformPoint(v3s(u, 0.0, v));
+		const v3s orientation = sample - cPnt;
 		if (brdf)
 		{
-			sum.add(directSample(collision, *brdf, orientation));
+			const scalar r2 = orientation.dot(orientation);
+			const auto dir = orientation.unit();
+			const scalar cosine = std::abs(nLight.dot(dir));
+			if (!(r2 > 0) || !(cosine > 0))
+				continue;
+			if (!(area > 0))
+			{
+				sum.add(directSample(collision, *brdf, orientation));
+				continue;
+			}
+			const auto e = brdf->evaluate(dir);
+			if (!(e.pdf > 0) || !(brdf->normal().dot(orientation) > 0))
+				continue;
+			if (m_castShadows)
+			{
+				const Ray shadow(brdf->rayOrigin(cPnt), dir, VisionType::kOpaque);
+				Collision blocker;
+				PERF_COUNT(kRayShadow);
+				if (m_scene->throwRay(shadow, blocker) &&
+					(blocker.position() - cPnt).dot(dir) < orientation.length())
+					continue;
+			}
+			const scalar pdf = r2 / (cosine * area);
+			const scalar weight = (m_scene && m_scene->lightMis())
+				? pdf / (pdf + e.pdf) : 1;
+			sum.add(incident(m_scene,
+							 radiance() * e.projected * (cosine * area / r2) * weight,
+							 collision, orientation));
 			continue;
 		}
 		if (collision.normal().follows(orientation.inverted()))
 		{
-			const Ray ff(cPnt + littleNormal, orientation);
+			Ray ff(cPnt + littleNormal, orientation);
+			ff.setLength(orientation.length());
 			Collision col;
+			const auto dir = orientation.unit();
 			const bool blocked =
 				m_castShadows &&
-				(PERF_COUNT(kRayShadow), m_scene->throwRay(ff, col) == 1);
+				(PERF_COUNT(kRayShadow), m_scene->throwRay(ff, col) == 1) &&
+				(col.position() - cPnt).dot(dir) < orientation.length();
 			if (!blocked)
 			{
 				auto ratio = lightRatio(f, orientation);
-				const auto energy = color().gained(m_intensity * (ratio * ratio * ratio));
+				const auto energy = emitted().gained(m_intensity * (ratio * ratio * ratio));
 				sum.add(incident(m_scene, energy, collision, orientation));
 			}
 		}
@@ -624,15 +772,82 @@ scalar AreaLight::minX() const { return m_minX; }
 
 void AreaLight::setMinX(const scalar &minX) { m_minX = minX; }
 
-v3s vxCore::SpotLight::getLightRay(const v3s &) const { return v3s::zero; }
-
-scalar vxCore::SpotLight::lightRatio(const Ray &, const v3s &) const
+void SpotLight::setCone(scalar innerRadians, scalar outerRadians)
 {
-	return 0.0;
+	if (!(innerRadians >= 0 && outerRadians >= innerRadians) ||
+		!std::isfinite(innerRadians) || !std::isfinite(outerRadians))
+		throw std::invalid_argument("spot cone requires 0 <= minAngle <= maxAngle");
+	m_minAngle = innerRadians;
+	m_maxAngle = outerRadians;
 }
 
-Color vxCore::SpotLight::acummulationLight(const Ray &, const Collision &,
-									 const GgxBrdf *) const
+scalar SpotLight::coneWeight(const v3s &fromLight) const
 {
-	return Color::zero;
+	const scalar c = m_orientation.unit().dot(fromLight.unit());
+	const scalar outer = std::cos(m_maxAngle);
+	const scalar inner = std::cos(m_minAngle);
+	if (!(c > outer))
+		return 0;
+	if (c >= inner || !(inner > outer))
+		return 1;
+	const scalar t = (c - outer) / (inner - outer);
+	return t * t * (3 - 2 * t);
+}
+
+v3s vxCore::SpotLight::getLightRay(const v3s &position) const
+{
+	return (m_position + m_transform.origin()) - position;
+}
+
+scalar vxCore::SpotLight::lightRatio(const Ray &ray, const v3s &lightDirection) const
+{
+	return Light::lightRatio(ray, lightDirection);
+}
+
+bool SpotLight::sampleConnection(const v3s &from, v3s &toLight, Color &Le, scalar &pdf) const
+{
+	if (!Light::sampleConnection(from, toLight, Le, pdf))
+		return false;
+	const scalar cone = coneWeight(toLight.inverted());
+	if (!(cone > 0))
+		return false;
+	Le = Le.gained(cone);
+	return true;
+}
+
+bool DirectLight::sampleConnection(const v3s &, v3s &toLight, Color &Le, scalar &pdf) const
+{
+	toLight = m_orientation.inverted();
+	Le = radiance();
+	pdf = 0;
+	return toLight.length() > 0;
+}
+
+bool SunLight::sampleConnection(const v3s &from, v3s &toLight, Color &Le, scalar &pdf) const
+{
+	return Light::sampleConnection(from, toLight, Le, pdf);
+}
+
+Color vxCore::SpotLight::acummulationLight(const Ray &, const Collision &collision,
+									 const GgxBrdf *brdf) const
+{
+	const v3s lightPos = m_position + m_transform.origin();
+	const v3s toLight = lightPos - collision.position();
+	const scalar cone = coneWeight(toLight.inverted());
+	if (!(cone > 0))
+		return Color::zero;
+	if (brdf)
+		return directSample(collision, *brdf, toLight).gained(cone);
+
+	if (!collision.normal().follows(toLight.inverted()))
+		return Color::zero;
+
+	Ray ff(collision.position() + collision.normal().small(), toLight, VisionType::kOpaque);
+	ff.setLength(toLight.length());
+	if (m_castShadows && !reachesLightSource(ff))
+		return Color::zero;
+
+	const Ray f(collision.position(), collision.normal());
+	const scalar lumm = m_intensity * lightRatio(f, toLight) * cone;
+	return incident(m_scene, emitted().gained(lumm), collision, toLight);
 }

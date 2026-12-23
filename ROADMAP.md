@@ -13,13 +13,13 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, checks on volume fields, maps and textured meshes | Mid-image recovery and tracking every external dependency, including HDRIs |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | Camera and transforms | Camera and mesh matrices, thin lens, planar focus, resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, blur calibration, optical vignetting and lens profiles |
-| Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation, [emitting PLY surfaces with area sampling](README.md#incandescent-garden) | Full-resolution sky distribution, instanced emitters and direct mesh lighting in fog |
+| Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation, [stratified mesh sampling and luminous solids](README.md#incandescent-garden), physical rectangular area lights, incandescent temperature, working spot lights | Full-resolution sky distribution, instanced emitters and direct mesh lighting in fog |
 | GGX | Visible normals, anisotropy, optional multiple scattering, measured copper, bronze and gold Fresnel | Standalone rough glass, mesh UV tangents and anisotropic multiple-scattering compensation |
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grid shells, studs and cylinders | Vertex colors, displacement, subdivision, mesh bevels and contact shading |
 | [Texture mapping](README.md#uv-texture-mapping) | PLY UVs, analytic UVs, albedo and roughness maps, linear mipmaps and [anisotropic filtering](README.md#texture-filtering) for primary hits | Tangent-space normals, mirrored seams, triplanar mapping and secondary-ray footprints |
-| Solid voxel scenes | Triangle voxelization, [sealed interior fill and ellipsoid cuts](README.md#carving-the-voxel-tiger), Mandelbrot sections, palette colors, column fill and occupancy skipping | Filter unresolved detail and compare solid grids with the source mesh at multiple distances |
+| Solid voxel scenes | Triangle voxelization, [sealed interior fill and ellipsoid cuts](README.md#carving-the-voxel-tiger), Mandelbrot sections, [per-cell tint and face patterns](README.md#celadon-blocks-and-the-gold-raven), column fill and occupancy skipping | Filter unresolved detail and compare solid grids with the source mesh at multiple distances |
 | [Geometry instancing](#geometry-instancing) | Shared PLY meshes, per-placement transforms and material overrides, 30,000 pebbles and three lamps rendered in the 4K Garden | Scatter masks, motion tests, Blender collection instances and large foliage populations |
-| [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and bounded multiple scattering under HDR light](README.md#volumetric-fog) | Sparse traversal, interpolation, additional light types and convergence studies |
+| [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and bounded multiple scattering under HDR light](README.md#volumetric-fog), plus direct in-scattering from explicit lights | Sparse traversal, interpolation, mesh-emitter fog lighting and convergence studies |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
 | Denoising and color | OIDN surface and subsurface guides, [temporal reprojection](README.md#temporal-denoising) for camera dollies through static scenes, filmic display and sRGB | Moving objects, reflected and refracted motion, exposure controls and selectable view transforms |
 | Sampling | Worker scheduling, mesh BVH cache, stable per-sample streams, adaptive sampling with highlight detection and roulette inside scattering solids | Rare indirect paths missed by the pilot, general path roulette and firefly bias tests |
@@ -93,6 +93,8 @@ Parsing the individual scene nodes took the most time at 30,000 placements. The 
 
 **Carved interiors.** [Four tiger studies](README.md#carving-the-voxel-tiger) share the 84³ grid and the wide 4K camera for the sun visibility check. The original shell blocked its own light at 14.90% of sun-facing points, the ochre cuts at 16.48%, the raven opening at 19.51% and the winged figure at 19.91%. The last two share the same 13,159 cells. Each sculpture conceals different parts of the opening. All four shapes have 694 cells touching the bottom layer and no detached cells. The comparison images are 960 × 540 close-ups.
 
+**Celadon and gold.** The [deeper raven](README.md#celadon-blocks-and-the-gold-raven) keeps a level seat and a narrower skylight at 84³, 128³, 168³ and 224³. The 224³ close-up has 97,492 connected blocks. Of 106,984 camera-visible samples on the raven sculpture, 43,610 (40.76%) could see the center of the sun. The original 84³ opening admitted direct sun at 79.91%. In the 4K close-up, the plain and painted 224³ grids both blocked 537,825 of 2,580,269 sun-facing points (20.84%). The camera differs from the wide study above. Tint and the three circle patterns are evaluated at the hit, keeping one byte per voxel. Next check thin ring stability in motion and under minification.
+
 **Next.** Check contact shadows and reflections during a dolly. Measure curvature error under nonuniform scaling. Explore scatter masks painted in world space, density controlled by a grid, and larger populations of leaves or grass. Investigate Blender collection instances.
 
 ## Scene and camera transforms
@@ -107,11 +109,36 @@ Axis-aligned and free planes now share the same intersection check for visible h
 
 ## Lighting, materials and image quality
 
+### Area lights, spots and incandescent temperature
+
+`vxAreaLight` now uses the full node matrix. Samples are taken on the local XZ rectangle and transformed into the world, so rotation and scale move the panel. GGX illumination uses the rectangle area, the emitter cosine and inverse-square falloff. The light is hittable, and default MIS mixes the area sample with a BRDF ray that strikes the panel. `--no-mis` keeps the area sample alone.
+
+Optional `temperature` on analytic lights integrates Planck radiance times a visible-range tungsten emissivity against the CIE 1931 observer, then normalizes luminance. Intensity stays independent of kelvin. `vxSpotLight` now lights surfaces inside a cone with optional inner and outer angles in degrees.
+
+The [4K area tests](images/advance/area_small.jpg) compare a small 3200 K panel with a large panel of similar power. The small source keeps a compact highlight; the large source spreads the reflection and softens the terminator.
+
+The painted Garden warmth stills at frame 88 add unused meshes and 143 instances, then light the set with incandescent sources. [Dim 2200 K](images/warmth/dim.0088.jpg), [strong 2700 K](images/warmth/strong.0088.jpg), [3200 K halogen](images/warmth/halogen.0088.jpg), [mixed warm and cool panels](images/warmth/mixed.0088.jpg) and [warm spots](images/warmth/spots.0088.jpg) are 3840 × 2160 at 64 samples. The dim frame stays candle-warm and dark; the spot frame throws a hotter pool across the rabbit, bust and foreground cups.
+
 ### Incandescent Garden
 
 The [bunny-only study](README.md#incandescent-garden) uses the transformed rabbit triangles as the sole source. It traced 1,592,524,800 camera rays at 3840 × 2160 and 192 samples per pixel with 16 workers. The run took 28 min 38 s, including output and some overlap with smaller tests. The renderer recorded zero dome lookups. The unfiltered RGB64 master and linear EXR both passed finite-value checks. With emission removed, all raw channels in a 320 × 180 control were zero.
 
 The [panel test](tools/check_mesh_emission.py) covers one-sided visibility, area weighting, attenuation, occlusion and reproducibility. On its nearly uniform receiver, the sampled-light estimator had 8.73% of the red-channel spatial variance of the material-only estimate at 128 samples. Their mean red values were 0.63677 and 0.64081. This is a local test of the estimator. The full Garden includes different materials, curved surfaces and glass.
+
+**Luminous solids.** A constant surface source plus [integrated interior emission](README.md#a-luminous-interior) removes angular extinction at the silhouette. A diffuse exit layer averages 128 interior chords per triangle. Repairing three underside caps on a generated copy reduced missed exits from 233 to zero over 8,917,504 rays on the repaired bunny. The dark control still produced zero in every channel. On the panel test, four stratified area samples reduced variance to 2.02% of the material-only result with a mean red value of 0.63638. Check true internal scattering and transmission through rough dielectrics separately.
+
+**Path depth.** Matched 4K renders at 192 samples per pixel, four area samples per GGX hit and seed 271828 gave the following changes in [unfiltered RGB64 luminance](tools/compare_incandescent.py). Each comparison holds the source and camera fixed. Render jobs shared the machine. The windows include nearby objects and sample noise.
+
+| Depth change | Entire frame | Glass center | Bunny body | Foreground tiger |
+| --- | ---: | ---: | ---: | ---: |
+| [4 to 8](scenes/garden/instances.html?study=depth) | +1.23% | +9.51% | +0.022% | +5.81% |
+| [8 to 12](scenes/garden/instances.html?study=deep) | +0.078% | +0.56% | +0.00057% | +0.43% |
+
+Use eight bounces for the angular studies. In a separate 640 × 360 preview at 48 samples per pixel and depth eight, a passive white card outside the left frame edge raised the tiger window's mean from 0.000170 to 0.001086, still very dark at the original exposure.
+
+**Directional emission.** The [angular studies](README.md#directional-emission) preserve RGB power per patch while changing the distribution over directions. The first uses an adjustable cosine-squared profile. The second integrates two Planck spectra through an absorbing and emitting grey layer. The panel tests include smooth normals, the shading horizon, illumination of another object and an independent angular integration. A future radiometric mode could use calibrated emission units, measured directional emissivity and wavelength-dependent transport. The present temperatures set the directional color change in an RGB renderer.
+
+At 4K, 192 samples per pixel and depth eight, the [thermal layer](scenes/garden/instances.html?study=thermal) raised mean raw luminance in the bunny body window by 28.65% and in the central glass by 3.45% against the same interior emitter with uniform angular radiance. The cosine-squared version raised them by 36.44% and 3.87%. The thermal version kept a warmer outline at reduced exposure. These camera measurements depend on direction even when total emitted power is fixed.
 
 ### 1. Multiple importance sampling (MIS) for dome + sun + BRDF
 
@@ -174,7 +201,9 @@ OIDN uses first-hit albedo and world normals, with optional subsurface guides. T
 
 [Garden Harvest](README.md#garden-harvest-atmosphere-study) now compares clear air, homogeneous absorption, a 42×56×16 density field, distant mist and a 64×64×40 ground bank. The camera, HDR light, materials and leaf occluders are held fixed. Analytical tests check Beer–Lambert transmission, finite shadow lengths, grid crossings, inverse optical depth, phase normalization and the mean scattering cosine. Seeded renders test worker consistency.
 
-[Garden Antiquities](README.md#garden-antiquities-multiple-scattering) compares one and eight scattering orders under the same HDR dome. The renderer accepts 1–16 orders and uses roulette for continuation. The cap can darken optically thick fog. [Volume tests](tools/test_fog.py) include a uniform-sky check. Explicit lights receive attenuation but do not yet light the medium directly.
+[Garden Antiquities](README.md#garden-antiquities-multiple-scattering) compares one and eight scattering orders under the same HDR dome. The renderer accepts 1–16 orders and uses roulette for continuation. The cap can darken optically thick fog. [Volume tests](tools/test_fog.py) include a uniform-sky check. Explicit lights now scatter in the medium as well as attenuating along shadow connections. Area lights use the same geometry term as surface lighting; point and spot lights use inverse-square falloff; directional lights keep a constant incident radiance. The [4K fog tests](images/advance/fog_area.jpg) show a warm area source filling a volume with no dome, and a [spot beam](images/advance/fog_spot.jpg) cutting through the same kind of haze. The [Garden spots-and-fog still](images/warmth/spots_fog.0088.jpg) lights frame 88 from the sides with weaker 2700 K and 2200 K spots through a taller, denser mist.
+
+[Garden ground mist](README.md#ground-mist-in-the-garden) compares a 0.34-unit bank with 0.135-unit ribbons under a fixed camera. The denser field more than doubles vertical optical depth over 29.5% of the shared footprint. The area transmitting more than 95% of vertical light also grows from 5.4% to 43.1%. These figures integrate extinction through each grid column and weight by floor area. Camera rays cross the layer at a shallower angle and also receive scattered light.
 
 - **Measure scaling.** A dense 512³ binary64 density field needs 1 GiB. Compare sparse bricks and empty-space skipping against dense traversal. Measure memory, cells visited, wall time and raw RGB64 agreement. Evaluate density interpolation separately.
 - **Extend transport.** Test explicit lights, medium boundaries around solids and multiple scattering against high-sample slab references. Measure variance over seeds. Include the perforated-grid shadow study and measure changes in contrast and integrated radiance.

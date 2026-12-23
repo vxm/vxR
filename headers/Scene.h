@@ -1,6 +1,7 @@
 #ifndef VXSCENEMC
 #define VXSCENEMC
 
+#include <cstdint>
 #include <future>
 #include <math.h>
 #include <memory>
@@ -37,6 +38,7 @@ class PointLight;
 class SphereLight;
 class DirectLight;
 class AmbientLight;
+class SpotLight;
 class Cylinder;
 
 class Scene : public std::enable_shared_from_this<Scene> {
@@ -54,12 +56,14 @@ protected:
   std::vector<SunLightHandle> m_sunLights;
   std::vector<DirectLightHandle> m_directLights;
   std::vector<AmbientLightHandle> m_ambientLights;
+  std::vector<SpotLightHandle> m_spotLights;
 
   std::vector<GeometryHandle> m_geometries;
   std::vector<std::shared_ptr<TriangleMesh>> m_triangleMeshes;
   std::vector<std::shared_ptr<Plane>> m_planes;
 
   std::vector<std::shared_ptr<Light>> m_lights;
+  bool m_lightMis = true;
 
   std::vector<ImageHandle> m_bitMaps;
   std::vector<vxDomeHandle> m_domes;
@@ -92,13 +96,16 @@ public:
   /// \param nodeDB
   /// It will register the database and call every build
   /// process for each of specific types.
-  void build(std::shared_ptr<SceneParser> nodeDB);
+  void build(std::shared_ptr<SceneParser> nodeDB, unsigned workers = 1);
   ///
   /// \brief buildShaders
   ///
   void buildShaders();
 
   const MeshLights &meshLights() const { return m_meshLights; }
+  const std::vector<std::shared_ptr<Light>> &lights() const { return m_lights; }
+  void setLightMis(bool mis) { m_lightMis = mis; }
+  bool lightMis() const { return m_lightMis; }
   bool hasVolumes() const { return !m_volumes.empty(); }
   bool hasScattering() const
   {
@@ -133,7 +140,7 @@ public:
   ///
   /// \brief buildGeometries
   ///
-  void buildGeometries();
+  void buildGeometries(unsigned workers = 1);
   ///
   /// \brief buildCylinder
   ///
@@ -273,6 +280,7 @@ public:
   /// \return
   ///
   AmbientLightHandle createAmbientLight();
+  SpotLightHandle createSpotLight();
   ///
   /// \brief createDom
   /// \param path
@@ -311,6 +319,9 @@ public:
   /// \return
   ///
   const std::vector<GeometryHandle> &geometries() const { return m_geometries; }
+  /// Stable identity of a hit for path fingerprints. Geometry indices start
+  /// at 1, planes use the high bit, misses are 0xffffffff.
+  std::uint32_t hitObjectId(const Collision &col) const;
   std::vector<std::shared_ptr<Grid>> &grids();
   ///
   /// \brief shaders

@@ -1,0 +1,116 @@
+#vxR scene
+#format ascii 1.0
+# Large rectangular source: soft shadow and a broad highlight.
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 1
+    step = 1
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 3840 2160
+    pixelSamples = 64
+    rayDepth = 3
+    giMultiplier = 1
+    numThreads = -1
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.5 1.15 -2.5 1]
+    focusDistance = 3.6
+    lensSize = 0
+    horizontalAperture = 1.27
+    verticalAperture = 1.7786
+    focalLength = 2.8
+    pixelRadius = 0
+}
+
+node
+{
+name = "clay"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.38
+    metallic = 0
+    ior = 1.5
+}
+
+node
+{
+name = "metal"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.18
+    metallic = 1
+    ior = 1.5
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0
+    y = 0
+    z = 0
+    pointA = 0 0 0
+    pointB = 1 0 0
+    pointC = 0 0 1
+    shader = "clay"
+    color = 92 88 80
+}
+
+node
+{
+name = "ball"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.55 0.55 0 1]
+    radius = 0.55
+    shader = "clay"
+    color = 196 184 168
+}
+
+node
+{
+name = "chrome"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0.7 0.45 0.15 1]
+    radius = 0.45
+    shader = "metal"
+    color = 220 220 224
+}
+
+node
+{
+name = "key"
+type = "vxAreaLight"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0.2 2.0 -0.4 1]
+    intensity = 0.9
+    color = 255 255 255
+    temperature = 3200
+    minX = -1.35
+    maxX = 1.35
+    minY = -1.35
+    maxY = 1.35
+    samples = 8
+    castShadows = "true"
+}

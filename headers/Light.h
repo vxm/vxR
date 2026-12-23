@@ -2,12 +2,14 @@
 #define VXLIGHTSMC
 
 #include "Collision.h"
+#include "Colorimetry.h"
 #include "Image.h"
 #include "MathUtils.h"
 #include "Matrix44.h"
 #include "Sampler.h"
 #include "Vector.h"
 #include <memory>
+#include <stdexcept>
 #include <visible.h>
 
 namespace vxCore
@@ -43,10 +45,23 @@ protected:
 	/// \brief m_scene
 	///
 	Scene *m_scene = nullptr;
+	/// Zero keeps the authored RGB colour. A positive value multiplies that
+	/// colour by the luminance-normalized incandescent tungsten spectrum.
+	scalar m_kelvin = 0;
+	Color m_temperature = Color::white;
 
 	/// Evaluate a sampled light direction at an opaque GGX surface.
 	Color directSample(const Collision &hit, const GgxBrdf &brdf,
 					   const v3s &toLight, bool directional = false) const;
+
+public:
+	Color emitted() const { return m_kelvin > 0 ? m_color * m_temperature : m_color; }
+	Color radiance() const { return emitted() * m_intensity; }
+	/// Sample a connection from a world point. Direction points toward the light.
+	/// pdf is the solid-angle density of that sample, or 0 for a delta light.
+	virtual bool sampleConnection(const v3s &from, v3s &toLight, Color &Le,
+								  scalar &pdf) const;
+	virtual bool directional() const { return false; }
 
 public:
 	///
@@ -101,6 +116,9 @@ public:
 	/// \param intensity
 	///
 	void setIntensity(scalar intensity);
+	/// Incandescent colour temperature in kelvin. Intensity stays independent.
+	void setTemperature(scalar kelvin);
+	scalar temperature() const { return m_kelvin; }
 	///
 	/// \brief position
 	/// \return
@@ -243,6 +261,8 @@ public:
 	/// \param minAngle
 	///
 	void setMax(scalar minAngle) { m_minAngle = minAngle; }
+	void setCone(scalar innerRadians, scalar outerRadians);
+	scalar coneWeight(const v3s &fromLight) const;
 
 	// renderable interface
 	virtual bool throwRay(const Ray &) const override { return false; }
@@ -257,6 +277,8 @@ public:
 	virtual scalar lightRatio(const Ray &, const v3s &) const override;
 	virtual Color acummulationLight(const Ray &, const Collision &,
 							const GgxBrdf *brdf = nullptr) const override;
+	bool sampleConnection(const v3s &from, v3s &toLight, Color &Le,
+						  scalar &pdf) const override;
 };
 
 class PointLight final : public Light
@@ -413,6 +435,9 @@ public:
 	///
 	Color acummulationLight(const Ray &, const Collision &,
 							const GgxBrdf *brdf = nullptr) const override;
+	bool directional() const override { return true; }
+	bool sampleConnection(const v3s &from, v3s &toLight, Color &Le,
+						  scalar &pdf) const override;
 	///
 	/// \brief set
 	/// \param orientation
@@ -451,6 +476,9 @@ public:
 	/// \brief DirectLight
 	///
 	DirectLight();
+	bool directional() const override { return true; }
+	bool sampleConnection(const v3s &from, v3s &toLight, Color &Le,
+						  scalar &pdf) const override;
 	///
 	/// \brief DirectLight
 	/// \param orientation
@@ -609,6 +637,8 @@ public:
 class AreaLight final : public Light
 {
 protected:
+	// Local XZ rectangle. minY/maxY are the Z bounds. The node matrix
+	// places and orients that rectangle in the world.
 	scalar m_minX = -1.25;
 	scalar m_minY = -1.25;
 	scalar m_maxX = 1.25;
@@ -680,6 +710,18 @@ public:
 	/// \param normal
 	///
 	void setNormal(const v3s &normal);
+	scalar worldArea() const;
+	v3s worldNormal() const;
+	v3s samplePoint() const;
+	scalar pdfSa(const v3s &from, const v3s &onLight) const;
+	bool sampleConnection(const v3s &from, v3s &toLight, Color &Le,
+						  scalar &pdf) const override;
+
+	bool throwRay(const Ray &ray) const override;
+	int throwRay(const Ray &ray, Collision &col) const override;
+	bool hasCollision(const Ray &ray) const override;
+	bool isHittable() const override { return true; }
+	void updateBoundingBox() override;
 };
 
 using AreaLightHandle = std::shared_ptr<AreaLight>;
@@ -689,6 +731,7 @@ using SphereLightHandle = std::shared_ptr<SphereLight>;
 using SunLightHandle = std::shared_ptr<SunLight>;
 using DirectLightHandle = std::shared_ptr<DirectLight>;
 using AmbientLightHandle = std::shared_ptr<AmbientLight>;
+using SpotLightHandle = std::shared_ptr<SpotLight>;
 
 using LightHandle = std::shared_ptr<Light>;
 } // namespace vxCore

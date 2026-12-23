@@ -15,7 +15,10 @@
 #include "BroadPhase.h"
 #include "Conductor.h"
 #include "Light.h"
+#include "MathUtils.h"
 #include "MeshInstance.h"
+#include "PathRng.h"
+#include "PathTrace.h"
 #include "PerfStats.h"
 #include "Scene.h"
 #include "Subsurface.h"
@@ -58,18 +61,44 @@ Color Scene::propagateOrders(const Color &energy, const Ray &ray, scalar limit, 
 		const scalar total = medium.column(ray, limit);
 		if (!(total > 0)) continue;
 		background = medium.transmit(background, total);
-		if (!medium.scatters() || m_domes.empty()) continue;
+		if (!medium.scatters() || (m_domes.empty() && m_lights.empty())) continue;
 
 		PERF_COUNT(kVolumeScatter);
 		scalar distance;
+		PathRng::Scope volumeBranch(PathRng::kVolume);
 		Color weight = medium.sample(ray, limit, total, MU::getRand(), distance);
+		if (vxCompute::PathTrace::enabled())
+			vxCompute::PathTrace::volume(true);
 		for (const auto &other : m_volumes)
 			if (&other != &medium)
 				weight = other.transmit(weight, other.column(ray, distance));
 
-		const auto &sky = *m_domes.front();
 		const auto direction = ray.direction().unit();
 		const auto point = ray.origin() + direction*distance;
+		for (const auto &light : m_lights)
+		{
+			v3s toLight;
+			Color Le;
+			scalar pdf = 0;
+			if (!light->sampleConnection(point, toLight, Le, pdf))
+				continue;
+			const Ray shadow(point, toLight, VisionType::kOpaque);
+			Collision blocker;
+			PERF_COUNT(kRayShadow);
+			if (throwRay(shadow, blocker) &&
+				(light->directional() ||
+				 (blocker.position() - point).dot(toLight.unit()) < toLight.length()))
+				continue;
+			const scalar r2 = toLight.dot(toLight);
+			const scalar geom = light->directional() ? 1 : (pdf > 0 ? 1 / pdf : (r2 > 0 ? 1 / r2 : 0));
+			if (!(geom > 0))
+				continue;
+			const scalar phase = medium.phase(direction.dot(toLight.unit()));
+			air.add(weight * attenuate(Le, shadow, light->directional()
+				? std::numeric_limits<scalar>::infinity() : toLight.length()) * (phase * geom));
+		}
+		if (m_domes.empty()) continue;
+		const auto &sky = *m_domes.front();
 		// The phase proposal covers the whole sphere, even below the horizon.
 		// Both proposals use the extracted sun radiance inside its disk.
 		auto gather = [&](const v3s &toLight, bool phaseSample) {
@@ -111,7 +140,7 @@ Color Scene::propagateOrders(const Color &energy, const Ray &ray, scalar limit, 
 	return background + Color(source.r(), source.g(), source.b(), 0);
 }
 
-void Scene::build(std::shared_ptr<SceneParser> nodeDB)
+void Scene::build(std::shared_ptr<SceneParser> nodeDB, unsigned workers)
 {
 	m_nodeDB = std::move(nodeDB);
 
@@ -131,7 +160,7 @@ void Scene::build(std::shared_ptr<SceneParser> nodeDB)
 
 	buildPlanes();
 
-	buildGeometries();
+	buildGeometries(workers);
 
 	buildGrids();
 
@@ -174,6 +203,26 @@ void Scene::buildImages()
 	}
 }
 
+static void applyTemperature(Light &light, Node &node)
+{
+	if (const auto *temperature = node.attribute("temperature"))
+	{
+		if (temperature->valueType != ValueType::kScalar &&
+			temperature->valueType != ValueType::kInt)
+			throw std::invalid_argument("temperature must be a kelvin number on " + node.name());
+		light.setTemperature(node.getScalar("temperature"));
+	}
+}
+
+static Color lightColor(Node &node)
+{
+	if (node.attribute("color"))
+		return node.getColor("color");
+	if (node.attribute("temperature"))
+		return Color::white;
+	return node.getColor("color");
+}
+
 void Scene::buildLights()
 {
 	for (const auto &node : m_nodeDB->getNodesByType("vxDirectLight"))
@@ -182,13 +231,14 @@ void Scene::buildLights()
 		direct->setIntensity(node->getScalar("intensity"));
 		// getColor() already scales 0..255 down to 0..1. lookup256()
 		// would divide by 255 again and leave the sun nearly black.
-		direct->setColor(node->getColor("color"s));
+		direct->setColor(lightColor(*node));
 		direct->setSamples(node->getInt("samples"s));
 
 		direct->setOrientation(node->getVector3d("orientation"s));
 
 		std::string &&cast = node->getString("castShadows"s);
 		direct->setComputeShadows(cast == "true"s);
+		applyTemperature(*direct, *node);
 
 		node->bind(direct);
 	}
@@ -197,7 +247,8 @@ void Scene::buildLights()
 	{
 		auto env = createIBLight(FileUtils::resolve(node->getString("filePath")));
 		env->setIntensity(node->getScalar("intensity"));
-		env->setColor(node->getColor("color"));
+		env->setColor(lightColor(*node));
+		applyTemperature(*env, *node);
 
 		env->setSamples(node->getInt("samples"));
 		env->setRadius(node->getScalar("radius"));
@@ -212,7 +263,8 @@ void Scene::buildLights()
 	{
 		auto ambient = createAmbientLight();
 		ambient->setIntensity(node->getScalar("intensity"));
-		ambient->setColor(node->getColor("color"));
+		ambient->setColor(lightColor(*node));
+		applyTemperature(*ambient, *node);
 		ambient->setSamples(node->getInt("samples"));
 
 		const auto transform = node->getMatrix("transform");
@@ -226,7 +278,7 @@ void Scene::buildLights()
 		auto point = createPointLight();
 		point->setIntensity(node->getScalar("intensity"));
 		// getColor() is already 0..1. lookup256() would divide by 255 again.
-		point->setColor(node->getColor("color"));
+		point->setColor(lightColor(*node));
 		point->setSamples(node->getInt("samples"));
 
 		std::string &&cast = node->getString("castShadows"s);
@@ -236,6 +288,7 @@ void Scene::buildLights()
 
 		const auto transform = node->getMatrix("transform");
 		point->setTransform(transform);
+		applyTemperature(*point, *node);
 		node->bind(point);
 	}
 
@@ -243,7 +296,7 @@ void Scene::buildLights()
 	{
 		auto point = createSphereLight();
 		point->setIntensity(node->getScalar("intensity"));
-		point->setColor(node->getColor("color"));
+		point->setColor(lightColor(*node));
 		point->setSamples(node->getInt("samples"));
 
 		std::string &&cast = node->getString("castShadows"s);
@@ -253,6 +306,7 @@ void Scene::buildLights()
 
 		const auto transform = node->getMatrix("transform");
 		point->setTransform(transform);
+		applyTemperature(*point, *node);
 		node->bind(point);
 	}
 
@@ -262,7 +316,7 @@ void Scene::buildLights()
 		sun->setIntensity(node->getScalar("intensity"));
 		sun->setOrientation(node->getVector3d("orientation"));
 		// getColor() is already 0..1. lookup256() would divide by 255 again.
-		sun->setColor(node->getColor("color"));
+		sun->setColor(lightColor(*node));
 		sun->setSamples(node->getInt("samples"));
 
 		std::string &&cast = node->getString("castShadows"s);
@@ -271,6 +325,7 @@ void Scene::buildLights()
 
 		const auto transform = node->getMatrix("transform");
 		sun->setTransform(transform);
+		applyTemperature(*sun, *node);
 		node->bind(sun);
 	}
 
@@ -278,7 +333,7 @@ void Scene::buildLights()
 	{
 		auto area = createAreaLight();
 		area->setIntensity(node->getScalar("intensity"));
-		area->setColor(node->getColor("color"));
+		area->setColor(lightColor(*node));
 		area->setSamples(node->getInt("samples"));
 
 		area->setMinX(node->getScalar("minX"));
@@ -287,10 +342,44 @@ void Scene::buildLights()
 		area->setMaxX(node->getScalar("maxX"));
 		area->setMaxY(node->getScalar("maxY"));
 
+		if (node->attribute("castShadows"))
+		{
+			std::string &&cast = node->getString("castShadows"s);
+			area->setComputeShadows(cast == "true"s);
+		}
+
 		const auto transform = node->getMatrix("transform");
 		area->setTransform(transform);
+		applyTemperature(*area, *node);
 
 		node->bind(area);
+	}
+
+	for (const auto &node : m_nodeDB->getNodesByType("vxSpotLight"))
+	{
+		auto spot = createSpotLight();
+		spot->setIntensity(node->getScalar("intensity"));
+		spot->setColor(lightColor(*node));
+		spot->setSamples(node->attribute("samples") ? node->getInt("samples") : 1);
+
+		if (node->attribute("castShadows"))
+		{
+			std::string &&cast = node->getString("castShadows"s);
+			spot->setComputeShadows(cast == "true"s);
+		}
+
+		const auto transform = node->getMatrix("transform");
+		spot->setTransform(transform);
+		if (node->attribute("orientation"))
+			spot->setOrientation(node->getVector3d("orientation"));
+		else
+			spot->setOrientation(transform.transformVector(v3s(0, -1, 0)));
+
+		const scalar inner = node->attribute("minAngle") ? node->getScalar("minAngle") : 20;
+		const scalar outer = node->attribute("maxAngle") ? node->getScalar("maxAngle") : 35;
+		spot->setCone(inner * MU::PI / 180, outer * MU::PI / 180);
+		applyTemperature(*spot, *node);
+		node->bind(spot);
 	}
 }
 
@@ -476,6 +565,29 @@ void Scene::buildGrids()
 				grid->setBevelRadius(node->getScalar("bevelRadius"));
 			else if (attr.first == "studs")
 				grid->setStuds(node->getScalar("studs") != 0);
+			else if (attr.first == "blockVariation" || attr.first == "circleStrength")
+			{
+				if (attr.second.valueType != ValueType::kScalar && attr.second.valueType != ValueType::kInt)
+					throw std::invalid_argument(attr.first + " must be a number from 0 to 1");
+				if (attr.first == "blockVariation")
+					grid->setBlockVariation(node->getScalar(attr.first));
+				else
+					grid->setCircleStrength(node->getScalar(attr.first));
+			}
+			else if (attr.first == "circlePattern")
+			{
+				if (attr.second.valueType != ValueType::kString)
+					throw std::invalid_argument("circlePattern must be a quoted name");
+				const auto &pattern = attr.second.asString();
+				if (pattern == "rings")
+					grid->setCirclePattern(CirclesMap::Pattern::Rings);
+				else if (pattern == "disk")
+					grid->setCirclePattern(CirclesMap::Pattern::Disk);
+				else if (pattern == "rim")
+					grid->setCirclePattern(CirclesMap::Pattern::Rim);
+				else
+					throw std::invalid_argument("circlePattern must be rings, disk or rim");
+			}
 		}
 
 		grid->setColor(color);
@@ -833,7 +945,7 @@ void Scene::buildSpheres()
 	}
 }
 
-void Scene::buildGeometries()
+void Scene::buildGeometries(unsigned workers)
 {
 	m_meshLights = {};
 	std::unordered_map<std::string, vxTriangleMeshHandle> prototypes;
@@ -883,11 +995,33 @@ void Scene::buildGeometries()
 		const auto *depth = node->attribute("emissionOpticalDepth");
 		if (depth && (!emission || depth->valueType != ValueType::kVector3d))
 			throw std::invalid_argument("emissionOpticalDepth requires emission and RGB depth on " + node->name());
+		const auto *facing = node->attribute("emissionFacing");
+		if (facing && (!emission || facing->valueType != ValueType::kVector3d))
+			throw std::invalid_argument("emissionFacing requires emission and RGB strengths on " + node->name());
+		std::optional<ThermalLayer> layer;
+		if (const auto *field = node->attribute("emissionLayer"))
+		{
+			if (!emission || field->valueType != ValueType::kVector3d)
+				throw std::invalid_argument("emissionLayer requires emission, two temperatures and optical depth");
+			const auto v = field->asVector3d();
+			layer.emplace(v.x(), v.y(), v.z());
+		}
+		const auto *interior = node->attribute("interiorEmission");
+		const auto *pathLength = node->attribute("emissionMeanFreePath");
+		const auto *scale = node->attribute("emissionCurvatureScale");
+		if (scale && (!interior || (scale->valueType != ValueType::kScalar && scale->valueType != ValueType::kInt) ||
+				!(node->getScalar("emissionCurvatureScale") > 0)))
+			throw std::invalid_argument("emissionCurvatureScale needs interiorEmission and a positive length");
+		if ((interior || pathLength) && (!emission || !interior || !pathLength ||
+				interior->valueType != ValueType::kVector3d ||
+				(pathLength->valueType != ValueType::kInt && pathLength->valueType != ValueType::kScalar)))
+			throw std::invalid_argument("interiorEmission needs RGB, emission and emissionMeanFreePath on " + node->name());
+		const v3s source = interior ? interior->asVector3d() : v3s::zero;
 
 		// Prototypes never enter the scene BVH or the automatic grid seating pass.
 		auto geo = prototype ? std::make_shared<TriangleMesh>() : createGeometry(path, transform);
 		if (prototype) geo->setConstructionPath(path);
-		const bool emits = emission && emission->asVector3d() != v3s::zero;
+		const bool emits = emission && (emission->asVector3d() != v3s::zero || source != v3s::zero);
 		if (geo->triangleCount() && (emits || geo->windingVisibility()))
 			throw std::invalid_argument("Duplicate emissive mesh placement: " + node->name());
 		if (emits)
@@ -910,7 +1044,11 @@ void Scene::buildGeometries()
 		if (mapped(geo->shader()) && !geo->uvsCount())
 			throw std::invalid_argument("Textured mesh needs vertex UVs in " + path);
 		if (emission)
-			m_meshLights.add(*geo, Color(emission->asVector3d()), depth ? depth->asVector3d() : v3s::zero);
+			m_meshLights.add(*geo, Color(emission->asVector3d()), depth ? depth->asVector3d() : v3s::zero,
+							 Color(source), facing ? facing->asVector3d() : v3s::zero, std::move(layer));
+		if (interior)
+			geo->prepareInteriorEmission(node->getScalar("emissionMeanFreePath"), workers,
+										 scale ? node->getScalar("emissionCurvatureScale") : 0);
 		if (prototype) prototypes.emplace(node->name(), geo);
 		node->bind(geo);
 	}
@@ -918,7 +1056,10 @@ void Scene::buildGeometries()
 	const auto instances = m_nodeDB->getNodesByType("vxInstance");
 	for (const auto &node : instances)
 	{
-		if (node->attribute("emission") || node->attribute("emissionOpticalDepth"))
+		if (node->attribute("emission") || node->attribute("emissionOpticalDepth") ||
+			node->attribute("interiorEmission") || node->attribute("emissionMeanFreePath") ||
+			node->attribute("emissionCurvatureScale") || node->attribute("emissionFacing") ||
+			node->attribute("emissionLayer"))
 			throw std::invalid_argument("emission is only supported on standalone vxGeometry");
 		const auto *source = node->attribute("source");
 		const auto *matrix = node->attribute("transform");
@@ -1308,6 +1449,14 @@ AmbientLightHandle Scene::createAmbientLight()
 	return al1;
 }
 
+SpotLightHandle Scene::createSpotLight()
+{
+	auto spot = std::make_shared<SpotLight>();
+	m_spotLights.emplace_back(spot);
+	addLight(spot);
+	return spot;
+}
+
 vxDomeHandle Scene::createDome(const std::string &imagePath,
 							   const std::string &lightImagePath)
 {
@@ -1494,7 +1643,10 @@ Color Scene::domeDirectLight(const Ray &ray, const Collision &collide) const
 					 VisionType::kOpaque);
 	Collision blocked;
 	PERF_COUNT(kRayShadow);
-	if (throwRay(shadow, blocked) == 1)
+	const bool occluded = throwRay(shadow, blocked) == 1;
+	if (vxCompute::PathTrace::enabled())
+		vxCompute::PathTrace::visibility(vxCompute::PathTrace::kSun, occluded);
+	if (occluded)
 	{
 		return Color::zero;
 	}
@@ -1619,4 +1771,35 @@ bool Scene::switchAccel(const std::string &name)
 }
 
 vxShaderHandle Scene::defaultShader() const { return m_shader; }
+
+std::uint32_t Scene::hitObjectId(const Collision &col) const
+{
+	if (col.m_geo)
+	{
+		for (std::uint32_t i = 0; i < m_geometries.size(); ++i)
+		{
+			if (m_geometries[i].get() == col.m_geo)
+			{
+				return i + 1;
+			}
+		}
+		return 0x7fffffffu;
+	}
+	if (col.m_plane)
+	{
+		for (std::uint32_t i = 0; i < m_planes.size(); ++i)
+		{
+			if (m_planes[i].get() == col.m_plane)
+			{
+				return 0x80000000u | i;
+			}
+		}
+		return 0x8000ffffu;
+	}
+	if (!col.isValid())
+	{
+		return 0xffffffffu;
+	}
+	return 0xfffffffeu;
+}
 } // namespace vxCore
