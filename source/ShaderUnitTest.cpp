@@ -1524,7 +1524,8 @@ void testFractures()
 	}
 
 	std::vector<v3s> points;
-	if (!FractureImporter::readPoints(ply, points) || points.size() != 5)
+	std::vector<v3s> normals;
+	if (!FractureImporter::readPoints(ply, points, &normals) || points.size() != 5)
 	{
 		fail("fracture importer did not read the PLY vertices");
 		return;
@@ -1560,6 +1561,11 @@ void testFractures()
 	Collision exitHit;
 	if (cloud.throwRay(inside, exitHit) != 1)
 		fail("a ray starting inside a fracture missed the exit");
+
+	Lambert shader;
+	shader.setMicrofracture(true);
+	if (!shader.microfracture())
+		fail("microfracture shader flag did not stay set");
 }
 
 void testPhysicalAreaAndFog()

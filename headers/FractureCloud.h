@@ -19,6 +19,7 @@ namespace vxCore
 class FractureCloud final : public Geometry
 {
 	std::vector<v3s> m_centers;
+	std::vector<v3s> m_normals;
 	scalar m_radius = 0.018;
 	scalar m_minDistance = 0.0;
 	v3s m_hostCenter{0, 0, 0};
@@ -54,9 +55,10 @@ public:
 	void setHost(const v3s &center, scalar radius, scalar fill = 0.78);
 	std::size_t pointCount() const { return m_centers.size(); }
 	const std::vector<v3s> &centers() const { return m_centers; }
+	v3s shadingNormal(std::size_t index) const;
 
 	/// Transform, fit, thin and accelerate the imported vertices.
-	void setPoints(std::vector<v3s> points);
+	void setPoints(std::vector<v3s> points, std::vector<v3s> normals = {});
 
 	void updateBoundingBox() override;
 	bool throwRay(const Ray &ray) const override;

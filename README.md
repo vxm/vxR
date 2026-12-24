@@ -112,7 +112,7 @@ Three pixels contributed about 72% of the revised sampler's squared error. Treat
 
 ### Indirect glass paths
 
-Use `--split-glass` with default MIS to trace both reflection and refraction at legacy shaders with both coefficients positive. Each branch receives the probability previously used for its random decision. The first three surface vertices qualify, allowing a bounce before glass entry and exit. Later vertices retain stochastic choices. This preserves the existing material model and leaves GGX, subsurface interfaces and `--no-mis` unchanged. Paths still have to find the glass. Focused caustics from small sources remain difficult.
+Use `--split-glass` with default MIS to trace both reflection and refraction at legacy shaders with both coefficients positive. Each branch is weighted by dielectric Fresnel from the ray's current index and the shader `ior`. The first three surface vertices qualify, allowing a bounce before glass entry and exit. Later vertices retain stochastic choices. GGX, subsurface interfaces and `--no-mis` stay unchanged. Paths still have to find the glass. Focused caustics from small sources remain difficult.
 
 Repeat the [highlight queue](queues/highlights.queue) control and independent reference above, then run
 
@@ -315,9 +315,9 @@ Common types:
 
 ## Glass microfractures
 
-`vxFractureCloud` reads the vertices of an ASCII PLY and ignores the faces. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.
+`vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.
 
-The fracture shader is a dielectric. `ior` is the index inside each sphere and `exteriorIor` is the index of the surrounding glass. A typical host uses `ior = 1.5` in air. A fracture void uses `ior = 1` and `exteriorIor = 1.5`. Rays carry the current medium, so Snell's law uses the correct ratio on the way into the glass, into a fracture, and back out. Shadow rays skip the host and the fractures when `shadowTransmit` is set, which lets the lamps reach the inscribed points. The [Garden glass scene](scenes/garden_glass.vx) keeps the warm-spot set and inscribes the rabbit as a point cloud inside a solid sphere.
+The host glass stays a clear dielectric. Each fracture sphere is only a bound for the acceleration structure. A shader with `microfracture = 1` tests a smaller anisotropic crack inside that bound. A miss keeps travelling through the solid glass. A hit scatters light from the HDR dome through glass-air Fresnel facets, with a partial wrapped Lambert term from the imported normal, then continues the ray so later cracks stay visible. Shadow rays skip the host when `shadowTransmit = 1`, so the dome can light the inscribed points. The [isolated test](scenes/glass_fracture_test.vx) keeps only the sphere and its base, lit by the HDR map. The [Garden glass scene](scenes/garden_glass.vx) keeps the warm-spot set.
 
 ## Incandescent Garden
 

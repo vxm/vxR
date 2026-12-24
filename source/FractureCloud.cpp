@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "MathUtils.h"
+#include "Matrix44.h"
 
 using namespace vxCore;
 
@@ -81,25 +82,53 @@ void FractureCloud::setHost(const v3s &center, scalar radius, scalar fill)
 	m_hostFill = fill;
 }
 
-void FractureCloud::setPoints(std::vector<v3s> points)
+void FractureCloud::setPoints(std::vector<v3s> points, std::vector<v3s> normals)
 {
 	m_centers.clear();
+	m_normals.clear();
 	m_centers.reserve(points.size());
-	for (const auto &p : points)
-		m_centers.push_back(m_transform.transformPoint(p));
+	m_normals.reserve(points.size());
+	const Matrix44 normalMatrix = m_transform.inverse().transpose();
+	for (std::size_t i = 0; i < points.size(); ++i)
+	{
+		m_centers.push_back(m_transform.transformPoint(points[i]));
+		v3s n = i < normals.size() ? normals[i] : v3s(0, 0, 0);
+		if (n.length() > 0)
+		{
+			n = normalMatrix.transformVector(n);
+			if (n.length() > 0)
+				n.setUnit();
+		}
+		m_normals.push_back(n);
+	}
 	fitToHost();
 	subsample();
 	if (m_hostRadius > 0)
 	{
 		const scalar limit = std::max(scalar(0), m_hostRadius - m_radius);
-		m_centers.erase(std::remove_if(m_centers.begin(), m_centers.end(),
-									   [&](const v3s &p) {
-										   return (p - m_hostCenter).length() > limit;
-									   }),
-						m_centers.end());
+		std::vector<v3s> keptCenters;
+		std::vector<v3s> keptNormals;
+		keptCenters.reserve(m_centers.size());
+		keptNormals.reserve(m_normals.size());
+		for (std::size_t i = 0; i < m_centers.size(); ++i)
+		{
+			if ((m_centers[i] - m_hostCenter).length() > limit)
+				continue;
+			keptCenters.push_back(m_centers[i]);
+			keptNormals.push_back(i < m_normals.size() ? m_normals[i] : v3s(0, 0, 0));
+		}
+		m_centers.swap(keptCenters);
+		m_normals.swap(keptNormals);
 	}
 	buildTree();
 	updateBoundingBox();
+}
+
+v3s FractureCloud::shadingNormal(std::size_t index) const
+{
+	if (index >= m_normals.size())
+		return {};
+	return m_normals[index];
 }
 
 void FractureCloud::fitToHost()
@@ -132,11 +161,14 @@ void FractureCloud::subsample()
 	const scalar cell = m_minDistance;
 	std::unordered_map<std::uint64_t, std::vector<v3s>> grid;
 	std::vector<v3s> kept;
+	std::vector<v3s> keptNormals;
 	kept.reserve(m_centers.size());
+	keptNormals.reserve(m_normals.size());
 	const scalar min2 = m_minDistance * m_minDistance;
 
-	for (const auto &p : m_centers)
+	for (std::size_t i = 0; i < m_centers.size(); ++i)
 	{
+		const v3s &p = m_centers[i];
 		const int cx = int(std::floor(p.x() / cell));
 		const int cy = int(std::floor(p.y() / cell));
 		const int cz = int(std::floor(p.z() / cell));
@@ -160,9 +192,11 @@ void FractureCloud::subsample()
 		if (!far)
 			continue;
 		kept.push_back(p);
+		keptNormals.push_back(i < m_normals.size() ? m_normals[i] : v3s(0, 0, 0));
 		grid[cellKey(cx, cy, cz)].push_back(p);
 	}
 	m_centers.swap(kept);
+	m_normals.swap(keptNormals);
 }
 
 void FractureCloud::buildTree()

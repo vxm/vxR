@@ -498,17 +498,18 @@ node
 name = "fracture"
 type = "vxShader"
 active = "true"
+    microfracture = 1
     diffuseColor = 255 255 255
-    diffuseCoeficent = 0.12
+    diffuseCoeficent = 1
     giCoeficent = 0
     giColorMultiplier = 255 255 255
     rayDepth = 8
-    reflectionRadius = 0.02
-    reflectionCoefficent = 0.35
+    reflectionRadius = 0
+    reflectionCoefficent = 0
     reflectionColorMultiplier = 255 255 255
-    refractionRadius = 0.04
+    refractionRadius = 0
     refractionSamples = 1
-    refractionCoefficent = 0.80
+    refractionCoefficent = 0
     refractionColorMultiplier = 255 255 255
     sscSamples = 0
     sscRadius = 0
@@ -539,11 +540,11 @@ active = "true"
     filePath = "lunar_court/rabbit_closed.ply"
     color = 255 255 255
     shader = "fracture"
-    radius = 0.014
-    minDistance = 0.055
+    radius = 0.0021
+    minDistance = 0.0094
     hostCenter = -0.294 0.78 -0.104
     hostRadius = 0.92
-    hostFill = 0.82
+    hostFill = 0.56
 }
 
 

@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <fstream>
 #include <future>
 #include <iostream>
@@ -475,12 +477,237 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 	return m_scene->propagateHit(energy, ray, col);
 }
 
+namespace
+{
+
+std::uint32_t fractureHash(std::uint32_t x)
+{
+	x ^= x >> 16;
+	x *= 0x7feb352du;
+	x ^= x >> 15;
+	x *= 0x846ca68bu;
+	x ^= x >> 16;
+	return x;
+}
+
+scalar hashUnit(std::uint32_t x)
+{
+	return scalar(fractureHash(x) & 0xffffu) / scalar(65535);
+}
+
+bool finiteColor(const Color &c)
+{
+	return std::isfinite(c.r()) && std::isfinite(c.g()) && std::isfinite(c.b());
+}
+
+scalar dielectricFresnel(scalar cosTheta, scalar nFrom, scalar nTo)
+{
+	cosTheta = std::min(scalar(1), std::max(scalar(0), std::fabs(cosTheta)));
+	if (nFrom > nTo)
+	{
+		const scalar sinCrit = nTo / nFrom;
+		const scalar sinTheta = std::sqrt(std::max(scalar(0), scalar(1) - cosTheta * cosTheta));
+		if (sinTheta >= sinCrit)
+			return 1;
+	}
+	const scalar eta = nFrom / nTo;
+	const scalar sin2T = eta * eta * (scalar(1) - cosTheta * cosTheta);
+	if (sin2T >= 1)
+		return 1;
+	const scalar cosT = std::sqrt(scalar(1) - sin2T);
+	const scalar rPar = (nTo * cosTheta - nFrom * cosT) / (nTo * cosTheta + nFrom * cosT);
+	const scalar rPerp = (nFrom * cosTheta - nTo * cosT) / (nFrom * cosTheta + nTo * cosT);
+	return scalar(0.5) * (rPar * rPar + rPerp * rPerp);
+}
+
+scalar henyeyGreenstein(scalar cosTheta, scalar g)
+{
+	const scalar g2 = g * g;
+	const scalar denom = scalar(1) + g2 - scalar(2) * g * cosTheta;
+	return (scalar(1) - g2) / (scalar(4) * MU::PI * std::pow(std::max(denom, scalar(1e-6)), scalar(1.5)));
+}
+
+v3s crackFacet(std::uint32_t id)
+{
+	// Laser cracks sit roughly across the beam, with a random cleavage.
+	const scalar yaw = scalar(2) * MU::PI * hashUnit(id);
+	const scalar pitch = (hashUnit(id ^ 0x9e3779b9u) - scalar(0.5)) * scalar(1.15);
+	const scalar cp = std::cos(pitch);
+	return v3s(std::cos(yaw) * cp, std::sin(pitch), std::sin(yaw) * cp).unit();
+}
+
+} // namespace
+
+Color RenderProcess::shadeMicrofracture(const Ray &ray, const Collision &col,
+										const Shader &shader, unsigned int bounces,
+										v3s *shadingNormal, Color *shadingAlbedo)
+{
+	// The bounding sphere only locates the crack. The visible fracture is a
+	// smaller anisotropic void whose glass-air facets scatter the scene light.
+	if (shadingAlbedo)
+		*shadingAlbedo = Color::white;
+
+	const auto *cloud = dynamic_cast<const FractureCloud *>(col.m_geo);
+	const scalar boundR = cloud ? cloud->radius() : scalar(0.003);
+	const v3s hitN = col.normal().unit();
+	const v3s center = col.position() - hitN * boundR;
+	const v3s dir = ray.direction();
+	const v3s dirU = dir.unit();
+	const std::uint32_t id = col.m_primitiveId == Collision::noPrimitive
+								 ? 0u
+								 : std::uint32_t(col.m_primitiveId);
+
+	auto continueThrough = [&]() -> Color {
+		const scalar a = std::max(dir.dot(dir), scalar(1e-12));
+		const scalar tExit = scalar(2) * (center - col.position()).dot(dir) / a;
+		const scalar bias = std::max(scalar(1e-5), boundR * scalar(0.08));
+		const v3s start =
+			col.position() + dir * std::max(tExit, scalar(0)) + dirU * bias;
+		Ray next(start, dir, ray.m_vision);
+		next.setIor(ray.ior() > 0 ? ray.ior() : scalar(1.5));
+		Collision hit;
+		return computeEnergyAndColor(next, hit, bounces);
+	};
+
+	thread_local unsigned fractureWalk = 0;
+	if (fractureWalk > 96)
+		return continueThrough();
+	struct WalkGuard
+	{
+		unsigned &walk;
+		explicit WalkGuard(unsigned &w) : walk(w) { ++walk; }
+		~WalkGuard() { --walk; }
+	} guard(fractureWalk);
+
+	// Closest approach of the ray to the crack centre. A miss keeps walking
+	// through the solid glass; the bound never shades as a bead.
+	const v3s toCenter = center - ray.origin();
+	const scalar tClosest = toCenter.dot(dir) / std::max(dir.dot(dir), scalar(1e-12));
+	const v3s closest = ray.origin() + dir * tClosest;
+	v3s local = closest - center;
+	local = v3s(local.x(), local.y() / scalar(1.55), local.z());
+	const scalar crackR =
+		boundR * (scalar(0.40) + scalar(0.14) * hashUnit(id ^ 0x85ebca6bu));
+	if (local.length() > crackR)
+		return continueThrough();
+
+	const v3s facet = crackFacet(id);
+	v3s formN = cloud ? cloud->shadingNormal(id) : v3s();
+	if (formN.length() > 0)
+		formN.setUnit();
+	else
+		formN = facet;
+	if (shadingNormal)
+		*shadingNormal = formN;
+	const v3s view = dirU.inverted();
+	const scalar fresnel = dielectricFresnel(std::fabs(facet.dot(view)), scalar(1.5), scalar(1));
+	const Color gain = shader.getDiffuseColor();
+
+	// Partial wrapped Lambert: enough form for the figure, not a solid bead.
+	auto formShade = [&](const v3s &toLightU) {
+		const scalar wrap = scalar(0.55);
+		const scalar nl = formN.dot(toLightU);
+		const scalar lambert = std::max(scalar(0), (nl + wrap) / (scalar(1) + wrap));
+		const scalar form = scalar(0.22);
+		return (scalar(1) - form) + form * lambert;
+	};
+
+	RadianceSum scatter;
+	auto addLight = [&](const Color &Li, const v3s &toLightU) {
+		if (!finiteColor(Li))
+			return;
+		const scalar cosVL = view.dot(toLightU);
+		const scalar phase = scalar(0.55) * henyeyGreenstein(cosVL, scalar(0.42)) +
+							 scalar(0.45) * henyeyGreenstein(cosVL, scalar(-0.18));
+		const v3s half = (view + toLightU);
+		const scalar spec =
+			half.length() > scalar(1e-8)
+				? std::pow(std::max(scalar(0), facet.dot(half.unit())), scalar(22))
+				: scalar(0);
+		// HG integrates near 1/4π, so the crack needs a scatter gain to read
+		// as a bright laser speck. Keep it below clip so lamp colour survives.
+		const scalar weight = scalar(1.55) + scalar(6.8) * phase + fresnel * (scalar(0.85) + scalar(5.4) * spec);
+		scatter.add(Li * (weight * formShade(toLightU)));
+	};
+
+	if (m_scene)
+	{
+		PathRng::Scope direct(PathRng::kDirect);
+		for (const auto &light : m_scene->lights())
+		{
+			v3s toLight;
+			Color Le;
+			scalar pdf = 0;
+			if (!light->sampleConnection(col.position(), toLight, Le, pdf))
+				continue;
+			const Ray shadow(col.position(), toLight, VisionType::kOpaque);
+			Collision blocker;
+			const bool blocked =
+				light->computeShadows() && m_scene->throwRay(shadow, blocker) &&
+				(light->directional() ||
+				 (blocker.position() - col.position()).dot(toLight.unit()) < toLight.length());
+			if (blocked)
+				continue;
+			const scalar r2 = toLight.dot(toLight);
+			const scalar geom = light->directional() ? scalar(1)
+													: (pdf > 0 ? scalar(1) / pdf
+															   : (r2 > 0 ? scalar(1) / r2 : scalar(0)));
+			if (!(geom > 0) || !finiteColor(Le))
+				continue;
+			const Color Li = m_scene->attenuate(Le, shadow, light->directional()
+															 ? std::numeric_limits<scalar>::infinity()
+															 : toLight.length()) *
+							 geom;
+			addLight(Li, toLight.unit());
+		}
+
+		if (const auto dome = m_scene->dome())
+		{
+			PathRng::Scope skyBranch(PathRng::kSky);
+			const v3s skyDir = dome->sampleSky(formN);
+			const scalar pdf = dome->skyPdf(skyDir, formN);
+			if (pdf > 0)
+			{
+				const Ray shadow(col.position(), skyDir, VisionType::kOpaque);
+				Collision blocker;
+				if (m_scene->throwRay(shadow, blocker) != 1)
+					addLight(m_scene->attenuate(dome->lightRadiance(skyDir), shadow) / pdf,
+							 skyDir.unit());
+			}
+			if (dome->hasSun())
+			{
+				const v3s sunDir = dome->sunDirection();
+				const Ray shadow(col.position(), sunDir, VisionType::kOpaque);
+				Collision blocker;
+				if (m_scene->throwRay(shadow, blocker) != 1)
+					addLight(m_scene->attenuate(dome->sunIrradiance(), shadow), sunDir.unit());
+			}
+		}
+	}
+
+	Color incoming = scatter.value();
+	if (!finiteColor(incoming))
+		incoming = Color::zero;
+	const scalar edge = std::min(scalar(1), local.length() / std::max(crackR, scalar(1e-8)));
+	const scalar core = scalar(1) - scalar(0.22) * edge * edge;
+	const Color crack = Color(incoming.r() * gain.r() * core, incoming.g() * gain.g() * core,
+							  incoming.b() * gain.b() * core, 1);
+
+	// A crack is a bright scatterer, and the glass around it stays clear, so
+	// later cracks and the far side of the figure remain visible.
+	const scalar opacity = (scalar(0.46) - scalar(0.16) * edge * edge) * (scalar(0.86) + scalar(0.14) * fresnel);
+	const Color through = continueThrough();
+	return through * (scalar(1) - opacity) + crack * opacity;
+}
+
 Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 							  unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo)
 {
 	auto sh = getShader(col);
 	if (shadingNormal)
 		*shadingNormal = col.normal();
+	if (sh->microfracture())
+		return shadeMicrofracture(ray, col, *sh, bounces, shadingNormal, shadingAlbedo);
 	if (sh->ggx())
 	{
 		if (PathTrace::enabled())
@@ -580,17 +807,32 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 		retColor.add(baseColor * lum);
 	}
 
+	scalar fresnel = 0;
+	if (split)
+	{
+		auto n = col.normal().unit();
+		const auto incoming = ray.direction().unit();
+		scalar cosi = n.dot(incoming);
+		const scalar nFrom = ray.ior() > 0 ? ray.ior() : scalar(1);
+		scalar nTo = sh->ior() > 0 ? sh->ior() : scalar(1.5);
+		if (cosi < 0)
+			cosi = -cosi;
+		else
+			nTo = sh->exteriorIor() > 0 ? sh->exteriorIor() : scalar(1);
+		fresnel = dielectricFresnel(cosi, nFrom, nTo);
+	}
+
 	if (doReflect)
 	{
-		// Replace the Bernoulli decision by its expectation.
-		const scalar weight = split ? std::min(scalar(1), sh->getReflectionCoefficent()) : 1;
+		// Split glass follows dielectric Fresnel. Other paths keep the
+		// authored Bernoulli weight.
+		const scalar weight = split ? fresnel : 1;
 		retColor.add(baseColor * computeReflection(ray, ref, bounces) * weight);
 	}
 
 	if (doRefract)
 	{
-		// Replace the Bernoulli decision by its expectation.
-		const scalar weight = split ? std::min(scalar(1), sh->getRefractionCoefficent()) : 1;
+		const scalar weight = split ? (scalar(1) - fresnel) : 1;
 		retColor.add(baseColor * computeRefraction(ray, ref, bounces) * weight);
 	}
 

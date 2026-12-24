@@ -56,6 +56,9 @@ protected:
 	/// Index on the outside of a closed dielectric. Air is 1. Fractures
 	/// inside glass use the host index here and 1 inside the void.
 	scalar m_exteriorIor = 1.0;
+	/// When set, a hit is a laser microfracture: the sphere is only a bound,
+	/// and the shader scatters incident light as a white crack.
+	bool m_microfracture = false;
 
 	unsigned int m_sscSamples = 0;
 	scalar m_sscRadius = 1.0;
@@ -237,6 +240,8 @@ public:
 	void setIor(scalar ior) { m_ior = ior; }
 	scalar exteriorIor() const { return m_exteriorIor; }
 	void setExteriorIor(scalar ior) { m_exteriorIor = ior; }
+	bool microfracture() const { return m_microfracture; }
+	void setMicrofracture(bool fracture) { m_microfracture = fracture; }
 	///
 	/// \brief getSscSamples
 	/// \return

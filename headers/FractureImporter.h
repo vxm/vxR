@@ -20,9 +20,12 @@ public:
 	///
 	/// \brief readPoints
 	/// Loads every vertex from an ASCII PLY. Returns false when the file
-	/// cannot be read or has no finite xyz vertices.
+	/// cannot be read or has no finite xyz vertices. When `normals` is
+	/// given, face data fills one unit normal per vertex when the mesh
+	/// has faces.
 	///
-	static bool readPoints(const std::string &fileName, std::vector<v3s> &points);
+	static bool readPoints(const std::string &fileName, std::vector<v3s> &points,
+						   std::vector<v3s> *normals = nullptr);
 };
 
 } // namespace vxCore

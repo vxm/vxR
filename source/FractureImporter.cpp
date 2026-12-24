@@ -10,9 +10,12 @@
 
 using namespace vxCore;
 
-bool FractureImporter::readPoints(const std::string &fileName, std::vector<v3s> &points)
+bool FractureImporter::readPoints(const std::string &fileName, std::vector<v3s> &points,
+								  std::vector<v3s> *normals)
 {
 	points.clear();
+	if (normals)
+		normals->clear();
 	if (!FileUtils::fileExists(fileName))
 	{
 		std::cerr << "Fracture PLY: File " << fileName << " doesn't exist" << std::endl;
@@ -55,6 +58,7 @@ bool FractureImporter::readPoints(const std::string &fileName, std::vector<v3s> 
 	const auto numVertex = std::stoul(vertexAmountTok[2]);
 	std::map<std::string, size_t> properties;
 	bool vertices = true;
+	std::size_t numFace = 0;
 	do
 	{
 		if (!nextLine())
@@ -71,7 +75,10 @@ bool FractureImporter::readPoints(const std::string &fileName, std::vector<v3s> 
 			properties.emplace(lineTokens[2], properties.size());
 		}
 		if (ts == 3 && lineTokens[0] == "element" && lineTokens[1] == "face")
+		{
 			vertices = false;
+			numFace = std::stoul(lineTokens[2]);
+		}
 	} while (line != "end_header");
 
 	const auto missing = properties.size();
@@ -97,6 +104,39 @@ bool FractureImporter::readPoints(const std::string &fileName, std::vector<v3s> 
 		if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz))
 			return false;
 		points.push_back({px, py, pz});
+	}
+
+	if (normals)
+	{
+		normals->assign(points.size(), v3s(0, 0, 0));
+		for (std::size_t f = 0; f < numFace; ++f)
+		{
+			if (!nextLine())
+				return false;
+			auto values = StringUtils::tokenizeSpace(line);
+			if (values.size() < 4)
+				continue;
+			const auto corners = std::stoul(values[0]);
+			if (corners < 3 || values.size() < corners + 1)
+				continue;
+			const auto i0 = std::stoul(values[1]);
+			for (std::size_t c = 1; c + 1 < corners; ++c)
+			{
+				const auto i1 = std::stoul(values[c + 1]);
+				const auto i2 = std::stoul(values[c + 2]);
+				if (i0 >= points.size() || i1 >= points.size() || i2 >= points.size())
+					continue;
+				const v3s n = (points[i1] - points[i0]).cross(points[i2] - points[i0]);
+				(*normals)[i0] += n;
+				(*normals)[i1] += n;
+				(*normals)[i2] += n;
+			}
+		}
+		for (auto &n : *normals)
+		{
+			if (n.length() > 0)
+				n.setUnit();
+		}
 	}
 
 	std::cout << "Fracture PLY: " << points.size() << " vertices from " << fileName << std::endl;

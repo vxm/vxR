@@ -121,11 +121,11 @@ The painted Garden warmth stills at frame 88 add unused meshes and 143 instances
 
 ### Glass microfractures
 
-`vxFractureCloud` imports the vertices of an ASCII PLY and ignores the faces. Each kept point becomes a bounding sphere. `minDistance` keeps the laser dots separate. When `hostRadius` is set, the cloud is centered and scaled to fit inside the host glass.
+`vxFractureCloud` imports the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere used only as a hit bound. `minDistance` keeps the laser dots separate. When `hostRadius` is set, the cloud is centered and scaled to fit inside the host glass.
 
-The fracture shader is a dielectric void: `ior = 1` inside each sphere and `exteriorIor = 1.5` for the surrounding glass. Rays carry the current medium, so Snell's law uses the correct ratio on entry, inside a fracture and on exit. Shadow rays skip a host with `shadowTransmit = 1` and the fracture cloud, so the lamps can light the inscribed points. An `ior` attribute alone does not turn a legacy glass shader into GGX.
+A shader with `microfracture = 1` treats a hit as a smaller anisotropic crack. A miss keeps travelling through the solid glass. A hit scatters HDR or lamp light through glass-air Fresnel facets, with a partial wrapped Lambert term from the imported normal, then continues the ray so later cracks stay visible. Shadow rays skip a host with `shadowTransmit = 1` and the fracture cloud, so the environment can light the inscribed points. `--split-glass` weights the host reflection and refraction by dielectric Fresnel.
 
-The [Garden glass still](images/garden_glass/glass.0088.0088.jpg) keeps the warm-spot camera, floor, fence and walls at frame 88 and replaces the porcelain rabbit with a solid glass sphere. The [scene](scenes/garden_glass.vx) inscribes the rabbit mesh as 544 spaced fracture spheres. The 3840 × 2160 frame used 64 samples, seed 271828, 16 workers, BVH and `--split-glass`. Scene build took 5.1 s and the render 47 min 10 s. The unfiltered RGB64 master and linear EXR passed finite-value checks.
+The [isolated test](scenes/glass_fracture_test.vx) keeps only the sphere and its base, lit by the garden HDR map. The [Garden glass scene](scenes/garden_glass.vx) keeps the warm-spot set and inscribes the rabbit as a smaller point cloud inside the host.
 
 ### Incandescent Garden
 

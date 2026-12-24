@@ -310,6 +310,10 @@ private:
 					   unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted = nullptr);
 	Color shadeGgx(const Ray &ray, const Collision &col, const Shader &shader,
 				   unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo);
+	/// Laser crack scatter. The hit sphere is only a bound; the ray keeps
+	/// travelling through the host glass after the crack.
+	Color shadeMicrofracture(const Ray &ray, const Collision &col, const Shader &shader,
+							 unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo);
 	/// One sun-disk sample and, when a BRDF sample is also drawn, one
 	/// sky sample. Returns the estimator before albedo.
 	Color domeNextEvent(const Ray &ray, const Collision &col,

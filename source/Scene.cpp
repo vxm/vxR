@@ -966,7 +966,9 @@ void Scene::buildFractureClouds()
 			throw std::invalid_argument("Missing fracture filePath on " + node->name());
 
 		std::vector<v3s> points;
-		if (!FractureImporter::readPoints(FileUtils::resolve(node->getString("filePath")), points))
+		std::vector<v3s> normals;
+		if (!FractureImporter::readPoints(FileUtils::resolve(node->getString("filePath")), points,
+										  &normals))
 			throw std::invalid_argument("Could not import fracture points from " + node->name());
 
 		auto cloud = std::make_shared<FractureCloud>();
@@ -996,7 +998,7 @@ void Scene::buildFractureClouds()
 			throw std::invalid_argument("Unknown fracture shader on " + node->name());
 		cloud->setShader(std::static_pointer_cast<Shader>(shaderNode->node()));
 		cloud->setType(VisibleType::kSemitransparent);
-		cloud->setPoints(std::move(points));
+		cloud->setPoints(std::move(points), std::move(normals));
 
 		std::cout << "Fracture cloud " << node->name() << ": " << cloud->pointCount()
 				  << " spheres of radius " << cloud->radius() << std::endl;
@@ -1195,6 +1197,11 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				throw std::invalid_argument(name + " must be 0 or 1");
 			(name == "roughBoundary" ? material.roughBoundary : material.subsurfaceGuides) = value.asInt() == 1;
 			hasParameters = true;
+		}
+		else if (name == "microfracture")
+		{
+			// A fracture flag belongs to the legacy scatter shader. It must
+			// not by itself turn the node into GGX.
 		}
 		else if (name == "multipleScattering")
 		{
@@ -1406,6 +1413,13 @@ void Scene::buildShaders()
 			shader->setIor(node->getScalar("ior"));
 		if (node->attribute("exteriorIor"))
 			shader->setExteriorIor(node->getScalar("exteriorIor"));
+		if (const auto *fracture = node->attribute("microfracture"))
+		{
+			if (fracture->valueType != ValueType::kInt ||
+				(fracture->asInt() != 0 && fracture->asInt() != 1))
+				throw std::invalid_argument(node->name() + ": microfracture must be 0 or 1");
+			shader->setMicrofracture(fracture->asInt() == 1);
+		}
 		shader->setSscSamples((unsigned int)node->getInt("sscSamples"));
 		shader->setSscRadius(node->getScalar("sscRadius"));
 		shader->setSscCoefficent(node->getScalar("sscCoefficent"));
