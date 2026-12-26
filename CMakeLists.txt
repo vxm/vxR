@@ -15,6 +15,8 @@ set(VXR_SOURCES
 	source/TimeUtils.cpp
 	source/FileUtils.cpp
 	source/MathUtils.cpp
+	source/PathRng.cpp
+	source/PathTrace.cpp
 	source/Ggx.cpp
 	source/Conductor.cpp
 	source/Mis.cpp
@@ -41,6 +43,7 @@ set(VXR_SOURCES
 	source/MeshBvh.cpp
 	source/MeshInstance.cpp
 	source/MeshLights.cpp
+	source/ThermalLayer.cpp
 	source/AccelUnitTest.cpp
 	source/ShaderUnitTest.cpp
 	source/BucketList.cpp

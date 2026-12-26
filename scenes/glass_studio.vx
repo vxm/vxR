@@ -1,0 +1,332 @@
+#vxR scene
+#format ascii 1.0
+# Glass microfracture test: solid sphere, pedestal, and a dense laser point cloud.
+# Bounding spheres locate the cracks. The fracture shader scatters HDR dome light.
+# Use --accel bvh --seed 271828 --split-glass --start-frame 88 --frame-count 1.
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 180
+    step = 1
+    stableSamples = 1
+    dollyStart = 0
+    dollyEnd = 0.65
+}
+
+node
+{
+name = "renderSettings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 1600 900
+    pixelSamples = 48
+    rayDepth = 16
+    giMultiplier = 1
+    numThreads = -1
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.669113772 -0.0632631399 0.7404623794 0 -0.0047023122 0.995989734 0.0893439309 0 -0.7431451059 -0.0632631399 0.6661329648 0 0.27 1.66 -10.45 1]
+    focusDistance = 10.42
+    thinLens = 1
+    lensSize = 0.001
+    horizontalAperture = 1.2332671535
+    verticalAperture = 1.8
+    focalLength = 6.6
+    pixelRadius = 1
+}
+
+node
+{
+name = "glass"
+type = "vxShader"
+active = "true"
+    diffuseColor = 255 255 255
+    diffuseCoeficent = 0
+    giCoeficent = 0
+    giColorMultiplier = 255 255 255
+    rayDepth = 6
+    reflectionRadius = 0
+    reflectionCoefficent = 0.1
+    reflectionColorMultiplier = 255 255 255
+    refractionRadius = 0
+    refractionSamples = 1
+    refractionCoefficent = 0.9
+    refractionColorMultiplier = 255 255 255
+    sscSamples = 0
+    sscRadius = 0
+    sscCoefficent = 0
+    sscColorMultiplier = 255 255 255
+    ior = 1.5
+    exteriorIor = 1.0
+}
+
+node
+{
+name = "fracture"
+type = "vxShader"
+active = "true"
+    microfracture = 1
+    diffuseColor = 255 255 255
+    diffuseCoeficent = 1
+    giCoeficent = 0
+    giColorMultiplier = 255 255 255
+    rayDepth = 16
+    reflectionRadius = 0
+    reflectionCoefficent = 0
+    reflectionColorMultiplier = 255 255 255
+    refractionRadius = 0
+    refractionSamples = 1
+    refractionCoefficent = 0
+    refractionColorMultiplier = 255 255 255
+    sscSamples = 0
+    sscRadius = 0
+    sscCoefficent = 0
+    sscColorMultiplier = 255 255 255
+    ior = 1.0
+    exteriorIor = 1.5
+}
+
+node
+{
+name = "onyx"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.46
+    metallic = 0.055
+    ior = 1.5
+}
+
+node
+{
+name = "jade"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.313
+    metallic = 0.038
+    ior = 1.5
+}
+
+node
+{
+name = "sun"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    conductor = "gold"
+    roughness = 0.228
+    metallic = 1
+}
+
+node
+{
+name = "paint"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.37
+    metallic = 0
+    ior = 1.5
+}
+
+node
+{
+name = "slate"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.95
+    ior = 1.01
+}
+
+node
+{
+name = "ground"
+type = "vxPlane"
+active = "true"
+    planeType = "Y"
+    x = 0
+    y = -0.7
+    z = 0
+    pointA = 0 0 0
+    pointB = 1 0 0
+    pointC = 0 0 1
+    shader = "slate"
+    color = 2 3 5
+}
+
+node
+{
+name = "moon_foot"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.6285 0 1]
+    radius = 1.23
+    height = 0.143
+    color = 3 13 16
+    shader = "onyx"
+    bevelRadius = 0.03146
+}
+
+node
+{
+name = "foot_wire"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.541 0 1]
+    radius = 1.17
+    height = 0.032
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00704
+}
+
+node
+{
+name = "porcelain_drum"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.3915 0 1]
+    radius = 1.115
+    height = 0.267
+    color = 5 53 50
+    shader = "jade"
+    bevelRadius = 0.032
+}
+
+node
+{
+name = "moon_bezel"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.239 0 1]
+    radius = 1.153
+    height = 0.038
+    color = 237 166 64
+    shader = "sun"
+    bevelRadius = 0.00836
+}
+
+node
+{
+name = "table"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.265 -0.18 0 1]
+    radius = 1.15
+    height = 0.08
+    color = 5 39 33
+    shader = "paint"
+    bevelRadius = 0.0176
+}
+
+node
+{
+name = "glass_host"
+type = "vxSphere"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -0.294 0.78 -0.104 1]
+    radius = 0.92
+    color = 250 254 255
+    shader = "glass"
+    shadowTransmit = 1
+}
+
+node
+{
+name = "rabbit_fractures"
+type = "vxFractureCloud"
+active = "true"
+    transform = [-12.3515944184 0 1.7359033895 0 0 12.4729806082 0 0 -1.7359033895 0 -12.3515944184 0 -0.47300085 -0.5514512005 -0.0357673869 1]
+    filePath = "lunar_court/rabbit_closed.ply"
+    color = 255 255 255
+    shader = "fracture"
+    radius = 0.0035
+    minDistance = 0.0094
+    hostCenter = -0.294 0.78 -0.104
+    hostRadius = 0.92
+    hostFill = 0.56
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../../../HDRI/pretoria_gardens_4k.exr"
+    gain = 0
+    gamma = 1
+}
+
+node
+{
+name = "dome"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    radius = 1000
+    intensity = 0.06
+    yaw = 132
+    lightClamp = 0
+}
+
+node
+{
+name = "backdrop"
+type = "vxPlane"
+active = "true"
+    planeType = "Z"
+    x = 0
+    y = -0.7
+    z = 3
+    pointA = 0 0 0
+    pointB = 1 0 0
+    pointC = 0 0 1
+    shader = "slate"
+    color = 2 3 5
+}
+
+node
+{
+name = "strip_6000"
+type = "vxAreaLight"
+active = "true"
+    transform = [0 1 0 0 -1 0 0 0 0 0 1 0 2.326 1.32 0.35 1]
+    intensity = 8
+    color = 255 255 255
+    temperature = 6000
+    minX = -1.6
+    maxX = 1.6
+    minY = -0.41
+    maxY = 0.41
+    samples = 2
+    castShadows = "true"
+}
+
+node
+{
+name = "strip_4200"
+type = "vxAreaLight"
+active = "true"
+    transform = [0 -1 0 0 1 0 0 0 0 0 1 0 -2.914 1.16 0.75 1]
+    intensity = 2.6
+    color = 255 255 255
+    temperature = 4200
+    minX = -1.6
+    maxX = 1.6
+    minY = -0.68
+    maxY = 0.68
+    samples = 2
+    castShadows = "true"
+}

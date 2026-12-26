@@ -4,6 +4,8 @@
 #include "Ggx.h"
 #include "Mis.h"
 #include "MathUtils.h"
+#include "PathRng.h"
+#include "PathTrace.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -90,6 +92,9 @@ inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &m
 {
 	for (unsigned step = 0; ; ++step)
 	{
+		PathRng::setWalk(step);
+		if (vxCompute::PathTrace::enabled())
+			vxCompute::PathTrace::sss(step, false);
 		// Keep even highly reflective, optically thick walks finite in expectation.
 		if (step >= 32)
 		{
@@ -108,6 +113,8 @@ inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &m
 		scalar field;
 		if (collision(solid, medium, p, dir, p.distance(hit.position()), field))
 		{
+			if (vxCompute::PathTrace::enabled())
+				vxCompute::PathTrace::sss(step, true);
 			if (medium.subsurfaceAbsorptionVariation)
 			{
 				const scalar factor = 1 + medium.subsurfaceAbsorptionVariation * field;

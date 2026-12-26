@@ -949,6 +949,23 @@ void Scene::buildSpheres()
 			if (transmit->asInt() == 1)
 				sphereGeo->setType(VisibleType::kSemitransparent);
 		}
+		if (const auto *attr = node->attribute("glassAbsorption"))
+		{
+			if (attr->valueType != ValueType::kVector3d)
+				throw std::invalid_argument("Expected RGB glassAbsorption on " + node->name());
+			const auto sigma = attr->asVector3d();
+			for (const auto s : {sigma.x(), sigma.y(), sigma.z()})
+				if (s < 0 || !std::isfinite(s))
+					throw std::invalid_argument("Invalid glassAbsorption on " + node->name());
+			const auto sh = sphereGeo->shader();
+			if (!sh || sh->ggx() || sh->microfracture() ||
+				!(sh->ior() > 0) || !std::isfinite(sh->ior()) ||
+				!(sh->exteriorIor() > 0) || !std::isfinite(sh->exteriorIor()))
+				throw std::invalid_argument("Expected dielectric shader with positive indices on " + node->name());
+			if (sphereGeo->type() == VisibleType::kSemitransparent)
+				throw std::invalid_argument("glassAbsorption conflicts with shadowTransmit on " + node->name());
+			sphereGeo->setGlassAbsorption(sigma);
+		}
 
 		m_geometries.emplace_back(sphereGeo);
 		m_accel->addVisible(sphereGeo);
@@ -1419,6 +1436,13 @@ void Scene::buildShaders()
 				(fracture->asInt() != 0 && fracture->asInt() != 1))
 				throw std::invalid_argument(node->name() + ": microfracture must be 0 or 1");
 			shader->setMicrofracture(fracture->asInt() == 1);
+			if (shader->microfracture())
+			{
+				if (!node->attribute("ior"))
+					shader->setIor(1);
+				if (!(shader->ior() > 0) || !std::isfinite(shader->ior()))
+					throw std::invalid_argument(node->name() + ": fracture ior must be positive and finite");
+			}
 		}
 		shader->setSscSamples((unsigned int)node->getInt("sscSamples"));
 		shader->setSscRadius(node->getScalar("sscRadius"));

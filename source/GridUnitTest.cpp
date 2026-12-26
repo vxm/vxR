@@ -1,6 +1,7 @@
 #include "GridUnitTest.h"
 
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -45,6 +46,140 @@ int cast(Grid &grid, const Ray &ray, Collision &col)
 		return 0;
 	}
 	return grid.throwRay(ray, col);
+}
+
+void testBlockPaint()
+{
+	Grid grid(v3s::zero, 8);
+	grid.setResolution(8);
+	grid.setStuds(false);
+	grid.vxAt(2, 3, 4).setByte(3);
+	const Color tint(.6, .7, .8, .375);
+	grid.setColor(tint);
+	grid.updateCaches();
+	const auto same = [](const Color &a, const Color &b) {
+		return a.r() == b.r() && a.g() == b.g() && a.b() == b.b() && a.alpha() == b.alpha();
+	};
+	const auto face = [&](const v3s &n, scalar offset = 0, VisionType type = VisionType::kAll) {
+		const auto tangent = n.x() == 0 ? v3s::constX : v3s::constZ;
+		const Ray ray(grid.getVoxelPosition(2, 3, 4) + n * 2 + tangent * offset, n.inverted(), type);
+		Collision hit;
+		if (!cast(grid, ray, hit))
+			fail("missing coloured voxel face");
+		return hit;
+	};
+	const auto front = v3s::constZ;
+	const auto plain = face(front);
+	if (!same(plain.color(), Color::indexColor(3) * tint))
+		fail("disabled block paint changed the palette");
+	grid.setBlockVariation(.3);
+	const auto varied = face(front).color();
+	for (const auto &n : {v3s::constX, v3s::constMinusX, v3s::constY, v3s::constMinusY,
+						  v3s::constZ, v3s::constMinusZ})
+		if (!same(face(n, .3, VisionType::kOpaque).color(), varied))
+			fail("block tint changed with face, UV or ray type");
+	const auto repeat = std::async(std::launch::async, [&] {
+		MU::seedRand(27, 2);
+		const scalar expected = MU::getRand();
+		MU::seedRand(27, 2);
+		const auto sample = face(front);
+		return same(varied, sample.color()) && MU::getRand() == expected;
+	}).get();
+	if (!repeat || same(plain.color(), varied) || varied.alpha() != tint.alpha())
+		fail("block tint changed alpha, consumed sample randomness or varied between workers");
+
+	// Each offset is a fraction of a unit cell, from the centre outwards.
+	using Pattern = CirclesMap::Pattern;
+	grid.setCircleStrength(1);
+	const auto expect = [&](scalar distance, scalar gain) {
+		for (const auto &n : {v3s::constX, v3s::constY, v3s::constZ})
+		{
+			const auto painted = face(n, distance).color();
+			if (!sameColor(painted, varied * gain) || painted.alpha() != tint.alpha())
+				fail("circle radius, pigment or alpha on a plain voxel");
+		}
+	};
+	expect(0, 1.10); expect(.25, 1.10 * .82); expect(.34, 1); expect(.46, .72);
+	grid.setCirclePattern(Pattern::Disk);
+	expect(.349, 1.14); expect(.351, 1); expect(.495, 1);
+	grid.setCirclePattern(Pattern::Rings);
+	expect(.074, .68); expect(.076, 1); expect(.299, 1); expect(.305, .60);
+	expect(.311, 1.18); expect(.399, 1.18); expect(.405, .60); expect(.411, .94);
+	expect(.489, .94); expect(.491, .74);
+	grid.setCircleStrength(.5);
+	expect(.35, 1.09);
+	const auto shadow = face(front, 0, VisionType::kOpaque);
+	const auto c = grid.getVoxelPosition(2, 3, 4);
+	if (!grid.occupancyValid() || shadow.m_primitiveId != plain.m_primitiveId ||
+		shadow.normal() != plain.normal() || shadow.position() != plain.position() ||
+		!grid.hasCollision(Ray(c + front * 2, v3s::constMinusZ)) ||
+		grid.hasCollision(Ray(c + v3s(.51, 0, 2), v3s::constMinusZ)))
+		fail("paint changed occupancy, normals or shadow geometry");
+
+	grid.setCircleStrength(0);
+	grid.setBlockVariation(0);
+	if (!same(face(front).color(), plain.color()))
+		fail("turning paint off did not recover the original colour");
+	grid.setBlockVariation(.3);
+	grid.setPosition({-8, 4, 1});
+	grid.setStuds(true);
+	grid.updateCaches();
+	const auto seam = face(v3s::constY, .46).color();
+	grid.setCircleStrength(1);
+	if (!same(face(v3s::constY).color(), varied) || !same(seam, varied * .72) ||
+		!same(face(v3s::constY, .46).color(), seam))
+		fail("stud lost the supporting cell tint or acquired a second seam");
+
+	grid.setStuds(false);
+	grid.setCircleStrength(0);
+	grid.setSize(16);
+	for (long x = 0; x < 8; ++x)
+		grid.vxAt(x, 3, 4).setByte(3);
+	grid.updateCaches();
+	bool brighter = false, darker = false, hue = false;
+	const auto base = plain.color();
+	for (long x = 0; x < 8; ++x)
+	{
+		const Ray ray(grid.getVoxelPosition(x, 3, 4) + front * 3, v3s::constMinusZ);
+		Collision hit, ref;
+		if (!grid.throwRay(ray, hit) || !grid.throwRayReference(ray, ref) ||
+			!same(hit.color(), ref.color()) || (x == 2 && !same(hit.color(), varied)))
+			fail("moving, resizing or changing traversal altered a cell tint");
+		const auto p = hit.color();
+		const scalar r = p.r() / base.r(), g = p.g() / base.g(), b = p.b() / base.b();
+		brighter |= r > 1;
+		darker |= r < 1;
+		hue |= r != g;
+		if (std::min({r, g, b}) < .7 || std::max({r, g, b}) > 1.3 ||
+			std::max({r, g, b}) - std::min({r, g, b}) > .075 || p.alpha() != tint.alpha())
+			fail("block variation exceeded its strength or hue budget");
+	}
+	if (!brighter || !darker || !hue)
+		fail("nearby blocks lack independent intensity or hue variation");
+
+	// At maximum strength some cells saturate before the circular highlight.
+	grid.setColor(Color(1, 1, 1, tint.alpha()));
+	grid.setBlockVariation(1);
+	grid.setCirclePattern(Pattern::Disk);
+	grid.setCircleStrength(1);
+	for (long x = 0; x < 8; ++x)
+	{
+		Collision hit;
+		if (!grid.throwRay(Ray(grid.getVoxelPosition(x, 3, 4) + front * 3, v3s::constMinusZ), hit))
+			fail("lost a bright voxel");
+		const auto p = hit.color();
+		for (scalar channel : {p.r(), p.g(), p.b()})
+			if (!(channel >= 0 && channel <= 1))
+				fail("paint exceeded the albedo range");
+	}
+	for (auto setter : {&Grid::setBlockVariation, &Grid::setCircleStrength})
+		for (scalar bad : {-0.1, 1.1, std::numeric_limits<scalar>::quiet_NaN()})
+			try
+			{
+				(grid.*setter)(bad);
+				fail("accepted an invalid block paint setting");
+			}
+			catch (const std::invalid_argument &) {}
 }
 
 void testBevels()
@@ -416,6 +551,7 @@ int GridUnitTest::testGrid()
 	std::cout << "== voxel coordinates, traversal and stud shading\n";
 	g_fails = 0;
 	testMedia();
+	testBlockPaint();
 	testBevels();
 	testVoxelization();
 	testGrounded();

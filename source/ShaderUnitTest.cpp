@@ -1566,6 +1566,39 @@ void testFractures()
 	shader.setMicrofracture(true);
 	if (!shader.microfracture())
 		fail("microfracture shader flag did not stay set");
+
+	// At normal incidence a 1.5:1 interface reflects 1/25. The sum of
+	// both boundaries and all successive round trips is 1/13.
+	if (std::abs(FractureCloud::gapReflectance(1, 1.5, 1) - 1.0/13) > 1e-14 ||
+		FractureCloud::gapReflectance(0.7, 1.5, 1) != 1 ||
+		FractureCloud::gapReflectance(0, 1.5, 1.5) != 0)
+		fail("air gap normal incidence, total reflection or index match");
+	for (int j = 0; j <= 1000; ++j)
+	{
+		const scalar c = j / 1000.0;
+		const scalar r = FractureCloud::gapReflectance(c, 1.5, 1);
+		if (!(r >= 0 && r <= 1) || r != FractureCloud::gapReflectance(-c, 1.5, 1))
+			fail("air gap reflectance range or orientation");
+	}
+	auto material = std::make_shared<Lambert>();
+	material->setMicrofracture(true);
+	material->setIor(1);
+	FractureCloud cluster;
+	cluster.setShader(material);
+	cluster.setRadius(0.01);
+	cluster.setPoints({v3s(0,0,0)});
+	Ray probe({0,0,-1}, {0,0,1});
+	if (cluster.hasCollision(probe))
+		fail("index matched cracks should disappear");
+	probe.setIor(1.5);
+	Collision facet;
+	if (!cluster.throwRay(probe, facet) || facet.position().length() >= cluster.radius() ||
+		std::abs(facet.normal().length()-1) > 1e-12)
+		fail("expected a finite facet inside the acceleration bound");
+	Ray rim({0.0099,0,-1}, {0,0,1});
+	rim.setIor(1.5);
+	if (cluster.hasCollision(rim))
+		fail("empty space near the fracture bound should be transparent");
 }
 
 void testPhysicalAreaAndFog()

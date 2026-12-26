@@ -36,6 +36,7 @@ class TriangleMesh final : public Geometry
 	std::vector<v3s> m_vertices;
 	/// Signed mean curvature in inverse world units, only for shaders that use it.
 	std::vector<scalar> m_curvature;
+	std::vector<scalar> m_interiorEmission;
 	scalar m_smoothAngle = 0;
 	bool m_windingVisibility = false;
 	std::vector<v3s> m_cornerNormals;
@@ -78,7 +79,12 @@ public:
 	void setWindingVisibility() { m_windingVisibility = true; }
 	bool windingVisibility() const { return m_windingVisibility; }
 	std::optional<v3s> geometricNormal(const Collision &hit) const override;
+	/// Unnormalised interpolation before a ray-dependent silhouette fallback.
+	v3s interpolatedNormal(const Collision &hit) const;
 	void prepareCurvature();
+	/// Diffuse exitance of a unit source function inside a closed emitting mesh.
+	void prepareInteriorEmission(scalar meanFreePath, unsigned workers, scalar curvatureScale);
+	scalar interiorEmission(const Collision &hit) const;
 	scalar curvatureMask(const Collision &hit, scalar scale) const override;
 	v3s materialPosition(const v3s &world) const override
 	{

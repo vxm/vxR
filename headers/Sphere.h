@@ -2,6 +2,7 @@
 #define SPHERE_H
 
 #include "ConvexGeometry.h"
+#include <optional>
 
 namespace vxCore
 {
@@ -12,9 +13,13 @@ namespace vxCore
 class Sphere final : public ConvexGeometry
 {
 	scalar m_radius = 0.50;
+	// Presence selects a polished dielectric, including optically clear (0,0,0).
+	std::optional<v3s> m_glassAbsorption;
 
 public:
 	Sphere() = default;
+	void setGlassAbsorption(const v3s &sigma) { m_glassAbsorption = sigma; }
+	const std::optional<v3s> &glassAbsorption() const { return m_glassAbsorption; }
 	scalar curvatureMask(const Collision &, scalar scale) const override;
 
 	///

@@ -317,7 +317,35 @@ Common types:
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.
 
-The host glass stays a clear dielectric. Each fracture sphere is only a bound for the acceleration structure. A shader with `microfracture = 1` tests a smaller anisotropic crack inside that bound. A miss keeps travelling through the solid glass. A hit scatters light from the HDR dome through glass-air Fresnel facets, with a partial wrapped Lambert term from the imported normal, then continues the ray so later cracks stay visible. Shadow rays skip the host when `shadowTransmit = 1`, so the dome can light the inscribed points. The [isolated test](scenes/glass_fracture_test.vx) keeps only the sphere and its base, lit by the HDR map. The [Garden glass scene](scenes/garden_glass.vx) keeps the warm-spot set.
+With `microfracture = 1`, each bound encloses twelve finite disks with deterministic orientations. A ray can miss all of them. Disk intersections use their own normals. The PLY normals do not shade a fictitious solid surface. The ray carries the host index and the fracture shader sets the gap index (`ior = 1` by default). Use a real closed host with `--split-glass`. Changing `hostRadius` on the cloud only changes the fit.
+
+For each polarization the two parallel gap interfaces return `2F/(1+F)` after summing incoherent internal reflections. The remaining energy travels forward in the host. At total internal reflection all energy reflects. Traced rays can reach other cracks, area emitters, nearby geometry and the HDR sky through the glass. Use visible emitters for glints. Ideal point lights have no area for a mirror ray to intersect. Straight shadow rays still skip the cloud and any host marked `shadowTransmit = 1`.
+
+Compare the [daylight sphere](scenes/glass_fracture_test.vx) with the [studio study](scenes/glass_studio.vx) or the [Garden glass scene](scenes/garden_glass.vx). The studio uses larger sites, a dark backdrop and two side panels. The [three-panel portrait](scenes/glass_luminous.vx) increases the population from 7,032 to 8,226 sites and the bound radius from 0.0035 to 0.0043. These close-ups require the local rabbit scan and Pretoria panorama. Keep denoising off when checking individual facets.
+
+~~~sh
+./build/vxR -r -scene scenes/glass_studio.vx --accel bvh --seed 271828 --split-glass --start-frame 88 --frame-count 1 --res 3840x2160 --samples 96 --threads 16 --no-denoise --out garden_glass/studioAfter96.png
+python3 -B tools/test_fractures.py
+~~~
+
+### Layered engraving in a polished sphere
+
+On a `vxSphere`, `glassAbsorption = 0.065 0.019 0.012` enables polished dielectric transport. These are illustrative linear RGB absorption coefficients in inverse scene units. Use `0 0 0` for clear glass without bulk loss. Omit the attribute to retain the legacy material. The new boundary takes the non-GGX shader's refractive indices and replaces its color and lobe controls with Snell refraction, unpolarized dielectric Fresnel and total internal reflection. Camera-path transmission carries the squared incident-to-transmitted index ratio, which cancels across a complete traversal. Each interior segment of length `d` contributes `exp(-glassAbsorption * d)`, including segments between cracks. A reflection outside the glass sees no bulk tint.
+
+Leave `shadowTransmit` off. Straight shadow rays stop at the sphere. Indirect paths from the receiver can reach the panels through the sphere, concentrating light onto the base. With `--split-glass` the first three path levels can trace both branches. Later events sample one branch with its Fresnel probability. Use a camera outside one solid sphere in air containing only the engraving. Overlapping dielectrics, a camera inside the glass and sources with zero angular extent are outside this model.
+
+The [laser site planner](tools/engrave_glass.py) projects the closed bunny triangles from six axial views and one oblique view. It keeps the visible surface samples, gives more weight to the presentation side, snaps depth to focus planes and enforces minimum spacing within each plane. The plane separation equals the minimum pitch. The engraved oval sits one pitch below the body cutoff. Its dots and double rim lie in a single plane. Both clouds rotate together after planning. No opaque surface or light source is added inside the glass.
+
+The default pitch is 0.0042 scene units. Each bunny cluster fits inside a radius of 0.47 pitch and each ground cluster inside 0.40 pitch. This is a rendering approximation of [multi-view engraving](https://3dcrystal.com/blog/post/how-360-point-cloud-engraving-works-in-subsurface-laser-engraving) with [separation between damage sites](https://patents.google.com/patent/EP3119728A1/en). The parameters are artistic choices. The planner does not calculate a machine's focal compensation or pulse energy.
+
+From the checkout root with NumPy and the Pretoria panorama available, generate the files and render the comparisons. The first render keeps the old vertex cloud and lighting. The [queue](queues/engraving.queue) renders the new engraving in the same light at 128 samples and depth 16, then a warm and cool panel study at 256 samples and depth 32. The original plate uses `scenes/glass_luminous.vx` with the same frame, seed and 128-sample settings.
+
+~~~sh
+python3 -B tools/engrave_glass.py
+python3 -B tools/test_engrave_glass.py
+./build/vxR -r -scene images/garden_glass/engraved-glass.vx --accel bvh --seed 271828 --split-glass --start-frame 88 --frame-count 1 --res 3840x2160 --samples 128 --threads 16 --no-denoise --out garden_glass/glassTransmission128.png --stats-out images/garden_glass/glassTransmission128.json
+./build/vxR --queue queues/engraving.queue --res 3840x2160 --threads 16 --accel bvh
+~~~
 
 ## Incandescent Garden
 
@@ -341,6 +369,58 @@ On a standalone `vxGeometry`, add these optional fields to the mesh node.
 `emission` is outgoing linear RGB radiance at normal incidence, independent of the reflective surface color. Values can exceed one. The transformed triangle winding defines the emitting side. A zero or omitted optical depth gives constant radiance over the front hemisphere. For each positive channel depth τ, a thin, locally planar absorbing layer with matched refractive index multiplies radiance by exp(−τ(1/μ − 1)), where μ is the cosine with the outward shading normal. This models a warm glow in RGB. Temperature, heat transport and a blackbody spectrum are outside the model.
 
 GGX uses multiple importance sampling between material directions and uniform points over the combined world area of all emitting triangles. The shadow ray must reach the sampled triangle first. Only the emitted term competes with the area sample. Reflected light keeps its full path weight. `--no-mis` uses material directions alone. Legacy reflection, refraction and GI see emission on a hit. Mesh sources do not yet illuminate fog directly or support instancing.
+
+### A luminous interior
+
+For a soft, glowing solid, use the following fields on a closed, outward-wound `vxGeometry`. Leave out `emissionOpticalDepth` to keep the silhouette luminous.
+
+~~~
+    emission = 0.93 0.15 0.018
+    interiorEmission = 6.5 4.4 2.58
+    emissionMeanFreePath = 0.28
+    emissionCurvatureScale = 0.14
+~~~
+
+`emission` supplies a constant radiance floor. For an interior chord of length d, the additional radiance is `interiorEmission × (1 − exp(−d / emissionMeanFreePath))`. The length is in world units. A diffuse outer layer redistributes the incident light over the outward hemisphere. At load time the renderer integrates 128 deterministic cosine-weighted directions per triangle, then averages by area at shared vertices. The optional positive `emissionCurvatureScale` varies transmission over ridges and hollows. Camera rays, reflected and refracted rays and direct light samples all interpolate the same field. This approximation assumes homogeneous emission and absorption inside the solid. It omits internal scattering and heat diffusion.
+
+The generator [repairs three overlapping underside caps](tools/bunny_cap.py) in a separate copy of the bunny. It keeps the source scan intact. Use `soft-off.vx` for the dark control with the same repaired geometry.
+
+On `vxRenderSettings`, `meshLightSamples = 4` draws one light sample in each of four equal-area strata per GGX hit. The default is one. Increasing this count helps resolve soft shadows. Increasing `rayDepth` allows longer chains of reflections and transmissions. The small upright image of the bunny in the crystal takes four interfaces, including two internal reflections. The study keeps the Garden's existing fixed-coefficient glass and uses the same seed and sample budget at every depth.
+
+~~~sh
+python3 -B tools/garden_incandescent.py
+for shot in bunny-soft bunny-depth8 bunny-depth12
+do
+    ./build/vxR -r -scene "images/incandescent/$shot.vx" --res 3840x2160 --samples 192 --threads 16 --accel bvh --split-glass --seed 271828 --quiet --out "incandescent/$shot-4k.png" --stats-out "images/incandescent/$shot-4k.json"
+done
+python3 -B tools/compare_incandescent.py images/incandescent/bunny-{soft,depth8,depth12}-4k.npy
+~~~
+
+The [porcelain comparison](scenes/garden/instances.html?study=porcelain) changes the emitting material. The [bounce comparison](scenes/garden/instances.html?study=depth) keeps it fixed. The NumPy tool checks the renderer statistics and reports linear luminance in fixed image windows before denoising and display conversion. Choose the first argument as the reference. The PNG is for display, the EXR holds linear 32-bit channels and the unfiltered NPY holds binary64 RGB.
+
+For a separate lighting experiment, compare `card.vx` with `bunny-depth8.vx`. A matte white panel outside the left edge of the frame reflects the rabbit's light into the foreground. It has no emission. To try these studies quickly, use `--res 640x360 --samples 48` and distinct output names.
+
+### Directional emission
+
+To redistribute a fixed amount of emitted light, add one angular setting to a mesh with `emission`. These two settings preserve the cosine-weighted hemispherical average of each RGB channel at each point. Radiance along a particular ray can change. A camera, a reflected ray and a point receiving light from the mesh all use the same directional law. The geometric triangle normal still controls visibility and the area-to-solid-angle conversion.
+
+* `emissionFacing = 0.86 0.77 0.99` gives the [yellow-edge study](scenes/garden/instances.html?study=facing). For a flat face the gain is `1 + strength × (2μ² − 1)`, where μ is the nonnegative cosine between the outward shading normal and the outgoing ray. The three strengths range from zero to one. Blue falls off fastest here. On smooth meshes the renderer subtracts the correct projected mean of μ², `(1 + ns·ng)² / 8`, before scaling the contrast.
+* `emissionLayer = 3200 2200 0.8` models a hot interior seen through a cooler, emitting and absorbing skin. The inputs are core temperature in kelvin, skin temperature in kelvin and grey optical depth along the normal. Both temperatures must project into positive linear RGB, the core must be at least as hot as the skin and depth must be positive. Equal temperatures leave emission unchanged.
+
+The [layer calculation](source/ThermalLayer.cpp) integrates [Planck radiance](https://www.pbr-book.org/4ed/Radiometry%2C_Spectra%2C_and_Color/Light_Emission) against the [CIE 1931 observer](data/spectra/README.md) at 1 nm intervals from 380 to 780 nm, without D65 illumination. For each wavelength, the [constant-source solution](https://nexsci.caltech.edu/workshop/2023/molliere_radiative_transfer_corrected.pdf#page=12) is `Bskin + (Bcore − Bskin) × exp(−τ / μ)`. This assumes a locally flat, non-scattering layer and ignores refraction at its boundary. As μ approaches zero, the skin retains its own glow. The renderer normalizes the resulting angular shape in linear RGB, accounting for the difference between shading and face normals. Temperatures control the angular color change. The scene's existing RGB emission sets the overall power, so this is a relative model without an absolute calibration in watts.
+
+Use only one of `emissionFacing`, `emissionLayer` and `emissionOpticalDepth` at a time. The older optical-depth option absorbs light without re-emission or normalization.
+
+~~~sh
+python3 -B tools/garden_incandescent.py
+for shot in bunny-facing bunny-thermal
+do
+    ./build/vxR -r -scene "images/incandescent/$shot.vx" --res 3840x2160 --samples 192 --threads 16 --accel bvh --split-glass --seed 271828 --quiet --out "incandescent/$shot-4k.png" --stats-out "images/incandescent/$shot-4k.json"
+done
+python3 -B tools/compare_incandescent.py images/incandescent/bunny-{depth8,facing,thermal}-4k.npy
+~~~
+
+The [warm-edge comparison](scenes/garden/instances.html?study=thermal) keeps the camera, scene, depth, sample budget and mesh power fixed.
 
 ## Geometry instancing
 
@@ -432,6 +512,60 @@ active = "true"
 ```
 
 Each cut clears voxel centers inside or on an ellipsoid in world units. The three radii are positive semiaxes. Optional `roll` rotates the ellipsoid from +X toward +Y in degrees about its Z axis. Cuts run after fractals and column filling, before `grounded = 1` removes disconnected solids.
+
+### Celadon blocks and the gold raven
+
+The same generator also makes `raven-84`, `raven-128`, `raven-168` and `raven-224`. These seat the sculpture deeper inside the tiger, on a level patch of the same grid. A smaller opening in the roof admits direct sun. All four keep the tiger's physical size and set the bevel radius to 16.5% of one cell.
+
+Use these optional fields on a `vxGrid` to vary its finish.
+
+~~~
+    blockVariation = 0.16
+    circlePattern = "rings"
+    circleStrength = 0.70
+~~~
+
+Both strengths range from 0 to 1 and default to zero. The local cell coordinates determine a shared brightness change and a smaller hue shift. The tint follows a block and its stud across frames, with no extra voxel storage or random path samples. The pattern repeats in each face's local coordinates. Choose `"rings"` for the [original 2015 concentric design](https://github.com/vxm/vxR/commit/36b0e15835e60240ac8fe21d27a40f874ad2110a) in the block's own pigment, `"disk"` for a solid circle or `"rim"` for a bordered dot (default). The pattern changes albedo. Actual contact shadows still come from the geometry.
+
+~~~sh
+python3 -B tools/garden_tiger.py
+for shot in raven raven-224 raven-rings raven-glaze
+do
+    name=$shot
+    if [ "$shot" = raven ]; then name=raven-original; fi
+    ./build/vxR -r -scene "images/tiger/$shot.vx" --res 3840x2160 --samples 128 --threads 16 --accel bvh --split-glass --seed 271828 --quiet --out "tiger/$name-4k.png" --stats-out "images/tiger/$name-4k.json"
+done
+~~~
+
+Compare the [recess and resolution](scenes/garden/instances.html?study=recess) or just the [paint on the 224³ grid](scenes/garden/instances.html?study=circles). The [stronger glaze](scenes/garden/instances.html?study=glaze) uses full circle strength and 0.25 block variation. Use `raven-variation` for tint alone, or `raven-disk` and `raven-rim` to try the other patterns.
+
+For the [256-sample 4K master](scenes/garden/instances.html?study=master), keep the original ring strength and double the sampling budget.
+
+~~~sh
+./build/vxR -r -scene images/tiger/raven-rings.vx --res 3840x2160 --samples 256 --threads 12 --accel bvh --split-glass --seed 271828 --quiet --out tiger/raven-rings-256-4k.png --stats-out images/tiger/raven-rings-256-4k.json
+~~~
+
+The [honey glaze study](scenes/garden/instances.html?study=amphora) replaces the stepped relief on the left with a [scanned Greek vase](scenes/garden/companion-credits.txt). It keeps the tiger, raven, stones, camera and sky of `raven-rings`. Use `raven-amphora_garden.vx` for the wide view.
+
+~~~sh
+./build/vxR -r -scene images/tiger/raven-amphora.vx --res 3840x2160 --samples 128 --threads 12 --accel bvh --split-glass --seed 271828 --quiet --out tiger/raven-amphora-4k.png --stats-out images/tiger/raven-amphora-4k.json
+~~~
+
+### Ground mist in the Garden
+
+All three wide views use the honey-glazed vase, 224³ painted tiger, gold raven and original Pretoria sky. [Compare the framing](scenes/garden/instances.html?study=framing) with a fog bank 0.34 scene units high at 5.8 times its original density. The centered camera aims at the clock and shortens the focal length from 2.96 to 2.85.
+
+[Compare the mist](scenes/garden/instances.html?study=mist) with that centered camera held fixed. Three winding banks of denser mist reach at most 0.135 units above the floor in `garden-silk`. Open patches reveal stones and brass inlay. All three views trace up to eight scattering orders.
+
+~~~sh
+python3 -B tools/garden_tiger.py
+for shot in garden-ground garden-centered garden-silk
+do
+    ./build/vxR -r -scene "images/tiger/$shot.vx" --res 3840x2160 --samples 192 --threads 12 --accel bvh --split-glass --seed 271828 --quiet --out "tiger/$shot-4k.png" --stats-out "images/tiger/$shot-4k.json"
+done
+~~~
+
+The generator writes `garden-wisps.txt` beside the scenes, with 128 × 32 × 120 binary64 density values in decimal form, X varying fastest.
 
 ## Daylight Court
 

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>vxR · Light inside glass</title>
+<style>
+*{box-sizing:border-box}body{background:#0a1017;color:#eff4f6;font:16px system-ui;margin:3vh auto;width:min(94vw,1500px)}
+header,footer{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+h1{font:normal 30px Georgia;margin:6px auto 6px 0}p{color:#bbc7ce;line-height:1.4}
+button,select{background:#1e2d3a;color:inherit;font:inherit;padding:.55rem;border:0;border-radius:.35rem}
+button,select,input{cursor:pointer}main{position:relative;aspect-ratio:16/9;overflow:hidden;margin:14px 0;cursor:ew-resize;touch-action:pan-y}
+img{width:100%;display:block;user-select:none;pointer-events:none}
+#old{position:absolute;inset:0;clip-path:inset(0 50% 0 0)}
+i{position:absolute;top:0;bottom:0;left:50%;width:1px;background:#fff}
+input{flex:1;accent-color:#efc48c;min-width:4rem}a{color:#efc48c}
+</style>
+<header><h1>vxR · Light inside glass</h1>
+<select aria-label="Comparison" id="scene"><option>Original to portrait</option><option>Glass transport</option><option>Engraving and floor</option><option>Studio lighting and quality</option></select>
+<select aria-label="View" id="zoom"><option>Full frame</option><option>Face</option><option>Paws and oval</option><option>Light on pedestal</option></select></header>
+<main><img id="newer" alt="After"><div id="old"><img id="older" alt="Before"></div><i></i></main>
+<footer><button id="before">Before</button><input aria-label="Amount of before image" type="range" value="50" id="mix"><button id="after">After</button></footer>
+<p id="description"></p><footer id="links"></footer>
+<script>
+const get=id=>document.getElementById(id);
+const stems=['glassHero128','glassTransmission128','glassLayered128','glassPortrait256'];
+const pairs=[[0,3],[0,1],[1,2],[2,3]];
+const caption=['Original scan vertices and glass → layered bunny on an engraved oval, with revised lighting and quality.',
+ 'Same vertices and light. Straight shadow transmission → polished glass with refraction of indirect light and bulk absorption.',
+ 'Same polished sphere and lights. Scan vertices → seven-view sampling, a new pose and a planar oval.',
+ 'Same glass and engraving. New panel positions, intensity, colour temperature, dome and backdrop.'];
+function change(){
+ const k=get('scene').selectedIndex,z=get('zoom').selectedIndex;
+ get('description').textContent=caption[k]+'  3840 × 2160 · Frame 88 · Seed 271828 · No denoising · '+(k===0||k===3?'128 → 256 samples, depth 16 → 32':'128 samples, depth 16');
+ get('links').replaceChildren();
+ pairs[k].forEach((n,i)=>{
+  const base='../../images/garden_glass/'+stems[n]+'.0088.',img=get(i?'newer':'older');
+  if(img.getAttribute('src')!==base+'png')img.src=base+'png';
+  img.style.transformOrigin=['50% 50%','38% 31%','50% 72%','50% 100%'][z];
+  img.style.transform=z?'scale(3)':'none';
+  for(const ext of ['png','exr','npy']){
+    const a=document.createElement('a');a.href=base+ext;a.textContent=(i?'After ':'Before ')+ext.toUpperCase();get('links').append(a);
+  }
+ });
+}
+function compare(n){const mix=get('mix');mix.value=n;get('old').style.clipPath='inset(0 '+(100-mix.value)+'% 0 0)';document.querySelector('i').style.left=mix.value+'%'}
+const view=document.querySelector('main');
+function slide(e){const rect=view.getBoundingClientRect();compare(100*(e.clientX-rect.left)/rect.width)}
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);slide(e)};
+view.onpointermove=e=>{if(view.hasPointerCapture(e.pointerId))slide(e)};
+get('before').onclick=()=>compare(100);get('after').onclick=()=>compare(0);
+get('mix').oninput=e=>compare(e.target.value);get('scene').onchange=get('zoom').onchange=change;change();
+</script></html>

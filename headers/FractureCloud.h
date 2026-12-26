@@ -1,6 +1,7 @@
 #ifndef VXFRACTURECLOUD_H
 #define VXFRACTURECLOUD_H
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -13,8 +14,8 @@ namespace vxCore
 
 ///
 /// Interior laser microfractures: one bounding sphere per imported point.
-/// The spheres sit inside a host glass volume. Collision is closest-hit
-/// against those spheres, including the exit when a ray starts inside one.
+/// The BVH encloses each cluster. Microfracture shading intersects finite
+/// facets, while ordinary shaders retain solid sphere intersections.
 ///
 class FractureCloud final : public Geometry
 {
@@ -25,6 +26,13 @@ class FractureCloud final : public Geometry
 	v3s m_hostCenter{0, 0, 0};
 	scalar m_hostRadius = 0.0;
 	scalar m_hostFill = 0.78;
+
+	struct Facet
+	{
+		v3s offset, normal;
+		scalar radius;
+	};
+	std::vector<std::array<Facet, 12>> m_facets;
 
 	struct Node
 	{
@@ -47,6 +55,7 @@ class FractureCloud final : public Geometry
 
 public:
 	FractureCloud();
+	static scalar gapReflectance(scalar cosine, scalar host, scalar gap);
 
 	scalar radius() const { return m_radius; }
 	void setRadius(scalar radius) { m_radius = radius; }

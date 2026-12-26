@@ -79,14 +79,17 @@ private:
 	/// depend on the number of threads.
 	bool m_seeded = false;
 	bool m_stableSamples = false;
+	bool m_pathRng = false;
 	std::uint64_t m_seed = 0u;
 	/// Balance-heuristic MIS for the dome sun and sky. On by default.
 	bool m_mis = true;
+	unsigned m_meshLightSamples = 1;
 	bool m_splitGlass = false;
 	bool m_manifold = false;
 	bool m_caustics = false;
 	std::vector<const Sphere *> m_glassTargets;
 	std::atomic<std::int64_t> m_renderNs{0};
+	int m_pathTraceFrame = 0;
 
 	/// One worker owns all samples for each pixel in [begin, end).
 	void renderSpan(unsigned begin, unsigned end, const Camera &camera, Sampler &sampler);
@@ -129,6 +132,7 @@ public:
 	/// When set, dome sun and sky are shared by a BRDF sample, a sun-disk
 	/// shadow ray, and a sky shadow ray. GGX uses only its BRDF sample when off.
 	void setMis(bool mis);
+	void setMeshLightSamples(unsigned count) { m_meshLightSamples = std::max(1u, count); }
 	void setManifold(bool enabled) { m_manifold = enabled; }
 	void setCaustics(bool enabled) { m_caustics = enabled; }
 	void setSplitGlass(bool enabled) { m_splitGlass = enabled; }
@@ -178,6 +182,8 @@ public:
 	/// Makes the render reproducible.
 	void setSeed(std::uint64_t seed);
 	void setStableSamples(bool enabled) { m_stableSamples = enabled; }
+	void setPathRng(bool enabled) { m_pathRng = enabled; }
+	void setPathTraceFrame(int frame) { m_pathTraceFrame = frame; }
 	///
 	/// \brief renderSeconds
 	/// Wall time from dispatch through completion of the last render worker.
@@ -259,7 +265,8 @@ public:
 	///
 	Color computeEnergyAndColor(const Ray &ray, Collision &col,
 								unsigned int bounces, v3s *shadingNormal = nullptr,
-								Color *shadingAlbedo = nullptr, bool deferMiss = false);
+								Color *shadingAlbedo = nullptr, bool deferMiss = false,
+								const Sphere *medium = nullptr);
 	///
 	/// \brief computeReflection
 	/// \param iter
@@ -305,15 +312,16 @@ public:
 private:
 	void applyMisFlag();
 	Color shadeHit(const Ray &ray, const Collision &col, unsigned int bounces,
-				   v3s *shadingNormal = nullptr, Color *shadingAlbedo = nullptr);
+				   v3s *shadingNormal = nullptr, Color *shadingAlbedo = nullptr,
+				   const Sphere *medium = nullptr);
 	Color integrateGgx(const Ray &ray, const Collision &col, const Shader &shader,
 					   unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted = nullptr);
 	Color shadeGgx(const Ray &ray, const Collision &col, const Shader &shader,
 				   unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo);
-	/// Laser crack scatter. The hit sphere is only a bound; the ray keeps
-	/// travelling through the host glass after the crack.
-	Color shadeMicrofracture(const Ray &ray, const Collision &col, const Shader &shader,
-							 unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo);
+	/// A null wall means a thin gap in the current medium. A polished sphere
+	/// changes the medium only on transmission across its outer boundary.
+	Color shadeDielectric(const Ray &ray, const Collision &col, const Shader &shader,
+						  unsigned int bounces, const Sphere *wall, const Sphere *medium);
 	/// One sun-disk sample and, when a BRDF sample is also drawn, one
 	/// sky sample. Returns the estimator before albedo.
 	Color domeNextEvent(const Ray &ray, const Collision &col,

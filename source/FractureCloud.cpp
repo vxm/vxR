@@ -7,11 +7,27 @@
 
 #include "MathUtils.h"
 #include "Matrix44.h"
+#include "Shader.h"
 
 using namespace vxCore;
 
 namespace
 {
+
+std::uint32_t fractureHash(std::uint32_t x)
+{
+	x ^= x >> 16;
+	x *= 0x7feb352du;
+	x ^= x >> 15;
+	x *= 0x846ca68bu;
+	x ^= x >> 16;
+	return x;
+}
+
+scalar hashUnit(std::uint32_t x)
+{
+	return scalar(fractureHash(x) & 0xffffu) / scalar(65535);
+}
 
 scalar sphereHit(const Ray &ray, const v3s &center, scalar radius)
 {
@@ -119,6 +135,31 @@ void FractureCloud::setPoints(std::vector<v3s> points, std::vector<v3s> normals)
 		}
 		m_centers.swap(keptCenters);
 		m_normals.swap(keptNormals);
+	}
+	// A laser site has a primary cleavage and a halo of smaller cracks.
+	// Store their physical orientations once, independent of the observer.
+	m_facets.clear();
+	if (m_shader && m_shader->microfracture())
+	{
+		m_facets.resize(m_centers.size());
+		for (std::uint32_t i = 0; i < m_facets.size(); ++i)
+		{
+			const scalar size = 0.76 + 0.24 * hashUnit(i ^ 0x85ebca6bu);
+			auto axis = [](std::uint32_t seed) {
+				const scalar az = 2 * MU::PI * hashUnit(seed);
+				const scalar y = 2 * hashUnit(seed ^ 0x9e3779b9u) - 1;
+				const scalar a = std::sqrt(std::max(scalar(0), 1 - y*y));
+				return v3s(a*std::cos(az), y, a*std::sin(az));
+			};
+			auto &cluster = m_facets[i];
+			for (unsigned j = 0; j < cluster.size(); ++j)
+			{
+				const auto seed = fractureHash(i * 31u + j + 1);
+				// Unit-radius offsets. Offset plus disk radius stays below one.
+				const auto offset = axis(seed ^ 0x46c2f31u) * (j ? 0.62 * size : 0);
+				cluster[j] = {offset, axis(seed), size * (j ? 0.35 : 0.56)};
+			}
+		}
 	}
 	buildTree();
 	updateBoundingBox();
@@ -269,7 +310,7 @@ bool FractureCloud::hitSphere(const Ray &ray, const v3s &center, scalar &tHit) c
 
 int FractureCloud::closestHit(const Ray &ray, Collision &col, bool any) const
 {
-	if (m_nodes.empty())
+	if (m_nodes.empty() || (!m_facets.empty() && m_shader && ray.ior() == m_shader->ior()))
 	{
 		col.setValid(false);
 		return 0;
@@ -277,6 +318,7 @@ int FractureCloud::closestHit(const Ray &ray, Collision &col, bool any) const
 
 	scalar best = std::numeric_limits<scalar>::max();
 	std::uint32_t bestIndex = 0;
+	v3s bestNormal;
 	bool found = false;
 	std::uint32_t stack[64];
 	std::size_t sp = 0;
@@ -292,6 +334,35 @@ int FractureCloud::closestHit(const Ray &ray, Collision &col, bool any) const
 			for (std::uint32_t i = 0; i < node.count; ++i)
 			{
 				const auto index = m_order[node.start + i];
+				if (!m_facets.empty())
+				{
+					scalar boundHit;
+					if (!hitSphere(ray, m_centers[index], boundHit))
+						continue;
+					const auto center = m_centers[index] - ray.origin();
+					const auto d = ray.direction();
+					for (const auto &facet : m_facets[index])
+					{
+						const scalar dn = d.dot(facet.normal);
+						if (std::abs(dn) < 1e-12)
+							continue;
+						const auto offset = center + facet.offset * m_radius;
+						const scalar t = offset.dot(facet.normal) / dn;
+						if (t <= 1e-10 || t >= best)
+							continue;
+						const auto delta = d * t - offset;
+						const scalar radius = facet.radius * m_radius;
+						if (delta.dot(delta) > radius * radius)
+							continue;
+						best = t;
+						bestNormal = facet.normal;
+						bestIndex = index;
+						found = true;
+					}
+					if (any && found)
+						break;
+					continue;
+				}
 				scalar tHit = -1;
 				if (!hitSphere(ray, m_centers[index], tHit) || tHit >= best)
 					continue;
@@ -318,7 +389,7 @@ int FractureCloud::closestHit(const Ray &ray, Collision &col, bool any) const
 	}
 
 	const v3s point = ray.origin() + ray.direction() * best;
-	const v3s normal = (point - m_centers[bestIndex]).unit();
+	const v3s normal = m_facets.empty() ? (point - m_centers[bestIndex]).unit() : bestNormal;
 	col.setPosition(point);
 	col.setNormal(normal);
 	col.setUV(MU::normalToCartesian(normal));
@@ -349,4 +420,23 @@ bool FractureCloud::hasCollision(const Ray &ray) const
 {
 	Collision col;
 	return closestHit(ray, col, true) == 1;
+}
+
+scalar FractureCloud::gapReflectance(scalar cosine, scalar host, scalar gap)
+{
+	// Sum repeated, incoherent internal reflections for each polarization
+	// separately, before averaging for unpolarized incident radiance.
+	if (host == gap)
+		return 0;
+	const scalar c = std::min(scalar(1), std::abs(cosine));
+	const scalar ratio = host / gap;
+	const scalar sin2 = ratio * ratio * (1 - c*c);
+	if (sin2 >= 1)
+		return 1;
+	const scalar t = std::sqrt(1 - sin2);
+	auto slab = [](scalar a, scalar b) {
+		const scalar r = (a - b) / (a + b);
+		return 2 * r*r / (1 + r*r);
+	};
+	return (slab(host*c, gap*t) + slab(gap*c, host*t)) * 0.5;
 }

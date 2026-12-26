@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -50,6 +51,7 @@ void TriangleMesh::setVertices(const std::vector<v3s> &vertices)
 
 void TriangleMesh::clear()
 {
+	m_interiorEmission.clear();
 	m_cornerNormals.clear();
 	m_curvature.clear();
 	m_bb->clear();
@@ -62,6 +64,7 @@ void TriangleMesh::clear()
 
 void TriangleMesh::open()
 {
+	m_interiorEmission.clear();
 	m_cornerNormals.clear();
 	m_curvature.clear();
 	m_worldToMaterial = m_transform.inverse();
@@ -364,6 +367,131 @@ static v3s barycentrics(const TriRef &t, const v3s &point)
 	return {1 - b - c, b, c};
 }
 
+void TriangleMesh::prepareInteriorEmission(scalar meanFreePath, unsigned workers, scalar curvatureScale)
+{
+	if (!(meanFreePath > 0) || !std::isfinite(meanFreePath) || m_triangles.empty())
+		throw std::invalid_argument("A luminous interior needs a positive emissionMeanFreePath and a mesh");
+	const auto group = positionGroups();
+	// Each edge must meet its oppositely directed partner, including across UV seams.
+	{
+		std::vector<std::pair<std::size_t, std::size_t>> edges;
+		edges.reserve(3 * m_triangles.size());
+		CompensatedSum volume;
+		const auto reference = m_triangles.front().p1;
+		const auto id = [&](const v3s &p) { return group[&p - m_vertices.data()]; };
+		for (const auto &t : m_triangles)
+		{
+			edges.emplace_back(id(t.p1), id(t.p2));
+			edges.emplace_back(id(t.p2), id(t.p3));
+			edges.emplace_back(id(t.p3), id(t.p1));
+			volume.add((t.p1-reference).dot((t.p2-reference).cross(t.p3-reference)));
+		}
+		if (!(volume.value() > 0))
+			throw std::invalid_argument("interiorEmission needs a positive signed volume");
+		std::sort(edges.begin(), edges.end());
+		if (std::adjacent_find(edges.begin(), edges.end()) != edges.end())
+			throw std::invalid_argument("Repeated directed edge on an interior emitter");
+		for (const auto &[a, b] : edges)
+			if (a == b || !std::binary_search(edges.begin(), edges.end(), std::make_pair(b,a)))
+				throw std::invalid_argument("interiorEmission requires a closed, consistently wound mesh");
+	}
+
+	// The incident radiance from a homogeneous emitting/absorbing chord of
+	// length d is S*(1-exp(-d/mfp)). A thin diffuse exit layer redistributes
+	// its irradiance over the hemisphere. Cosine sampling includes the 1/pi.
+	// Integrate once per face, independently of camera, frame and random seed.
+	std::array<v3s, 128> directions;
+	const scalar goldenAngle = MU::PI * (3 - std::sqrt(5.0));
+	for (std::size_t i = 0; i < directions.size(); ++i)
+	{
+		const scalar u = (i + 0.5) / directions.size();
+		const scalar angle = i * goldenAngle;
+		directions[i] = {std::sqrt(u) * std::cos(angle), std::sqrt(u) * std::sin(angle), std::sqrt(1-u)};
+	}
+	// The reference cell walkers can return an arbitrary first-cell hit.
+	// Use a closest-hit tree even if a different backend shades the surface.
+	MeshBvh temporary;
+	if (m_bvh.empty()) temporary.build(m_triangles);
+	const auto &tree = m_bvh.empty() ? temporary : m_bvh;
+	std::vector<scalar> integrals(m_triangles.size());
+	std::vector<unsigned> misses(m_triangles.size(), 0);
+	auto integrate = [&](std::size_t begin, std::size_t end) {
+		for (std::size_t i = begin; i < end; ++i)
+		{
+			const auto &t = m_triangles[i];
+			const auto u = t.p2 - t.p1, v = t.p3 - t.p1;
+			const auto cross = u.cross(v);
+			if (!(cross.dot(cross) > 0))
+				throw std::invalid_argument("Degenerate face on an interior emitter");
+			const auto inward = cross.unit().inverted();
+			const auto tangent = u.unit(), bitangent = inward.cross(tangent);
+			const auto center = t.p1 + (u + v) / 3;
+			const scalar step = 128 * std::numeric_limits<scalar>::epsilon() *
+				(std::max(u.length(), v.length()) + center.length());
+			const auto origin = center + inward * step;
+			CompensatedSum sum;
+			for (const auto &d : directions)
+			{
+				const auto dir = tangent * d.x() + bitangent * d.y() + inward * d.z();
+				Collision exit;
+				if (tree.throwRay(m_triangles, Ray(origin, dir, VisionType::kInterior), exit))
+					sum.add(-std::expm1(-(exit.position() - origin).length() / meanFreePath));
+				else
+					++misses[i];
+			}
+			integrals[i] = sum.value() / directions.size();
+		}
+	};
+	// Disjoint results, then a fixed-order area-weighted reduction at shared
+	// vertices. UV seams share the same value when positions coincide.
+	const auto count = std::min<std::size_t>(std::max(1u, workers), (integrals.size()+255)/256);
+	std::vector<std::future<void>> tasks;
+	for (std::size_t i = 1; i < count; ++i)
+		tasks.push_back(std::async(std::launch::async, integrate,
+			i * integrals.size() / count, (i + 1) * integrals.size() / count));
+	integrate(0, integrals.size() / count);
+	for (auto &task : tasks) task.get();
+	const auto missing = std::accumulate(misses.begin(), misses.end(), std::size_t{0});
+	if (missing)
+		std::cerr << "interiorEmission: " << missing << " of " << directions.size() * integrals.size()
+				  << " internal rays found no exit and contributed zero, first face "
+				  << (std::find_if(misses.begin(), misses.end(), [](unsigned n){return n > 0;}) - misses.begin()) << '\n';
+
+	struct Average { CompensatedSum value, weight; };
+	std::vector<Average> sums(m_vertices.size());
+	for (std::size_t i = 0; i < m_triangles.size(); ++i)
+	{
+		const auto &t = m_triangles[i];
+		const scalar weight = (t.p2 - t.p1).cross(t.p3 - t.p1).length();
+		for (const auto *p : {&t.p1, &t.p2, &t.p3})
+		{
+			auto &s = sums[group[p - m_vertices.data()]];
+			s.value.add(weight * integrals[i]);
+			s.weight.add(weight);
+		}
+	}
+	m_interiorEmission.resize(m_vertices.size());
+	if (curvatureScale > 0) prepareCurvature();
+	for (std::size_t i = 0; i < m_vertices.size(); ++i)
+	{
+		const auto &s = sums[group[i]];
+		m_interiorEmission[i] = s.weight.value() > 0 ? s.value.value() / s.weight.value() : 0;
+		// Optional glaze transmittance. Convex ridges pass more of the interior
+		// light than recesses. The surface source is independent of this field.
+		if (curvatureScale > 0)
+			m_interiorEmission[i] *= 0.5 * (1 + Curvature::smooth(m_curvature[i], curvatureScale));
+	}
+}
+
+scalar TriangleMesh::interiorEmission(const Collision &hit) const
+{
+	if (m_interiorEmission.empty() || hit.m_primitiveId >= m_triangles.size()) return 0;
+	const auto &t = m_triangles[hit.m_primitiveId];
+	const auto w = barycentrics(t, hit.position());
+	const auto at = [&](const v3s &p) { return m_interiorEmission[&p - m_vertices.data()]; };
+	return std::clamp(w.x()*at(t.p1) + w.y()*at(t.p2) + w.z()*at(t.p3), 0.0, 1.0);
+}
+
 scalar TriangleMesh::curvatureMask(const Collision &hit, scalar scale) const
 {
 	if (m_curvature.empty() || hit.m_primitiveId >= m_triangles.size() || !(scale > 0))
@@ -496,6 +624,15 @@ bool TriangleMesh::throwRay(const Ray &ray) const
 	return Geometry::throwRay(ray);
 }
 
+v3s TriangleMesh::interpolatedNormal(const Collision &hit) const
+{
+	if (m_cornerNormals.empty() || hit.m_primitiveId >= m_triangles.size())
+		return hit.normal();
+	const auto *n = m_cornerNormals.data() + 3 * hit.m_primitiveId;
+	const v3s w = barycentrics(m_triangles[hit.m_primitiveId], hit.position());
+	return n[0] * w.x() + n[1] * w.y() + n[2] * w.z();
+}
+
 int TriangleMesh::throwRay(const Ray &ray, Collision &col) const
 {
 #if DRAWBBOX
@@ -511,9 +648,7 @@ int TriangleMesh::throwRay(const Ray &ray, Collision &col) const
 	if (hit && !m_cornerNormals.empty())
 	{
 		const auto &t = m_triangles[col.m_primitiveId];
-		const auto *n = m_cornerNormals.data() + 3 * col.m_primitiveId;
-		const v3s w = barycentrics(t, col.position());
-		const v3s smooth = n[0] * w.x() + n[1] * w.y() + n[2] * w.z();
+		const v3s smooth = interpolatedNormal(col);
 		// Avoid flipping a shading normal across the horizon at silhouettes.
 		const bool interior = ray.m_vision == VisionType::kInterior;
 		col.setNormal(smooth.follows(ray.direction()) != interior ? smooth.unit() : t.n1);

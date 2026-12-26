@@ -8,6 +8,7 @@
 #include <climits>
 #include <cmath>
 
+#include "CirclesMap.h"
 #include "Geometry.h"
 #include "Global.h"
 #include "Object.h"
@@ -109,6 +110,9 @@ protected:
 	v3s m_position;
 	scalar m_size = {5.0};
 	scalar m_bevelRadius = 0;
+	scalar m_blockVariation = 0;
+	scalar m_circleStrength = 0;
+	CirclesMap::Pattern m_circlePattern = CirclesMap::Pattern::Rim;
 	bool m_studs = true;
 	long m_resolution = {5u};
 
@@ -139,6 +143,8 @@ protected:
 	std::vector<bool> boundaryConnected(Flood mode) const;
 
 	bool intersectVoxel(const Ray &ray, Collision &col, long x, long y, long z) const;
+	Color blockColor(const VoxelData &data, long x, long y, long z) const;
+	Color faceColor(const Collision &hit, const Color &brick) const;
 
 public:
 	///
@@ -147,6 +153,10 @@ public:
 	Grid();
 	void setBevelRadius(scalar radius) { m_bevelRadius = std::max(0.0, radius); }
 	void setStuds(bool enabled) { m_studs = enabled; m_occValid = false; }
+	/// Albedo only. Both strengths are in [0, 1] and default to zero.
+	void setBlockVariation(scalar amount);
+	void setCircleStrength(scalar amount);
+	void setCirclePattern(CirclesMap::Pattern pattern) { m_circlePattern = pattern; }
 	///
 	/// \brief vxGrid
 	/// \param position

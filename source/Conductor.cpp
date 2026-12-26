@@ -1,5 +1,5 @@
 #include "Conductor.h"
-#include "CompensatedSum.h"
+#include "Colorimetry.h"
 #include "MathUtils.h"
 
 #include <algorithm>
@@ -21,19 +21,8 @@ constexpr Conductor::Sample bronze[] = {
 constexpr Conductor::Sample gold[] = {
 #include "../data/spectra/gold.inc"
 };
-struct Daylight
-{
-	int nm;
-	scalar x, y, z, power;
-};
-constexpr Daylight cieDaylight[] = {
-#include "../data/spectra/daylight.inc"
-};
-
-constexpr bool finitePositive(scalar v)
-{
-	return v > 0 && v <= std::numeric_limits<scalar>::max();
-}
+using Colorimetry::cieDaylight;
+using Colorimetry::finitePositive;
 
 template <std::size_t N>
 constexpr bool validSpectrum(const Conductor::Sample (&s)[N])
@@ -45,40 +34,14 @@ constexpr bool validSpectrum(const Conductor::Sample (&s)[N])
 	return s[0].nm <= 380 && s[N - 1].nm >= 780;
 }
 
-constexpr bool validDaylight()
-{
-	int nm = 380;
-	for (const auto &d : cieDaylight)
-		if (d.nm != nm++ || !finitePositive(d.power) || !finitePositive(d.x) ||
-			!finitePositive(d.y) || !(d.z == 0 || finitePositive(d.z)))
-			return false;
-	return nm == 781;
-}
 static_assert(validSpectrum(copper) && validSpectrum(bronze) && validSpectrum(gold));
-static_assert(validDaylight());
-
-// XYZ to linear sRGB, D65 white point. Normalize to a perfect reflector
-// using the very same wavelength window, observer and quadrature.
-Color linearRgb(const Color &xyz)
-{
-	const scalar x = xyz.r(), y = xyz.g(), z = xyz.b();
-	return {(12831 * x - 1974 * z) / 3959 - 329 * y / 214,
-			(-851781 * x + 1648619 * y + 36519 * z) / 878810,
-			(705 * x - 2585 * y) / 12673 + 705 * z / 667, 1};
-}
 
 template <class Reflectance>
 Color underDaylight(Reflectance f)
 {
-	RadianceSum xyz;
-	for (std::size_t i = 0; i < std::size(cieDaylight); ++i)
-	{
-		const auto &d = cieDaylight[i];
-		const scalar weight = (i == 0 || i + 1 == std::size(cieDaylight)) ? 0.5 : 1;
-		const scalar power = weight * d.power * f(i);
-		xyz.add({power * d.x, power * d.y, power * d.z, 1});
-	}
-	return linearRgb(xyz.value());
+	return Colorimetry::integrate([&](std::size_t i, const auto &d) {
+		return d.power * f(i);
+	});
 }
 
 // A physical spectrum can project outside the RGB reflectance cube.

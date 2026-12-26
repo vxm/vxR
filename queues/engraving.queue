@@ -1,0 +1,3 @@
+# Prepare with python3 -B tools/engrave_glass.py and run from the checkout root.
+images/garden_glass/engraved-matched.vx --start-frame 88 --frame-count 1 --split-glass --seed 271828 --samples 128 --no-denoise --out garden_glass/glassLayered128.png --stats-out images/garden_glass/glassLayered128.json
+images/garden_glass/engraved.vx --start-frame 88 --frame-count 1 --split-glass --seed 271828 --samples 256 --no-denoise --out garden_glass/glassPortrait256.png --stats-out images/garden_glass/glassPortrait256.json

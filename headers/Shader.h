@@ -57,7 +57,7 @@ protected:
 	/// inside glass use the host index here and 1 inside the void.
 	scalar m_exteriorIor = 1.0;
 	/// When set, a hit is a laser microfracture: the sphere is only a bound,
-	/// and the shader scatters incident light as a white crack.
+	/// and each facet redirects light through a thin dielectric gap.
 	bool m_microfracture = false;
 
 	unsigned int m_sscSamples = 0;

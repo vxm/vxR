@@ -123,7 +123,11 @@ The painted Garden warmth stills at frame 88 add unused meshes and 143 instances
 
 `vxFractureCloud` imports the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere used only as a hit bound. `minDistance` keeps the laser dots separate. When `hostRadius` is set, the cloud is centered and scaled to fit inside the host glass.
 
-A shader with `microfracture = 1` treats a hit as a smaller anisotropic crack. A miss keeps travelling through the solid glass. A hit scatters HDR or lamp light through glass-air Fresnel facets, with a partial wrapped Lambert term from the imported normal, then continues the ray so later cracks stay visible. Shadow rays skip a host with `shadowTransmit = 1` and the fracture cloud, so the environment can light the inscribed points. `--split-glass` weights the host reflection and refraction by dielectric Fresnel.
+[Finite air gaps](README.md#glass-microfractures) now replace wrapped diffuse shading. A fixed cluster of twelve disks per site gives view-dependent highlights. Glass-to-air interfaces at normal incidence return 1/13 of incident energy for a 1.5-index host after internal reflections. [Controls](tools/test_fractures.py) check that matching indices reproduce clear glass, darkness stays black and one and four workers agree exactly.
+
+The [layered engraving study](README.md#layered-engraving-in-a-polished-sphere) resamples the scan from multiple views and adds a planar stippled base. The opt-in polished sphere traces refracted paths to visible emitters and applies RGB absorption over each interior segment. Normal and oblique beam tests check the direction and attenuation of the direct transmitted path. The [studio scene](scenes/glass_studio.vx) remains available as a control.
+
+The geometry and absorption coefficients still need calibration against a photograph of a known engraving under a moving strip light, with matched viewing angles and site spacing. The model neglects gap thickness, diffraction, interference and polarization history. Investigate refracted direct lighting for point sources and focusing through curved glass during fabrication.
 
 The [isolated test](scenes/glass_fracture_test.vx) keeps only the sphere and its base, lit by the garden HDR map. The [Garden glass scene](scenes/garden_glass.vx) keeps the warm-spot set and inscribes the rabbit as a smaller point cloud inside the host.
 

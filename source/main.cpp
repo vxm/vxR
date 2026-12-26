@@ -25,6 +25,8 @@
 #include "ImageProperties.h"
 #include "MathUtils.h"
 #include "MathUtilsUnitTest.h"
+#include "PathRng.h"
+#include "PathTrace.h"
 #include "MisUnitTest.h"
 #include "TransformUnitTest.h"
 #include "NonSequentalPool.h"
@@ -319,6 +321,12 @@ struct RunOptions
 	int startFrame = -1;
 	int frameCount = 0;
 	std::string temporalInput;
+	std::string pathTrace;
+	std::string rng{"stream"};
+	bool rngSet{false};
+	bool pathTraceFull{false};
+	unsigned traceX{0}, traceY{0}, traceW{0}, traceH{0};
+	bool traceRect{false};
 };
 
 // Number of arguments taken by a render option (itself included) or 0 when
@@ -326,7 +334,8 @@ struct RunOptions
 static int renderOptionArgs(const char *arg)
 {
 	for (const auto *name : {"--accel", "--seed", "--threads", "--stats-out",
-							 "--out", "--res", "--samples", "--adaptive", "--start-frame", "--frame-count"})
+							 "--out", "--res", "--samples", "--adaptive", "--start-frame", "--frame-count",
+							 "--path-trace", "--path-trace-rect", "--rng"})
 	{
 		if (name == std::string(arg))
 		{
@@ -452,6 +461,36 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 		{
 			ok = parseUnsigned(value, number) && number > 0 && number <= 1000000;
 			opt.samples = static_cast<unsigned>(number);
+		}
+		else if (arg == "--rng")
+		{
+			ok = value == "stream" || value == "path";
+			opt.rng = value;
+			opt.rngSet = true;
+		}
+		else if (arg == "--path-trace")
+		{
+			opt.pathTrace = value;
+			ok = !value.empty();
+		}
+		else if (arg == "--path-trace-rect")
+		{
+			if (value == "full")
+			{
+				opt.pathTraceFull = true;
+				opt.traceRect = true;
+			}
+			else
+			{
+				unsigned x = 0, y = 0, w = 0, h = 0;
+				ok = std::sscanf(value.c_str(), "%u,%u,%u,%u", &x, &y, &w, &h) == 4 && w > 0 && h > 0;
+				opt.traceX = x;
+				opt.traceY = y;
+				opt.traceW = w;
+				opt.traceH = h;
+				opt.traceRect = ok;
+				opt.pathTraceFull = false;
+			}
 		}
 		else if (arg == "--res")
 		{
@@ -639,7 +678,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 		std::cerr << "Missing render settings in " << scenePath << '\n';
 		return 1;
 	}
-	bool dolly = false, stableSamples = false;
+	bool dolly = false, stableSamples = false, pathRng = opt.rng == "path";
 	scalar from = 0, to = 0, focus = 0;
 	v3s origin, forward;
 	int frameStart = 0;
@@ -668,6 +707,17 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 				stableSamples = value.asInt() == 1;
 				continue;
 			}
+			if (key == "pathRng")
+			{
+				if (value.valueType != ValueType::kInt || (value.asInt() != 0 && value.asInt() != 1))
+				{
+					std::cerr << "pathRng must be 0 or 1\n";
+					return 1;
+				}
+				if (!opt.rngSet)
+					pathRng = value.asInt() == 1;
+				continue;
+			}
 			if (key != "dollyStart" && key != "dollyEnd")
 				continue;
 			if (value.valueType != ValueType::kScalar && value.valueType != ValueType::kInt)
@@ -686,7 +736,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 		return 1;
 	}
 	// The scene build draws random numbers too (Grid::createRandom).
-	const bool seeded = opt.seeded || stableSamples;
+	const bool seeded = opt.seeded || stableSamples || pathRng;
 	if (seeded)
 		MU::seedRand(opt.seed, ~std::uint64_t(0));
 
@@ -742,7 +792,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					checkpoint->assetDependency(FileUtils::resolve(value.asString()), key);
 				}
 		for (const auto &mesh : sceneParser->getNodesByType("vxGeometry"))
-			if (textured || mesh->attribute("prototype"))
+			if (textured || mesh->attribute("prototype") || mesh->attribute("emission"))
 				checkpoint->assetDependency(FileUtils::resolve(mesh->getString("filePath")), "mesh");
 	}
 
@@ -811,6 +861,15 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			auto renderProperties =
 				std::make_shared<ImageProperties>(width, height);
 			render rp(renderProperties, samples);
+			if (const auto *field = renderSettings->attribute("meshLightSamples"))
+			{
+				if (field->valueType != ValueType::kInt || field->asInt() < 1)
+				{
+					std::cerr << "meshLightSamples must be a positive integer\n";
+					return 1;
+				}
+				rp.setMeshLightSamples(static_cast<unsigned>(field->asInt()));
+			}
 			if (opt.threads)
 			{
 				rp.setNMaxThreads(opt.threads);
@@ -826,7 +885,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 				m_scene = std::make_shared<Scene>(renderProperties, opt.accel);
 				try
 				{
-					m_scene->build(sceneParser);
+					m_scene->build(sceneParser, rp.nMaxThreads());
 					if (dolly)
 					{
 						auto camera = m_scene->camera();
@@ -865,6 +924,19 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			}
 
 			rp.setStableSamples(stableSamples);
+			rp.setPathRng(pathRng);
+			rp.setPathTraceFrame(i);
+			if (!opt.pathTrace.empty())
+			{
+				vxCompute::PathTrace::configure(opt.pathTrace, i, opt.traceX, opt.traceY,
+												opt.traceRect && !opt.pathTraceFull ? opt.traceW : 0,
+												opt.traceRect && !opt.pathTraceFull ? opt.traceH : 0,
+												opt.pathTraceFull);
+			}
+			else
+			{
+				vxCompute::PathTrace::configure({}, i, 0, 0, 0, 0, false);
+			}
 			rp.setScene(m_scene.get());
 			rp.setDatabase(sceneParser);
 			rp.setGIMultiplier(giMultiplier);
@@ -1254,6 +1326,9 @@ int printHelp()
 			  << "\t   --caustics          sample glass spheres from GGX receivers (MIS only)" << std::endl
 			  << "\t   --split-glass       trace both legacy glass lobes at the first three vertices (MIS only)" << std::endl
 			  << "\t   --no-mis            BRDF-only dome sampling for GGX, legacy GI and sun otherwise" << std::endl
+			  << "\t   --rng stream|path   sequential sample stream (default) or path-addressed draws" << std::endl
+			  << "\t   --path-trace <dir>  write per-sample path fingerprints for A/B diagnosis" << std::endl
+			  << "\t   --path-trace-rect x,y,w,h|full  detail rect for --path-trace (default: full if small)" << std::endl
 			  << "\t env VXR_MESH=bvh      per-mesh triangle BVH (closest-hit, default)"
 			  << std::endl
 			  << "\t env VXR_MESH=csr      CSR GeoGrid + DDA"

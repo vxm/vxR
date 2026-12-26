@@ -1,5 +1,6 @@
 #include <atomic>
 #include <cassert>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -10,6 +11,7 @@
 
 #include "CellMarcher.h"
 #include "Bevel.h"
+#include "CirclesMap.h"
 #include "Curvature.h"
 #include "Cylinder.h"
 #include "Grid.h"
@@ -25,20 +27,51 @@ std::mutex gridMutex;
 
 using namespace vxCore;
 
-namespace
+void Grid::setBlockVariation(scalar amount)
 {
-
-Color brickColor(const VoxelData &data, const Color &tint)
-{
-	// Bit 7 is the active flag written by setByte. The color lives below it.
-	return Color::indexColor(data.byte() & 0x7f) * tint;
+	if (!(amount >= 0 && amount <= 1))
+		throw std::invalid_argument("grid blockVariation must be in [0, 1]");
+	m_blockVariation = amount;
 }
 
-Color shadeBrick(const VoxelData &data, const Collision &hit, const Color &tint)
+void Grid::setCircleStrength(scalar amount)
 {
-	const Color brick = brickColor(data, tint);
-	// Seam on the top face only. The stud itself is a cylinder, not a disk.
-	if (hit.normal().y() > scalar(0.5))
+	if (!(amount >= 0 && amount <= 1))
+		throw std::invalid_argument("grid circleStrength must be in [0, 1]");
+	m_circleStrength = amount;
+}
+
+Color Grid::blockColor(const VoxelData &data, long x, long y, long z) const
+{
+	// Bit 7 is the active flag written by setByte. The color lives below it.
+	const Color base = Color::indexColor(data.byte() & 0x7f) * m_color;
+	if (m_blockVariation == 0)
+		return base;
+
+	// The cube fits a signed 64-bit index, hence 21 bits per coordinate.
+	// SplitMix64 on the local coordinates never touches a path's RNG stream.
+	std::uint64_t h = (std::uint64_t(x) << 42) | (std::uint64_t(y) << 21) | std::uint64_t(z);
+	h += 0x9e3779b97f4a7c15ULL;
+	h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
+	h = (h ^ (h >> 27)) * 0x94d049bb133111ebULL;
+	h ^= h >> 31;
+	// Four disjoint fractions in [-1, 1]. A shared value supplies seven
+	// eighths of each channel's variation, leaving a small shift in hue.
+	const auto sample = [h](unsigned shift) {
+		return ((h >> shift) & 0xffffU) * (2.0 / 65535.0) - 1.0;
+	};
+	const scalar value = 0.875 * sample(0);
+	const auto channel = [&](scalar c, unsigned shift) {
+		const scalar gain = 1 + m_blockVariation * (value + 0.125 * sample(shift));
+		return std::clamp(c * gain, 0.0, 1.0);
+	};
+	return {channel(base.r(), 16), channel(base.g(), 32), channel(base.b(), 48), base.alpha()};
+}
+
+Color Grid::faceColor(const Collision &hit, const Color &brick) const
+{
+	// Retain the existing stud seam exactly once, including its alpha.
+	if (m_studs && hit.normal().y() > scalar(0.5))
 	{
 		const auto &uv = hit.uv();
 		const scalar edge = std::min(std::min(uv.x(), scalar(1.0) - uv.x()),
@@ -48,8 +81,21 @@ Color shadeBrick(const VoxelData &data, const Collision &hit, const Color &tint)
 			return brick * scalar(0.72);
 		}
 	}
-	return brick;
+	if (m_circleStrength == 0)
+		return brick;
+	const scalar gain = m_circlePattern == CirclesMap::Pattern::Rings ? 1.18 :
+						m_circlePattern == CirclesMap::Pattern::Disk ? 1.14 : 1.10;
+	const Color inner = brick * gain;
+	const Color pattern = CirclesMap(m_circlePattern).compute(hit, inner, brick);
+	const auto mix = [this](scalar base, scalar paint) {
+		return std::clamp(base + m_circleStrength * (paint - base), 0.0, 1.0);
+	};
+	return {mix(brick.r(), pattern.r()), mix(brick.g(), pattern.g()),
+			mix(brick.b(), pattern.b()), brick.alpha()};
 }
+
+namespace
+{
 
 bool studHit(const Ray &ray, const v3s &voxelCenter, scalar voxelSize, Collision &hit, scalar bevel)
 {
@@ -1416,10 +1462,15 @@ bool Grid::intersectVoxel(const Ray &ray, Collision &col, long x, long y, long z
 						  ny >= nz ? v2s(uv.x(), uv.z()) : v2s(uv.x(), uv.y()));
 			}
 		}
-		hit.setColor(m_studs ? shadeBrick(data, hit, m_color) : brickColor(data, m_color));
 		// A ray starting inside the box returns its origin, with no entry face.
+		const Color brick = blockColor(data, x, y, z);
 		if (hit.position() != ray.origin())
+		{
 			hit.m_primitiveId = idx;
+			hit.setColor(faceColor(hit, brick));
+		}
+		else
+			hit.setColor(brick);
 		hit.setMaxDistance(col.maxDistance());
 		col = hit;
 		return true;
@@ -1432,7 +1483,7 @@ bool Grid::intersectVoxel(const Ray &ray, Collision &col, long x, long y, long z
 		PERF_COUNT(kGridVoxelBoxTest);
 		if (studHit(ray, getVoxelPosition(x, y - 1, z), m_c_voxelSize, hit, m_bevelRadius))
 		{
-			hit.setColor(brickColor(m_data[idx - m_resolution], m_color));
+			hit.setColor(blockColor(m_data[idx - m_resolution], x, y - 1, z));
 			hit.m_primitiveId = idx;
 			hit.setMaxDistance(col.maxDistance());
 			col = hit;

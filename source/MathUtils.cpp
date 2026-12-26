@@ -1,5 +1,7 @@
 #include "MathUtils.h"
 #include "Collision.h"
+#include "PathRng.h"
+#include "PathTrace.h"
 #include "Plane.h"
 #include "Ray.h"
 #include "TriRef.h"
@@ -228,6 +230,18 @@ v3s MathUtils::rayAndZPlane(const Ray &ray, scalar z)
 
 scalar MathUtils::getRand(const scalar range)
 {
+	if (PathRng::active())
+	{
+		if (vxCompute::PathTrace::enabled())
+		{
+			vxCompute::PathTrace::countDraw();
+		}
+		return PathRng::next(range);
+	}
+	if (vxCompute::PathTrace::enabled())
+	{
+		vxCompute::PathTrace::countDraw();
+	}
 	return dis(gen) * range;
 }
 
