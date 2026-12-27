@@ -78,6 +78,7 @@ enum class Stat : unsigned
 	kVolumeSegments,
 	kVolumeCells,
 	kVolumeScatter,
+	kLensBlocked,
 	kCount
 };
 

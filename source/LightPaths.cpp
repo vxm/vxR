@@ -81,7 +81,7 @@ bool LightPathFilm::writePlane(const std::string &file, unsigned layer, unsigned
 	return out.good();
 }
 
-bool LightPathFilm::reconstruct(int width, int height, float *albedo, float *normal, bool cleanAux)
+bool LightPathFilm::reconstruct(int width, int height, float *albedo, float *normal, bool cleanAux, unsigned threads)
 {
 	if (!m_output.empty()) return true;
 	const size_t count = size_t(width) * height;
@@ -110,7 +110,7 @@ bool LightPathFilm::reconstruct(int width, int height, float *albedo, float *nor
 		if (!active) continue;
 		std::string error;
 		std::cout << "Light path " << pathNames[i] << " ";
-		if (!denoiseFrame(buffer.data(), albedo, normal, width, height, cleanAux, error, true))
+		if (!denoiseFrame(buffer.data(), albedo, normal, width, height, cleanAux, error, true, threads))
 		{
 			std::cerr << "Denoise: " << error << '\n';
 			return false;

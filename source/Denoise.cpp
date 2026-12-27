@@ -21,7 +21,7 @@ bool deviceFailed(OIDNDevice device, std::string &error)
 	return false;
 }
 
-OIDNDevice openDevice(std::string &which)
+OIDNDevice openDevice(std::string &which, unsigned threads)
 {
 	const OIDNDeviceType order[] = {OIDN_DEVICE_TYPE_METAL,
 									OIDN_DEVICE_TYPE_DEFAULT};
@@ -32,6 +32,9 @@ OIDNDevice openDevice(std::string &which)
 		{
 			continue;
 		}
+		// Respect the render worker budget during CPU reconstruction too.
+		if (threads && type != OIDN_DEVICE_TYPE_METAL)
+			oidnSetDeviceInt(device, "numThreads", static_cast<int>(threads));
 		oidnCommitDevice(device);
 		const char *message = nullptr;
 		if (oidnGetDeviceError(device, &message) == OIDN_ERROR_NONE)
@@ -105,7 +108,8 @@ bool runFilter(OIDNDevice device, OIDNBuffer color, OIDNBuffer albedo,
 } // namespace
 
 bool vxCore::denoiseFrame(float *color, float *albedo, float *normal, int width,
-						  int height, bool cleanAux, std::string &error, bool reuseGuides)
+						  int height, bool cleanAux, std::string &error, bool reuseGuides,
+						  unsigned threads)
 {
 	if (color == nullptr || albedo == nullptr || normal == nullptr || width < 1 ||
 		height < 1)
@@ -115,7 +119,7 @@ bool vxCore::denoiseFrame(float *color, float *albedo, float *normal, int width,
 	}
 
 	std::string deviceName;
-	OIDNDevice device = openDevice(deviceName);
+	OIDNDevice device = openDevice(deviceName, threads);
 	if (device == nullptr)
 	{
 		error = "Open Image Denoise has no device";

@@ -116,7 +116,14 @@ void Camera::set(const v3s &position, const v3s &orientation, scalar focusD,
 	m_vApTan = tan(-m_verticalAperture / scalar(2.0));
 }
 
-Ray Camera::ray(const v2s &coord, Sampler &sampler) const
+void Camera::setTriplet(const TripletLens::Settings &settings)
+{
+	if (!std::isfinite(m_vApTan) || !(std::abs(m_vApTan) > 0))
+		throw std::invalid_argument("Triplet needs a finite sensor gate");
+	m_triplet.emplace(settings, m_focusDistance);
+}
+
+Ray Camera::ray(const v2s &coord, Sampler &sampler, scalar *importance) const
 {
 	const auto xFactor = coord.x() * scalar(2.0) - 1.0;
 	const auto yFactor = coord.y() * scalar(2.0) - 1.0;
@@ -126,6 +133,20 @@ Ray Camera::ray(const v2s &coord, Sampler &sampler) const
 	const auto compX = m_hApTan * xFactor - s.x() / (scalar(2.0) * m_rx);
 	const auto compY = m_vApTan * yFactor - s.y() / (scalar(2.0) * m_ry);
 
+	if (importance) *importance = 1;
+	if (m_triplet)
+	{
+		const scalar scale = m_triplet->sensorWidth() / (2*std::abs(m_vApTan));
+		const scalar u = MU::getRand();
+		const auto lens = m_triplet->trace(-compY*scale, -compX*scale, u, MU::getRand());
+		if (importance) *importance = lens.weight;
+		const scalar k = std::sqrt(.5);
+		auto orient = [k](const v3s &p) {
+			return v3s((p.z()+p.x())*k, p.y(), (p.z()-p.x())*k);
+		};
+		return Ray(m_transform.transformPoint(orient(lens.origin)/m_triplet->mmPerUnit()),
+				   m_transform.transformVector(orient(lens.direction)), VisionType::kAll);
+	}
 	if (m_thinLens)
 	{
 		// Uniform entrance pupil in the plane perpendicular to the historical look axis.

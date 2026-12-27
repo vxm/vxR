@@ -61,7 +61,7 @@ public:
 	void reset(size_t pixels, bool filter);
 	void store(size_t pixel, const PathPixel &data, unsigned cap, unsigned samples);
 	bool writePlane(const std::string &file, unsigned layer, unsigned width, unsigned height) const;
-	bool reconstruct(int width, int height, float *albedo, float *normal, bool cleanAux);
+	bool reconstruct(int width, int height, float *albedo, float *normal, bool cleanAux, unsigned threads);
 	const std::vector<Color> &output() const { return m_output; }
 };
 }

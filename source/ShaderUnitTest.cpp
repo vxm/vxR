@@ -689,6 +689,90 @@ void testGgx()
 	checkSampling(GgxBrdf(brushed, base, n, v));
 }
 
+void testTriplet()
+{
+	TripletLens::Settings settings;
+	settings.blades = 0;
+	settings.exposure = 1;
+	const scalar focus = 10.1883757292;
+	TripletLens lens(settings, focus);
+	const auto centre = lens.trace(0, 0, 0, 0);
+	// Independently calculated first-order transfer through the six faces.
+	if (std::abs(lens.effectiveFocalLength()-44.56124021869753) > 1e-10 ||
+		std::abs(lens.sensorDistance()-42.391704354899) > 1e-10)
+		fail("triplet paraxial calibration");
+	scalar transmission = 1;
+	for (const auto index : {1.55, 1.79, 1.60})
+	{
+		const scalar r = (index-1)/(index+1);
+		transmission *= (1-r*r)*(1-r*r);
+	}
+	const scalar expected = transmission * MU::PI * 2.25 /
+		(lens.sensorDistance()*lens.sensorDistance());
+	if (std::abs(centre.weight-expected) > 1e-14 || std::abs(centre.origin.z()-11.3) > 1e-12 ||
+		std::abs(centre.direction.dot(v3s::constZ)-1) > 1e-14)
+		fail("triplet axial Fresnel transmission or aperture weight");
+	auto intercept = [&](scalar distance, scalar radialSample) {
+		const auto s = lens.trace(0, 0, 0, radialSample);
+		if (!(s.weight > 0)) fail("axial triplet sample blocked");
+		return s.origin.x()+(distance*settings.mmPerUnit-s.origin.z())*s.direction.x()/s.direction.z();
+	};
+	if (std::abs(intercept(focus, 1e-8)) > 1e-9 || std::abs(intercept(focus, .99)) < .001)
+		fail("triplet should focus paraxial rays and retain spherical aberration");
+	if (!(lens.trace(18, 0, 0, 0).weight < centre.weight) || lens.trace(100, 0, 0, .9).weight != 0)
+		fail("triplet obliquity and barrel clipping");
+	lens.refocus(5);
+	if (std::abs(intercept(5, 1e-8)) > 1e-9 || lens.sensorDistance() <= 42.4)
+		fail("triplet refocus");
+	settings.stopDiameter *= .5;
+	const auto half = TripletLens(settings, focus).trace(0, 0, 0, 0);
+	if (std::abs(half.weight*4-centre.weight) > 1e-14) fail("triplet exposure versus stop area");
+	settings.blades = 4;
+	const auto square = TripletLens(settings, focus).trace(0, 0, 0, 0);
+	if (std::abs(square.weight*MU::PI-half.weight*2) > 1e-14) fail("polygonal stop area");
+}
+
+void testDrySand()
+{
+	const v3s n(0, 1, 0), p(-.132, .093, .014);
+	const Color pigment(.8, .5, .25, 1);
+	GgxMaterial sand{.45, 0, 1.54};
+	sand.sandGrainSize = .001;
+	sand.sandSeed = 319;
+	MU::seedRand(521, 7);
+	const auto next = MU::getRand();
+	MU::seedRand(521, 7);
+	const GgxBrdf a(sand, pigment, n, n, p);
+	if (MU::getRand() != next) fail("dry sand consumed a path draw");
+	sand.sandGrainSize *= 2;
+	const GgxBrdf b(sand, pigment, n, n, p*2);
+	if ((a.normal()-b.normal()).length() != 0 || a.albedo().r() != b.albedo().r() ||
+		a.evaluate(n).pdf != b.evaluate(n).pdf)
+		fail("grain properties did not scale with material coordinates");
+	sand.sandSeed++;
+	const GgxBrdf c(sand, pigment, n, n, p*2);
+	if ((b.normal()-c.normal()).length() < .0001)
+		fail("grain seed did not change facet");
+	sand.sandRelief = 0;
+	sand.sandQuartzFraction = 1;
+	const GgxBrdf crystal(sand, pigment, n, n, p);
+	sand.sandQuartzFraction = 0;
+	const GgxBrdf eroded(sand, pigment, n, n, p);
+	if (crystal.normal().dot(n) != 1 || crystal.albedo().b() <= eroded.albedo().b() ||
+		crystal.evaluate(n).projected.r() <= eroded.evaluate(n).projected.r())
+		fail("dry crystal should have a paler body and narrower highlight");
+	sand.sandRelief = 1;
+	for (int i = -64; i <= 64; ++i)
+	{
+		const auto view = v3s(1, .0001, 0).unit();
+		const GgxBrdf edge(sand, pigment, n, view, p*i);
+		const auto e = edge.evaluate(n);
+		if (!edge.valid() || !(edge.normal().dot(n) > 0) || !(e.pdf > 0) ||
+			!std::isfinite(e.projected.r()) || !(edge.albedo().r() >= 0 && edge.albedo().r() <= 1))
+			fail("grain became invalid at grazing incidence");
+	}
+}
+
 void testGgxRoughness()
 {
 	const v3s p(0.03, -0.41, 0.77);
@@ -1813,6 +1897,8 @@ int ShaderUnitTest::run()
 	testMedium();
 	testConductors();
 	testGgxRoughness();
+	testDrySand();
+	testTriplet();
 	testGgxAlbedo();
 	testCurvature();
 	testMeshCurvature();

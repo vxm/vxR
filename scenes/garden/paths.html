@@ -20,14 +20,14 @@ small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;g
 @media(max-width:650px){body{padding:.75rem}select{max-width:78vw}section{gap:.45rem}}
 </style>
 <header><h1>Inside the Garden crystal</h1><small>vxR &nbsp; / &nbsp; 3840 × 2160</small></header>
-<p>One Pretoria Gardens sky. Fixed camera, glass, engraving and exposure. Drag across the image to compare.</p>
+<p>One Pretoria Gardens sky. Drag across the image to compare. Choose the two sand studies to isolate the lens change.</p>
 <header>
  <label>Left <select id="a"></select></label>
  <label>View <select id="view">
   <option value="glass">Crystal</option><option value="face">Eye and muzzle</option>
   <option value="base">Engraved base</option><option value="native">Crystal at 1:1</option>
   <option value="frame">Full Garden</option><option value="tiger">Tiger and raven</option>
-  <option value="wax">Wax bunny</option><option value="amber">Amber</option>
+  <option value="wax">Sculpted bunny</option><option value="grains">Grains</option><option value="amber">Amber</option>
  </select></label>
  <label>Right <select id="b"></select></label>
 </header>
@@ -40,21 +40,24 @@ small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;g
 <footer><nav id="filesA"></nav><nav id="filesB"></nav></footer>
 <p>The two 192-sample views use the same camera rays. The crystal study uses 512 samples per pixel across the Garden and 4,096 in the crystal window. The independent 2,048-sample reference is unfiltered and still contains noise.</p>
 <section>
- <label>RGB64 layers <select id="source"><option value="1">192 samples</option><option value="2" disabled>Crystal study</option></select></label>
+ <label>RGB64 layers <select id="source"><option value="1">192 samples</option><option value="2" disabled>Crystal study</option><option value="4" disabled>Sand</option><option value="5" disabled>Sand · triplet</option></select></label>
  <select id="layer" aria-label="Light path"></select><a download id="save">Download NPY</a>
  <a hidden id="metrics" href="../../images/garden_paths/metrics.json">Measurements</a>
 </section>
-<p>Each layer contains raw linear radiance. The engraving pass isolates light reflected by the microscopic gaps. Straight-through light and reflection off the outer sphere are separate. The reconstructed array includes filtering.</p>
+<p>The engraving pass isolates light reflected by microscopic gaps. The reconstructed array includes filtering. The triplet uses a different optical projection. Small shifts at the edges are expected.</p>
 <script>
 const el=id=>document.getElementById(id), stage=el('stage'), dir='../../images/garden_paths/';
 const frames=[
  ['Combined · 192','../../images/garden_glass/quartz-forward-1.05-4k'],
  ['Separated · 192',dir+'paths-192-4k'],
  ['Crystal · 512 / 4,096',dir+'garden-crystal-4k'],
- ['Raw reference · 2,048',dir+'reference-2048-4k']
+ ['Raw reference · 2,048',dir+'reference-2048-4k'],
+ ['Sand · thin lens · 192',dir+'sand-4k'],
+ ['Sand · triplet · 192',dir+'triplet-4k']
 ];
 const windows={glass:[2500,1300,1160],face:[2440,1204,460],base:[2500,1420,595],
- native:[2500,1290,0],frame:[1920,1080,3840],tiger:[692,1550,1430],wax:[1940,960,1200],amber:[1780,1880,990]};
+ native:[2500,1290,0],frame:[1920,1080,3840],tiger:[766,1550,1430],wax:[1940,960,1600],
+ grains:[1830,883,610],amber:[1780,1860,990]};
 function resize(){
  const [x,y,w]=windows[el('view').value];
  const scale=w?stage.clientWidth/w:1;
@@ -86,7 +89,7 @@ el('mix').oninput=()=>split(el('mix').value);
 el('onlyA').onclick=()=>split(100);el('onlyB').onclick=()=>split(0);el('half').onclick=()=>split(50);
 el('view').onchange=resize;window.addEventListener('resize',resize);
 const sides=[['a','left','filesA',0],['b','right','filesB',1]];
-const ready=new Map();
+const ready=new Set();
 for(const [id,im,links] of sides){
  frames.forEach(([label])=>{
   const option=new Option(label+' · pending');option.disabled=true;el(id).add(option);
@@ -100,7 +103,7 @@ async function checkFrames(){
   im.src=stem+'.png?check='+Date.now();
   try{await im.decode()}catch{return}
   if(im.naturalWidth!==3840||im.naturalHeight!==2160)return;
-  ready.set(i,im);
+  ready.add(i);
   for(const [id] of sides){
    const option=el(id).options[i];option.disabled=false;option.text=label;
   }
@@ -112,11 +115,12 @@ async function checkFrames(){
   change(id,img,links);
  }
  for(const option of el('source').options)option.disabled=!ready.has(Number(option.value));
- if(el('source').selectedOptions[0]?.disabled)el('source').value=ready.has(2)?'2':'1';
+ if(el('source').selectedOptions[0]?.disabled)
+  el('source').value=Array.from(el('source').options).find(o=>!o.disabled)?.value||'1';
  el('save').hidden=!ready.has(Number(el('source').value));download();
  const pending=frames.filter((_,i)=>!ready.has(i)).map(([title])=>title);
  el('status').textContent=pending.length?'Waiting for local renders · '+pending.join('   /   '):'';
- el('metrics').hidden=!!pending.length;
+ el('metrics').hidden=![0,1,2,3].every(i=>ready.has(i));
  if(pending.length)setTimeout(checkFrames,60000);
 }
 for(const k of ['engraving','transmission','specular','subsurface','diffuse','emission','volume','reconstructed'])

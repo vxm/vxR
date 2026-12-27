@@ -944,7 +944,15 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 				auto transform = camera->transform();
 				transform.setOrigin(origin + forward * offset);
 				camera->setTransform(transform);
-				camera->setFocusDistance(focus - offset);
+				try
+				{
+					camera->setFocusDistance(focus - offset);
+				}
+				catch (const std::invalid_argument &error)
+				{
+					std::cerr << "Invalid focus at frame " << i << " — " << error.what() << std::endl;
+					return 1;
+				}
 				std::cout << "Frame " << i << " dolly " << offset << " focus " << focus - offset << std::endl;
 			}
 

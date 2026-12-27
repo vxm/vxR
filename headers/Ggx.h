@@ -58,6 +58,12 @@ struct GgxMaterial
 	scalar subsurfaceScale = 0.05;
 	std::uint32_t subsurfaceSeed = 0;
 	scalar diffuseSigma = 0; // Oren-Nayar RMS slope angle in radians
+	// Dry granular surface. Spacing is in material coordinates.
+	scalar sandGrainSize = 0;
+	scalar sandQuartzFraction = 0.38;
+	scalar sandRelief = 0.32;
+	std::uint32_t sandSeed = 0;
+	bool hasSand() const { return sandGrainSize > 0; }
 	scalar mediumField(const v3s &point) const;
 
 	bool hasCurvature() const { return curvatureStrength > 0 && curvatureScale > 0; }

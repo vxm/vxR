@@ -13,7 +13,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, checks on volume fields, maps and textured meshes | Mid-image recovery and tracking every external dependency, including HDRIs |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
-| Camera and transforms | Camera and mesh matrices, thin lens, planar focus, resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, blur calibration, optical vignetting and lens profiles |
+| Camera and transforms | Camera and mesh matrices, thin lens, [spherical triplet with aperture blades and barrel clipping](README.md#dry-quartz-and-a-physical-triplet), resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, measured lens calibration, dispersion and distorted reprojection |
 | Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation, [stratified mesh sampling and luminous solids](README.md#incandescent-garden), physical rectangular area lights, incandescent temperature, working spot lights | Full-resolution sky distribution, instanced emitters and direct mesh lighting in fog |
 | GGX | Visible normals, anisotropy, optional multiple scattering, measured copper, bronze and gold Fresnel | Standalone rough glass, mesh UV tangents and anisotropic multiple-scattering compensation |
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grid shells, studs and cylinders | Vertex colors, displacement, subdivision, mesh bevels and contact shading |
@@ -34,11 +34,11 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 ### Physical lenses first
 
-The current thin lens provides a useful control. Keep the Garden camera position and daylight. Match framing and focus on the central rabbit, then compare the engraved crystal, the clock rim and the out-of-focus bronze in the corner at 4K.
+The [first working prototype](README.md#dry-quartz-and-a-physical-triplet) uses a fixed air-spaced triplet. Tests check axial transmission through six surfaces, focus, stop area, clipping, off-axis attenuation, sample weights and a non-zero difference between marginal and paraxial focus. Keep the thin lens for a control. Compare the engraved crystal, clock rim and out-of-focus bronze at 4K.
 
-1. Define an optical prescription in millimetres, with signed surface radii, spacings, clear diameters, stop position, glass indices and sensor dimensions. Start with a centred spherical doublet and a circular aperture. Check the paraxial focal length, pupil positions, focus distance and field of view against a separate first-order calculation.
-2. Sample the rear pupil from the sensor. Trace refraction through every element, account for Fresnel transmission and the sampling geometry, and reject paths blocked by the barrel or stop. Move focus by changing physical spacing. Check constant illumination, exposure versus f-number and radial falloff before adding an efficient pupil bound.
-3. Add aperture blades with adjustable curvature and rotation. Compare defocused point lights at the centre, mid-field and corners. Record blur diameter, clipping, distortion, optical vignetting and the change in focus with aperture caused by spherical aberration. Retain the actual darkening at the edge of the frame.
+1. Generalize the prescription in millimetres to user-supplied radii, spacings, clear diameters, internal stops and glass indices. Compare a centred doublet and a measured photographic lens. Check pupil positions, focal length, focus distance and field of view against independent measurements.
+2. Add efficient pupil bounds for internal stops. Check constant illumination, exposure versus f-number and radial falloff. Measure the error from the current paraxial texture footprint at the edge of the field.
+3. Extend the straight aperture blades with adjustable curvature. Compare defocused point lights at the centre, mid-field and corners. Record blur diameter, clipping, distortion, optical vignetting and the shift in focus with aperture caused by spherical aberration.
 4. Once wavelength transport is available, use dispersive glass prescriptions to measure axial and lateral colour at several wavelengths. Aim for subtle chromatic aberration from the optics. Test a non-dispersive control and a slow dolly for unstable highlights. Keep the cheap thin lens selectable.
 
 ### Caustics through meshes and multiple interfaces
@@ -51,7 +51,7 @@ The current measured conductor tables feed RGB shading. Extend the [spectral wor
 
 ### Geological material formation
 
-Grow branching fractures through an object-space volume with a fixed seed and growth history. Nucleate crystals at fracture boundaries, place trapped inclusions and impurities, and assign optical properties to each mineral phase. Test the same cut through blue stone, pink veins and transparent quartz. Track grain size, vein continuity and attenuation with depth. Compare a procedural history with the material, environment and history embeddings on a held-out cut under different skies.
+The [dry quartz shader](README.md#dry-quartz-and-a-physical-triplet) fixes granular colour, normals and gloss to a surface. The next step is to grow branching fractures through an object-space volume with a fixed seed and growth history. Nucleate crystals at fracture boundaries, place trapped inclusions and impurities, and assign optical properties to each mineral phase. Test the same cut through blue stone, pink veins and transparent quartz. Track grain size, vein continuity and attenuation with depth. Compare a procedural history with the material, environment and history embeddings on a held-out cut under different skies.
 
 ## Render Wrangler
 

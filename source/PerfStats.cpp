@@ -40,7 +40,7 @@ const char *const kStatNames[kNumStats] = {
 	"grid_skips_l2",       	"mesh_casts",
 	"mesh_bucket_lookups", "mesh_bvh_node_visits", "dome_lookups",
 	"ray_refraction",      "ray_sss",         "ray_glow",
-	"volume_segments", "volume_cells", "volume_scatter"};
+	"volume_segments", "volume_cells", "volume_scatter", "lens_blocked"};
 
 const char *const kPhaseNames[kNumPhases] = {
 	"scene_parse",    "scene_build",  "accel_build", "render_wall",
@@ -449,9 +449,9 @@ std::vector<std::string> PerfStats::validate(const PerfRunInfo &info)
 					   at(t, Stat::kRaySss) + at(t, Stat::kRayGlow) +
 					   at(t, Stat::kRayShadow) +
 					   at(t, Stat::kRayEnvLight);
-	if (kinds != at(t, Stat::kAccelCast))
+	if (kinds != at(t, Stat::kAccelCast) + at(t, Stat::kLensBlocked))
 	{
-		fail("ray kinds sum " + std::to_string(kinds) + " != accel casts " +
+		fail("ray kinds sum " + std::to_string(kinds) + " != blocked + accel casts " +
 			 std::to_string(at(t, Stat::kAccelCast)));
 	}
 	if (at(t, Stat::kCastHit) + at(t, Stat::kCastMiss) != at(t, Stat::kAccelCast))

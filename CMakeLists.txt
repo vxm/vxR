@@ -49,6 +49,7 @@ set(VXR_SOURCES
 	source/ShaderUnitTest.cpp
 	source/BucketList.cpp
 	source/Camera.cpp
+	source/TripletLens.cpp
 	source/CirclesMap.cpp
 	source/Clock.cpp
 	source/Collision.cpp

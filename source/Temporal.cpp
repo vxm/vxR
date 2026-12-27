@@ -254,6 +254,8 @@ void filterDolly(const Scene &scene, const DollyPath &path, int first, int end, 
 		throw std::invalid_argument("dolly needs a camera and cannot pass its focus");
 	if (input.extension() != ".exr" || output.extension() != ".exr")
 		throw std::invalid_argument("expected EXR input and output names");
+	if (camera->hasTriplet())
+		throw std::invalid_argument("Temporal reprojection requires an undistorted camera");
 	const Projection gate(*camera);
 	if (!workers) workers = std::max(1u, std::min(6u,std::thread::hardware_concurrency()));
 	workers = std::min(workers,unsigned(gate.h));

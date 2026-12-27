@@ -418,6 +418,32 @@ The detail window receives exactly N samples per pixel, including when the rest 
 
 Run `python3 -B tools/test_light_paths.py build/vxR` for small synthetic controls. The 4K comparison script requires NumPy and a C++17 compiler. It verifies the two matched masters, saves a separate `.raw-sum.npy` for each set of layers, checks the EXR luminance against the export arrays and measures linear luminance errors against the raw reference. The reference contains sampling noise. The final crystal window has twice its sample count.
 
+### Dry quartz and a physical triplet
+
+[Compare the Garden studies](scenes/garden/paths.html). Switch from **Separated** to **Sand · thin lens** for the material change, then from **Sand · thin lens** to **Sand · triplet** for the optics. The [queue](queues/garden_sand.queue) runs the sand scenes sequentially. CPU denoising uses the render thread budget too.
+
+~~~sh
+mkdir -p images/garden_paths
+./build/vxR --queue queues/garden_sand.queue --res 3840x2160 --samples 192 --seed 271828 --threads 3 --accel bvh --split-glass --light-paths
+~~~
+
+The [sand sculpture](scenes/garden_glass/quartz-sand.vx) uses a dielectric GGX material. Positive `sandGrainSize` sets the spacing of cells in object coordinates. `sandQuartzFraction` controls the fraction of pale, angular grains, `sandRelief` controls normal tilt and seam contrast, and `sandSeed` fixes the packing. Both fractions range from 0 to 1. The Garden uses 0.00041, 0.42, 0.43 and 319 respectively. Its mesh transform scales the spacing by about 12.47.
+
+One 3D field drives pigment, facet orientation and GGX roughness. The quartz glints use dielectric Fresnel and real illumination. The dry body uses rough diffuse shading. This surface approximation leaves the silhouette unchanged and omits refraction between individual grains. The colours and grain distribution are artistic choices.
+
+The [triplet scene](scenes/garden_glass/quartz-triplet.vx) selects `lensModel = "triplet"` on the camera. The [prescription](source/TripletLens.cpp) is a prototype with three spherical elements in air and a rear stop. Its effective focal length is 44.56 mm. The existing aperture angles set the gate proportions. The sensor width and prescription replace the usual `focalLength` and `lensSize` controls.
+
+| Camera field | Garden setting | Meaning |
+| --- | ---: | --- |
+| `lensMmPerUnit` | 85 | Millimetres per scene unit, including focus distance from the rear vertex |
+| `sensorWidthMM` | 46.22 | Physical gate width chosen to match the original central framing |
+| `stopDiameterMM` | 3 | Diameter of the circle through the aperture vertices |
+| `apertureBlades` | 7 | Regular polygon with 3–64 sides, or 0 for a circular stop |
+| `bladeRotation` | 12 | Rotation in degrees |
+| `sensorGain` | 423.35 | Fixed gain chosen for approximately unit on-axis response at the Garden focus |
+
+Focus moves the film plane using the paraxial matrix. Individual samples follow Snell refraction and Fresnel transmission through six spherical faces. The sensor integrates projected solid angle with a cosine-to-the-fourth factor. A ray stopped by the barrel or total internal reflection contributes zero and stays in the sample count. Stats report `lens_blocked`. At fixed gain, halving the diameter quarters the on-axis pupil weight. The common RGB path omits dispersion, diffraction, coatings and ghost reflections. UV footprints use a paraxial approximation. Temporal reprojection currently needs an undistorted camera.
+
 ### Spotlight units and colour
 
 `vxSpotLight` uses inner and outer **half-angles** in degrees (defaults 20° and 35°). Both spots on axis and `vxPointLight` use `intensity / distance²` on surfaces and in fog. The penumbra interpolates smoothly between cone cosines. Widening the cone at constant axial intensity increases total output. A spot is a point source, so use a finite area light for visible reflections and soft source shadows.

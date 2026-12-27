@@ -1,0 +1,3 @@
+# Two 4K views. Only the camera optics change between jobs.
+scenes/garden_glass/quartz-sand.vx --out garden_paths/sand-4k.png --stats-out images/garden_paths/sand-4k.json
+scenes/garden_glass/quartz-triplet.vx --out garden_paths/triplet-4k.png --stats-out images/garden_paths/triplet-4k.json

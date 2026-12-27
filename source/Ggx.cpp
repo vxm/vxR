@@ -163,6 +163,76 @@ v3s bumpedNormal(const v3s &n, const v3s &view, const v3s &gradient,
 	const scalar length = slope.length();
 	return (n + (length > limit ? slope * (limit / length) : slope)).unit();
 }
+// A jittered cellular field fixes each grain to the object, independently
+// of camera, lighting, sample count, and the renderer's random streams.
+std::uint32_t grainHash(std::uint32_t h)
+{
+	h = (h ^ (h >> 16)) * 0x7feb352du;
+	h = (h ^ (h >> 15)) * 0x846ca68bu;
+	return h ^ (h >> 16);
+}
+
+void drySand(const GgxMaterial &material, const v3s &point, Color &pigment,
+			 scalar &roughness, v3s &slope)
+{
+	auto p = rotateOctave(point / material.sandGrainSize, 1);
+	if (!inNoiseRange(p)) return;
+	// Slowly varying packing breaks up regular rows of neighbouring cells.
+	// Evaluate all three offsets at the original coordinate.
+	const auto packing = [&](std::uint32_t lane) {
+		return MU::noise3(p.x()*.22, p.y()*.22, p.z()*.22, material.sandSeed ^ lane) - .5;
+	};
+	p = p + v3s(packing(3943), packing(113), packing(2861)) * 1.48;
+	if (!inNoiseRange(p)) return;
+	const int ix = int(std::floor(p.x())), iy = int(std::floor(p.y())), iz = int(std::floor(p.z()));
+	scalar nearest = 4, second = 4;
+	std::uint32_t grain = 0;
+	v3s offset;
+	// Centres lie in [0.3,0.7]^3. The home site is at most sqrt(3)*0.7
+	// away. An unvisited site is at least 1.3 away, so cannot influence
+	// either the winner or the narrow 0.08-wide transition at an edge.
+	for (int dz = -1; dz <= 1; ++dz)
+		for (int dy = -1; dy <= 1; ++dy)
+			for (int dx = -1; dx <= 1; ++dx)
+			{
+				const int x = ix + dx, y = iy + dy, z = iz + dz;
+				const auto id = grainHash((std::uint32_t(x)*374761393u + std::uint32_t(y)*668265263u +
+										   std::uint32_t(z)*2146121005u) ^ material.sandSeed);
+				auto centre = [&](unsigned shift) { return .3 + .4 * ((id >> shift) & 1023u) / 1023; };
+				const v3s delta(p.x()-x-centre(0), p.y()-y-centre(10), p.z()-z-centre(20));
+				const scalar distance2 = delta.dot(delta);
+				if (distance2 < nearest)
+				{
+					second = nearest;
+					nearest = distance2;
+					offset = delta;
+					grain = id;
+				}
+				else if (distance2 < second)
+					second = distance2;
+			}
+	const auto unit = [&](std::uint32_t tag) {
+		return grainHash(grain ^ tag) / 4294967296.0;
+	};
+	const bool quartz = unit(11) < material.sandQuartzFraction;
+	const scalar tone = unit(23);
+	const scalar joint = 1 - saturate((std::sqrt(second)-std::sqrt(nearest)) / .08);
+	// Pale cleaved crystals, warm abraded grains and sparse dark inclusions.
+	// Change reflectance and the GGX width before constructing the proposal.
+	if (quartz)
+		pigment = mixPigment(pigment, Color(.9, .88, .82, 1), .24 + .58*tone);
+	else
+		pigment *= tone < .065 ? .26 : .52 + .48*tone;
+	pigment *= 1 - .20*joint*material.sandRelief;
+	pigment.setA(1);
+	roughness = saturate(roughness * (quartz ? .30 + .30*unit(37) : .86 + .45*unit(37)) + .08*joint);
+	// A quartz cell has a coherent facet. Rounded grains roll off at
+	// their edges. Transform slopes back from the rotated material frame.
+	const v3s facet(2*unit(47)-1, 2*unit(53)-1, 2*unit(61)-1);
+	slope = unrotateGradient(facet * (quartz ? .85 : .32) - offset * (quartz ? .2 : 1.35))
+			* material.sandRelief;
+}
+
 // A signed, normalized field. Keep the strength inside the division so
 // existing roughness patterns retain their original rounding.
 scalar variation(v3s p, unsigned octaves, std::uint32_t seed, scalar strength)
@@ -300,20 +370,25 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	const bool bump = material.hasBump();
 	const bool curved = material.hasCurvature() && curvatureMask != 0;
 	const bool uneven = curved && material.curvatureVariation > 0 && material.albedoScale > 0;
-	const bool textured = bump || material.roughnessVariation > 0 || material.hasAlbedoVariation() || uneven;
+	const bool textured = bump || material.hasSand() || material.roughnessVariation > 0 ||
+						  material.hasAlbedoVariation() || uneven;
 	const v3s materialPoint = object && textured
 		? object->materialPosition(position) : position;
-	if (bump)
+	scalar roughness = material.roughnessAt(materialPoint);
+	scalar field = 0;
+	m_albedo = material.albedoAt(materialPoint, base, uneven ? &field : nullptr);
+	if (bump || material.hasSand())
 	{
-		const auto bumped = bumpedNormal(m_n, m_v, material.bumpGradient(materialPoint), object);
+		v3s gradient = v3s::zero;
+		if (material.hasSand())
+			drySand(material, materialPoint, m_albedo, roughness, gradient);
+		if (bump) gradient = gradient + material.bumpGradient(materialPoint);
+		const auto bumped = bumpedNormal(m_n, m_v, gradient, object);
 		if (bumped.dot(m_surfaceN) > 0)
 			m_n = bumped;
 	}
 	m_nv = saturate(m_n.dot(m_v));
 
-	scalar roughness = material.roughnessAt(materialPoint);
-	scalar field = 0;
-	m_albedo = material.albedoAt(materialPoint, base, uneven ? &field : nullptr);
 	scalar metal = saturate(material.metallic);
 	if (curved)
 	{
@@ -364,7 +439,7 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	const scalar r = (ior - 1) / (ior + 1);
 	const scalar dielectric = r * r;
 	m_matched = ior == 1;
-	if (material.roughBoundary)
+	if (material.roughBoundary || material.hasSand())
 		m_ior = ior;
 	if (material.conductor && metal > 0)
 	{

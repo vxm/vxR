@@ -22,7 +22,8 @@ namespace vxCore
 /// prefiltered first. color is replaced with the denoised plate.
 /// With reuseGuides, also return the filtered auxiliary images to the caller.
 bool denoiseFrame(float *color, float *albedo, float *normal, int width,
-				  int height, bool cleanAux, std::string &error, bool reuseGuides = false);
+				  int height, bool cleanAux, std::string &error, bool reuseGuides = false,
+				  unsigned threads = 0);
 
 } // namespace vxCore
 

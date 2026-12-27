@@ -57,6 +57,22 @@ with tempfile.TemporaryDirectory() as tmp:
     raw, layers = run(root, fog, "fog", *flags, samples=128)
     assert all(layers[key].any() for key in ("diffuse", "specular", "volume"))
     np.testing.assert_array_equal(raw, run(root, fog, "ordinary", *flags, samples=128, paths=False))
+    sand = fog.replace("ior = 1.5", "ior = 1.54\n    sandGrainSize = 0.08\n"
+                                   "    sandRelief = 0.42\n    sandQuartzFraction = 0.6\n    sandSeed = 71")
+    grains, dry = run(root, sand, "grains", workers=1)
+    np.testing.assert_array_equal(grains, run(root, sand, "parallel", workers=4, paths=False))
+    _, other = run(root, sand.replace("sandSeed = 71", "sandSeed = 72"), "changed")
+    for key in ("diffuse", "specular"):
+        assert np.count_nonzero(dry[key] != other[key]) > 100
+    # The area panel can be directly visible. Remove it to isolate the grains.
+    assert not run(root, sand.split('node\n{\nname = "key"')[0], "unlit_sand")[0].any()
+    optical = sand.replace("focusDistance = 3.8", 'focusDistance = 3.8\n    lensModel = "triplet"\n'
+                           '    stopDiameterMM = 5\n    apertureBlades = 7\n    sensorWidthMM = 76')
+    focused, _ = run(root, optical, "optical", workers=1)
+    assert focused.any()
+    optics = json.loads((root / "optical.json").read_text())
+    assert 0 < optics["counters"]["lens_blocked"] < optics["counters"]["ray_primary"]
+    np.testing.assert_array_equal(focused, run(root, optical, "optical_mt", workers=3, paths=False))
     for rough in (0, 1):
         wax = fog[:fog.index('node\n{\nname = "ground"')] + fog[fog.index('node\n{\nname = "ball"'):]
         wax = wax.replace("ior = 1.5", f"ior = 1.5\n    subsurfaceMeanFreePath = 0.05\n"

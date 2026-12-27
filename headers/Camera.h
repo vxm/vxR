@@ -13,6 +13,8 @@
 #include "Matrix44.h"
 #include "Ray.h"
 #include "Sampler.h"
+#include "TripletLens.h"
+#include <optional>
 #include "Vector.h"
 
 namespace vxCore
@@ -29,6 +31,7 @@ private:
 
 	scalar m_focalLength = {1.0};
 	bool m_thinLens = false;
+	std::optional<TripletLens> m_triplet;
 	scalar m_lensSize = {0.02};
 	scalar m_horizontalAperture = {1.42};
 	scalar m_verticalAperture = {1.42};
@@ -81,7 +84,13 @@ public:
 	/// \param sampler
 	/// \return
 	///
-	Ray ray(const v2s &coord, Sampler &sampler) const;
+	Ray ray(const v2s &coord, Sampler &sampler, scalar *importance = nullptr) const;
+	void setTriplet(const TripletLens::Settings &settings);
+	bool hasTriplet() const { return m_triplet.has_value(); }
+	scalar projectionScale() const
+	{
+		return m_triplet ? 2*std::abs(m_vApTan)*m_triplet->fieldScale()/m_triplet->sensorWidth() : m_focalLength;
+	}
 	///
 	/// \brief glowRay
 	/// \param primary
@@ -169,7 +178,11 @@ public:
 	///
 	void setTransform(const Matrix44 &transform);
 	scalar focusDistance() const { return m_focusDistance; }
-	void setFocusDistance(scalar distance) { m_focusDistance = distance; }
+	void setFocusDistance(scalar distance)
+	{
+		if (m_triplet) m_triplet->refocus(distance);
+		m_focusDistance = distance;
+	}
 	///
 	/// \brief cameraSpaceLook
 	/// \return

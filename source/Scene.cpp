@@ -427,6 +427,29 @@ void Scene::buildCameras()
 				m_camera->setGlowSpread(node->getScalar("glowSpread"));
 			}
 		}
+		if (const auto *model = node->attribute("lensModel"))
+		{
+			if (model->valueType != ValueType::kString || model->asString() != "triplet")
+				throw std::invalid_argument("Unknown camera lensModel");
+			TripletLens::Settings lens;
+			auto read = [&](const char *key, scalar fallback) {
+				const auto *a = node->attribute(key);
+				if (!a) return fallback;
+				if (a->valueType == ValueType::kInt) return scalar(a->asInt());
+				if (a->valueType == ValueType::kScalar) return a->asScalar();
+				throw std::invalid_argument(std::string("Expected a number for ") + key);
+			};
+			lens.mmPerUnit = read("lensMmPerUnit", lens.mmPerUnit);
+			lens.sensorWidth = read("sensorWidthMM", lens.sensorWidth);
+			lens.stopDiameter = read("stopDiameterMM", lens.stopDiameter);
+			lens.rotation = read("bladeRotation", lens.rotation);
+			lens.exposure = read("sensorGain", lens.exposure);
+			const auto blades = read("apertureBlades", lens.blades);
+			if (!(blades >= 0 && blades <= 64 && std::floor(blades) == blades))
+				throw std::invalid_argument("Expected an integer apertureBlades from 0 to 64");
+			lens.blades = static_cast<unsigned>(blades);
+			m_camera->setTriplet(lens);
+		}
 		node->bind(m_camera);
 	}
 }
@@ -1304,6 +1327,19 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				(name == "anisotropy" && std::abs(field) > 1))
 				throw std::invalid_argument(node.name() + ": invalid " + name);
 		}
+		else if (name == "sandGrainSize" || name == "sandQuartzFraction" ||
+				 name == "sandRelief" || name == "sandSeed")
+		{
+			scalar x = 0;
+			if (!readNumber(x) || !std::isfinite(x) || x < 0 ||
+				(name == "sandSeed" && (std::floor(x) != x || x > std::numeric_limits<std::uint32_t>::max())) ||
+				((name == "sandQuartzFraction" || name == "sandRelief") && x > 1))
+				throw std::invalid_argument(node.name() + ": invalid " + name);
+			if (name == "sandGrainSize") material.sandGrainSize = x;
+			else if (name == "sandQuartzFraction") material.sandQuartzFraction = x;
+			else if (name == "sandRelief") material.sandRelief = x;
+			else material.sandSeed = static_cast<std::uint32_t>(x);
+		}
 		else if (name == "diffuseSigma")
 		{
 			auto &sigma = material.diffuseSigma;
@@ -1400,6 +1436,10 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 	material.albedoSeed = parseSeed(albedoSeed);
 	if (material.conductor && !hasMetallic)
 		material.metallic = 1;
+	if (material.hasSand() &&
+		(material.conductor || material.metallic != 0 || material.curvatureMetallic != 0 ||
+		 !std::isfinite(material.ior) || material.ior < 1))
+		throw std::invalid_argument(node.name() + ": sand needs a dielectric with IOR >= 1");
 	if (material.roughBoundary && !(material.subsurfaceMeanFreePath > 0))
 		throw std::invalid_argument(node.name() + ": roughBoundary requires a positive subsurfaceMeanFreePath");
 	if (material.subsurfaceMeanFreePath > 0 &&

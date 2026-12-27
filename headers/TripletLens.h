@@ -1,0 +1,40 @@
+#pragma once
+
+#include "Vector.h"
+
+namespace vxCore
+{
+// One fixed, air-spaced prescription, traced from film towards the subject.
+// Local coordinates are millimetres. The rear vertex and stop are at z = 0.
+class TripletLens
+{
+public:
+	struct Settings
+	{
+		scalar mmPerUnit = 85;
+		scalar sensorWidth = 46.22;
+		scalar stopDiameter = 3; // circumdiameter
+		unsigned blades = 7; // 0 for a circle
+		scalar rotation = 0; // degrees
+		scalar exposure = 423.35; // fixed sensor gain, independent of the stop
+	};
+	struct Sample
+	{
+		v3s origin = v3s::zero, direction = v3s::constZ;
+		scalar weight = 0;
+	};
+	TripletLens(const Settings &settings, scalar focusDistance);
+	void refocus(scalar focusDistance);
+	Sample trace(scalar filmX, scalar filmY, scalar u, scalar v) const;
+	scalar sensorDistance() const { return m_distance; }
+	scalar effectiveFocalLength() const { return m_efl; }
+	scalar sensorWidth() const { return m_settings.sensorWidth; }
+	scalar mmPerUnit() const { return m_settings.mmPerUnit; }
+	scalar fieldScale() const { return m_fieldScale; }
+
+private:
+	Settings m_settings;
+	scalar m_distance = 0, m_efl = 0, m_fieldScale = 0;
+	scalar m_area = 0, m_rotation = 0;
+};
+}

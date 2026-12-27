@@ -868,7 +868,7 @@ static UvFootprint textureFootprint(const Camera &camera, unsigned width, unsign
 	const auto transform = camera.transform();
 	const scalar k = std::sqrt(.5);
 	const auto forward = transform.transformVector({k,0,k}).unit();
-	const scalar scale = (hit.position()-ray.origin()).dot(forward)/camera.focalLength();
+	const scalar scale = (hit.position()-ray.origin()).dot(forward)/camera.projectionScale();
 	auto step = [&](const v3s &axis, scalar aperture, unsigned resolution) {
 		const auto delta = transform.transformVector(axis)*(scale*2*std::tan(aperture*.5)/resolution);
 		const auto p = delta-d*(normal.dot(delta)/cosine);
@@ -905,7 +905,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 		*shadingAlbedo = brdf.albedo();
 	if (!brdf.valid())
 		return Color::zero;
-	if (shadingNormal && (material.hasBump() || face))
+	if (shadingNormal && (material.hasBump() || material.hasSand() || face))
 		*shadingNormal = brdf.normal();
 
 	const auto surface = integrateGgx(ray, col, shader, bounces, brdf, nullptr, paths);
@@ -1342,9 +1342,10 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			}
 			if (m_stableSamples && !m_pathRng)
 				MU::seedRand(m_seed, (std::uint64_t(s) << 32) | id);
+			scalar lensWeight = 1;
 			const auto ray = [&] {
 				PathRng::Scope cameraBranch(PathRng::kCamera);
-				return camera.ray(hitCoordinates, sampler);
+				return camera.ray(hitCoordinates, sampler, &lensWeight);
 			}();
 			// What this pixel sees: the traced color, or the visible dome
 			// when the ray misses. The dome sample stays unclamped.
@@ -1352,7 +1353,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			if (parts) sample.emplace();
 			auto seen = [&](const Ray &in, bool guides, scalar factor = 1) {
 				std::optional<CameraPaths> active;
-				if (sample) active.emplace(CameraPaths{*sample, Color(factor)});
+				if (sample) active.emplace(CameraPaths{*sample, Color(factor*lensWeight)});
 				auto *paths = active ? &*active : nullptr;
 				Collision seenCol;
 				v3s n;
@@ -1379,7 +1380,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 				{
 					const auto *shader = getShader(seenCol);
 					const auto &ggx = shader->ggx();
-					if (ggx ? (shader->roughnessMap || ggx->roughness <= 0.25) :
+					if (ggx ? (shader->roughnessMap || ggx->hasSand() || ggx->roughness <= 0.25) :
 						(shader->getRefractionCoefficent() > 0 ||
 						 (shader->getReflectionCoefficent() > 0 && shader->getReflectionRadius() <= 0.05)))
 						pilot.markSpecularRisk();
@@ -1401,11 +1402,15 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			};
 
 			PERF_COUNT(kRayPrimary);
-			Color localColor = seen(ray, m_denoise);
+			Color localColor = Color::zero;
+			if (lensWeight > 0)
+				localColor = seen(ray, m_denoise);
+			else
+				PERF_COUNT(kLensBlocked);
 			// Lens scatter. A second ray leaves the same point on the lens
 			// in a nearby direction. Its radiance is the real scene energy,
 			// so a sun disk blooms and a dim wall does not.
-			if (camera.glow() > scalar(0.0))
+			if (lensWeight > 0 && camera.glow() > scalar(0.0))
 			{
 				PERF_COUNT(kRayGlow);
 				PathRng::Scope glowBranch(PathRng::kGlow);
@@ -1418,6 +1423,9 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 				PathRng::endSample();
 			}
 
+			if (lensWeight != 1)
+				localColor.set(localColor.r()*lensWeight, localColor.g()*lensWeight,
+							   localColor.b()*lensWeight, localColor.alpha());
 			radiance.add(localColor * weight);
 			if (parts) parts->add(*sample, weight);
 			alpha.add(localColor.alpha() * weight);
@@ -1470,7 +1478,7 @@ bool RenderProcess::applyDenoise()
 	const int width = static_cast<int>(m_properties->rx());
 	const int height = static_cast<int>(m_properties->ry());
 	const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
-	if (!m_denoise) return m_paths.reconstruct(width, height, nullptr, nullptr, false);
+	if (!m_denoise) return m_paths.reconstruct(width, height, nullptr, nullptr, false, activeThreads());
 	if (count == 0 || m_contactBuffer.m_pxs.size() < count || m_albedo.size() < count ||
 		m_normal.size() < count)
 	{
@@ -1504,14 +1512,14 @@ bool RenderProcess::applyDenoise()
 	if (m_scene != nullptr && m_scene->camera() != nullptr)
 	{
 		const auto &cam = *m_scene->camera();
-		cleanAux = cam.lensSize() <= scalar(1e-8) && cam.pixelRadius() <= scalar(1e-8);
+		cleanAux = !cam.hasTriplet() && cam.lensSize() <= scalar(1e-8) && cam.pixelRadius() <= scalar(1e-8);
 	}
 
 	std::string error;
 	cleanAux = cleanAux && !m_stochasticGuides.load(std::memory_order_relaxed);
 	if (m_separatePaths)
 	{
-		if (!m_paths.reconstruct(width, height, albedo.data(), normal.data(), cleanAux)) return false;
+		if (!m_paths.reconstruct(width, height, albedo.data(), normal.data(), cleanAux, activeThreads())) return false;
 		for (size_t i = 0; i < count; ++i)
 		{
 			const auto &c = m_paths.output()[i];
@@ -1521,7 +1529,7 @@ bool RenderProcess::applyDenoise()
 		}
 	}
 	else if (!denoiseFrame(color.data(), albedo.data(), normal.data(), width, height,
-					  cleanAux, error))
+					  cleanAux, error, false, activeThreads()))
 	{
 		std::cerr << "Denoise: " << error << std::endl;
 		return false;
