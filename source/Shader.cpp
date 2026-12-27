@@ -154,13 +154,13 @@ Color vxCore::Shader::getLightLoop(const Ray &ray,
 }
 
 Color Shader::getLightLoop(const Ray &ray, const Collision &collision,
-						   const GgxBrdf *brdf) const
+						   const GgxBrdf *brdf, CameraPaths *paths) const
 {
 	RadianceSum acumColor;
 
 	for (const auto &light : *m_lights)
 	{
-		acumColor.add(light->acummulationLight(ray, collision, brdf));
+		acumColor.add(light->acummulationLight(ray, collision, brdf, paths));
 	}
 
 	return acumColor.value();

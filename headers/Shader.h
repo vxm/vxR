@@ -78,7 +78,7 @@ public:
 	const std::optional<GgxMaterial> &ggx() const { return m_ggx; }
 	void setGgx(const GgxMaterial &material) { m_ggx = material; }
 	Color getLightLoop(const Ray &ray, const Collision &collision,
-					   const GgxBrdf *brdf) const;
+					   const GgxBrdf *brdf, CameraPaths *paths = nullptr) const;
 	virtual Color getColor(const Ray &ray, const Collision &collide) const = 0;
 	///
 	/// \brief getIlluminatedColor

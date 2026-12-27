@@ -1,6 +1,7 @@
 #ifndef VXPERFSTATS_H
 #define VXPERFSTATS_H
 
+#include "DetailSamples.h"
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -104,17 +105,23 @@ struct PerfRunInfo
 	unsigned width{0};
 	unsigned height{0};
 	unsigned pixelSamples{0};
+	DetailSamples detail;
 	double adaptiveTolerance{0};
 	unsigned highlightPixels{0};
 	std::uint64_t primarySamples{0};
+	std::uint64_t sampleCap() const
+	{
+		return std::uint64_t(width) * height * pixelSamples + detail.extra(pixelSamples);
+	}
 	std::uint64_t expectedPrimary() const
 	{
-		return adaptiveTolerance > 0 ? primarySamples : std::uint64_t(width) * height * pixelSamples;
+		return adaptiveTolerance > 0 ? primarySamples : sampleCap();
 	}
 	unsigned rayDepth{0};
 	bool manifold{false};
 	bool caustics{false};
 	bool splitGlass{false};
+	bool lightPaths{false};
 	unsigned threads{0};
 	unsigned hardwareThreads{0};
 	bool seeded{false};

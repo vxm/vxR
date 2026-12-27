@@ -130,6 +130,11 @@ Status::code RenderProcess::execute()
 		std::cerr << "A render needs a camera, a nonempty image and at least one sample per pixel\n";
 		return Status::code::kError;
 	}
+	if (!m_detail.valid(m_properties->rx(), m_properties->ry(), m_samples))
+	{
+		std::cerr << "Detail window must be inside the frame and use more samples than the base budget\n";
+		return Status::code::kError;
+	}
 	m_glassTargets.clear();
 	if (m_caustics && m_mis)
 		for (const auto &geo : m_scene->geometries())
@@ -145,10 +150,11 @@ Status::code RenderProcess::execute()
 
 	PathRng::setEnabled(m_pathRng);
 	if (PathTrace::enabled())
-		PathTrace::beginFrame(m_properties->rx(), m_properties->ry(), m_samples,
+		PathTrace::beginFrame(m_properties->rx(), m_properties->ry(), std::max(m_samples, m_detail.samples),
 							  m_seed, m_pathRng);
 
 	m_filteredRgb.clear();
+	m_paths.reset(m_separatePaths ? count : 0, m_denoise);
 	m_stochasticGuides.store(false, std::memory_order_relaxed);
 	m_contactBuffer.reserve(count);
 	if (m_denoise)
@@ -440,7 +446,7 @@ Color RenderProcess::computeSubsurface(const Ray &ray, const Collision &col,
 Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 										   unsigned int bounces, v3s *shadingNormal,
 										   Color *shadingAlbedo, bool deferMiss,
-										   const Visible *medium)
+										   const Visible *medium, CameraPaths *paths)
 {
 	if (m_rayDepth >= bounces)
 	{
@@ -459,7 +465,10 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 			PathTrace::miss();
 		if (m_scene->domeComputeLight(ray, col))
 		{
-			return deferMiss ? col.color() : m_scene->propagate(col.color(), ray);
+			if (deferMiss) return col.color();
+			const auto sky = m_scene->propagate(col.color(), ray);
+			if (paths) paths->add(LightPath::Transmission, sky);
+			return sky;
 		}
 
 		return Color::zero;
@@ -468,22 +477,56 @@ Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 	if (PathTrace::enabled())
 		PathTrace::hit(*m_scene, col);
 
-	Color energy;
-	if (const auto *area = dynamic_cast<const AreaLight *>(col.m_geo))
-		energy = area->radiance();
-	else
-		energy = shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo, medium);
-	const auto &lights = m_scene->meshLights();
-	if (!lights.empty())
-		energy += lights.evaluate(ray, col).radiance;
-	// Follow the actual broken path, including every leg between laser sites.
-	// Exterior reflection never traverses bulk glass.
+	// The camera path observer follows the first solid only, until the
+	// first gap reflection or the first exit. Subsequent shading belongs
+	// entirely to that event. Never trace a second path for a layer.
+	const auto segment = (medium || (paths && m_scene->hasVolumes())) ?
+		(col.position() - ray.origin()).length() : 0;
+	Color absorption;
 	if (medium)
 	{
-		const scalar length = (col.position() - ray.origin()).length();
 		const auto &s = *medium->glassAbsorption();
-		energy = energy * Color(std::exp(-s.x() * length), std::exp(-s.y() * length),
-								std::exp(-s.z() * length), 1);
+		absorption = Color(std::exp(-s.x() * segment), std::exp(-s.y() * segment),
+						   std::exp(-s.z() * segment), 1);
+	}
+	Color incoming;
+	if (paths)
+	{
+		incoming = paths->throughput;
+		if (medium) paths->throughput *= absorption;
+		if (m_scene->hasVolumes())
+			paths->throughput *= m_scene->attenuate(Color(1), ray, segment);
+	}
+	Color energy;
+	if (const auto *area = dynamic_cast<const AreaLight *>(col.m_geo))
+	{
+		energy = area->radiance();
+		if (paths) paths->add(medium ? LightPath::Transmission : LightPath::Emission, energy);
+	}
+	else if (paths && medium && medium != col.m_geo &&
+			 !(dynamic_cast<const FractureCloud *>(col.m_geo) && getShader(col)->microfracture()))
+	{
+		energy = shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo, medium);
+		paths->add(LightPath::Transmission, energy);
+	}
+	else
+		energy = shadeHit(ray, col, bounces, shadingNormal, shadingAlbedo, medium, paths);
+	const auto &lights = m_scene->meshLights();
+	if (!lights.empty())
+	{
+		const auto emission = lights.evaluate(ray, col).radiance;
+		energy += emission;
+		if (paths) paths->add(medium ? LightPath::Transmission : LightPath::Emission, emission);
+	}
+	// Follow the actual broken path, including every leg between laser sites.
+	// Exterior reflection never traverses bulk glass.
+	if (medium) energy = energy * absorption;
+	if (paths && m_scene->hasVolumes())
+	{
+		Color air;
+		const auto result = m_scene->propagate(energy, ray, segment, &air);
+		paths->sample[indexOf(medium ? LightPath::Transmission : LightPath::Volume)].add(incoming * air);
+		return result;
 	}
 	return m_scene->propagateHit(energy, ray, col);
 }
@@ -514,7 +557,8 @@ scalar dielectricFresnel(scalar cosTheta, scalar nFrom, scalar nTo)
 } // namespace
 
 Color RenderProcess::shadeDielectric(const Ray &ray, const Collision &col, const Shader &shader,
-									 unsigned int bounces, const Visible *wall, const Visible *medium)
+									 unsigned int bounces, const Visible *wall, const Visible *medium,
+									 CameraPaths *paths)
 {
 	if (!bounces)
 		return Color::zero;
@@ -529,7 +573,7 @@ Color RenderProcess::shadeDielectric(const Ray &ray, const Collision &col, const
 						  : FractureCloud::gapReflectance(cosI, from, to);
 	// The microscopic gap returns to the same glass with parallel transmission.
 	// At the outer surface apply Snell and the radiance transport Jacobian.
-	auto trace = [&](bool reflect) {
+	auto trace = [&](bool reflect, scalar branchWeight = 1) {
 		PathRng::Scope branch(reflect ? PathRng::kReflect : PathRng::kRefract);
 		if (reflect)
 		{
@@ -563,19 +607,33 @@ Color RenderProcess::shadeDielectric(const Ray &ray, const Collision &col, const
 		Ray next(col.position() + n * (reflect ? bias : -bias), out, vision);
 		next.setIor(index);
 		Collision hit;
+		if (paths)
+		{
+			// The branch weight is one for roulette and Fresnel for an
+			// explicit split. Include the same radiance Jacobian as beauty.
+			CameraPaths child{paths->sample, paths->throughput * (weight * branchWeight)};
+			const bool gapReflection = !wall && reflect;
+			const bool follow = nextMedium && !gapReflection;
+			const auto li = computeEnergyAndColor(next, hit, bounces - 1, nullptr, nullptr,
+												 false, nextMedium, follow ? &child : nullptr);
+			if (!follow)
+				child.add(gapReflection ? LightPath::Engraving :
+						  reflect ? LightPath::Specular : LightPath::Transmission, li);
+			return li * weight;
+		}
 		return computeEnergyAndColor(next, hit, bounces - 1, nullptr, nullptr, false, nextMedium) * weight;
 	};
 	if (r <= 0 || r >= 1)
 		return trace(r >= 1);
 	if (!m_splitGlass || m_rayDepth - bounces >= 3)
 		return trace(MU::getBoolRand(r));
-	const Color reflected = trace(true);
-	return reflected * r + trace(false) * (1 - r);
+	const Color reflected = trace(true, r);
+	return reflected * r + trace(false, 1 - r) * (1 - r);
 }
 
 Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 							  unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo,
-							  const Visible *medium)
+							  const Visible *medium, CameraPaths *paths)
 {
 	auto sh = getShader(col);
 	if (shadingNormal)
@@ -586,13 +644,13 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 	{
 		if (shadingAlbedo)
 			*shadingAlbedo = Color::white;
-		return shadeDielectric(ray, col, *sh, bounces, wall, medium);
+		return shadeDielectric(ray, col, *sh, bounces, wall, medium, paths);
 	}
 	if (sh->ggx())
 	{
 		if (PathTrace::enabled())
 			PathTrace::lobes(PathTrace::kGgxShader);
-		return shadeGgx(ray, col, *sh, bounces, shadingNormal, shadingAlbedo);
+		return shadeGgx(ray, col, *sh, bounces, shadingNormal, shadingAlbedo, paths);
 	}
 
 	Collision ref = col;
@@ -601,6 +659,10 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 	if (shadingAlbedo)
 		*shadingAlbedo = baseColor;
 	RadianceSum retColor;
+	auto record = [&](LightPath kind, const Color &value) {
+		retColor.add(value);
+		if (paths) paths->add(kind, value);
+	};
 	// A depth-limited specular path cannot turn into diffuse illumination.
 	if (!bounces && col.m_geo && col.m_geo->type() == VisibleType::kSemitransparent &&
 		sh->getDiffuseCoeficent() == 0 && sh->getRefractionCoefficent() > 0)
@@ -614,7 +676,7 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 		{
 			flags |= PathTrace::kDiffuse;
 			PathRng::Scope direct(PathRng::kDirect);
-			retColor.add(baseColor * sh->getLumminance(ray, ref));
+			record(LightPath::Diffuse, baseColor * sh->getLumminance(ray, ref));
 		}
 
 		if (bounces > 0)
@@ -622,25 +684,25 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 			if (MU::getBoolRand(sh->getReflectionCoefficent()))
 			{
 				flags |= PathTrace::kReflect;
-				retColor.add(baseColor * computeReflection(ray, ref, bounces));
+				record(LightPath::Specular, baseColor * computeReflection(ray, ref, bounces));
 			}
 
 			if (MU::getBoolRand(sh->getRefractionCoefficent()))
 			{
 				flags |= PathTrace::kRefract;
-				retColor.add(baseColor * computeRefraction(ray, ref, bounces));
+				record(LightPath::Transmission, baseColor * computeRefraction(ray, ref, bounces));
 			}
 
 			if (MU::getBoolRand(sh->getSscCoefficent()))
 			{
 				flags |= PathTrace::kSubsurface;
-				retColor.add(baseColor * computeSubsurface(ray, ref2, bounces));
+				record(LightPath::Subsurface, baseColor * computeSubsurface(ray, ref2, bounces));
 			}
 
 			if (MU::getBoolRand(sh->getGiCoeficent()))
 			{
 				flags |= PathTrace::kGi;
-				retColor.add(baseColor * computeGI(ray, ref2, bounces, false));
+				record(LightPath::Diffuse, baseColor * computeGI(ray, ref2, bounces, false));
 			}
 		}
 
@@ -710,7 +772,7 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 		PathRng::Scope direct(PathRng::kDirect);
 		auto lum = sh->getLumminance(ray, ref);
 		lum += domeNextEvent(ray, ref, doGI, sh->getGiColorMultiplier());
-		retColor.add(baseColor * lum);
+		record(LightPath::Diffuse, baseColor * lum);
 	}
 
 	if (doReflect)
@@ -718,23 +780,23 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 		// Beyond the split limit the host uses Fresnel as the branch
 		// probability, so its sampled path carries unit weight.
 		const scalar weight = split ? fresnel : 1;
-		retColor.add(baseColor * computeReflection(ray, ref, bounces) * weight);
+		record(LightPath::Specular, baseColor * computeReflection(ray, ref, bounces) * weight);
 	}
 
 	if (doRefract)
 	{
 		const scalar weight = split ? (scalar(1) - fresnel) : 1;
-		retColor.add(baseColor * computeRefraction(ray, ref, bounces) * weight);
+		record(LightPath::Transmission, baseColor * computeRefraction(ray, ref, bounces) * weight);
 	}
 
 	if (doSss)
 	{
-		retColor.add(baseColor * computeSubsurface(ray, ref2, bounces));
+		record(LightPath::Subsurface, baseColor * computeSubsurface(ray, ref2, bounces));
 	}
 
 	if (doGI)
 	{
-		retColor.add(baseColor * computeGI(ray, ref2, bounces, doDiffuse));
+		record(LightPath::Diffuse, baseColor * computeGI(ray, ref2, bounces, doDiffuse));
 	}
 
 	return retColor.value();
@@ -818,7 +880,7 @@ static UvFootprint textureFootprint(const Camera &camera, unsigned width, unsign
 
 Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 							  const Shader &shader, unsigned int bounces,
-							  v3s *shadingNormal, Color *shadingAlbedo)
+							  v3s *shadingNormal, Color *shadingAlbedo, CameraPaths *paths)
 {
 	const auto &base = *shader.ggx();
 	UvFootprint footprint;
@@ -846,7 +908,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 	if (shadingNormal && (material.hasBump() || face))
 		*shadingNormal = brdf.normal();
 
-	const auto surface = integrateGgx(ray, col, shader, bounces, brdf);
+	const auto surface = integrateGgx(ray, col, shader, bounces, brdf, nullptr, paths);
 	if (!(material.subsurfaceMeanFreePath > 0) || !col.m_geo)
 		return surface;
 
@@ -890,7 +952,9 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 				const Ray incident(hit.position(), dir.inverted(), VisionType::kOpaque);
 				// Explicit light proposals remain valid when this particular
 				// microfacet reflects or masks the sampled continuation.
-				sum.add(weight * integrateGgx(incident, hit, shader, bounces, boundary, &transmitted));
+				const auto bodyLight = weight * integrateGgx(incident, hit, shader, bounces, boundary, &transmitted);
+				sum.add(bodyLight);
+				if (paths) paths->add(LightPath::Subsurface, bodyLight);
 				if (guide && escapes)
 				{
 					// Include the sampled transport footprint without inserting
@@ -920,11 +984,14 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 		return surface;
 	const auto diffuse = GgxBrdf::diffuseExit(exit.normal(), eta);
 	const Ray incident(exit.position(), exit.normal().inverted(), VisionType::kOpaque);
-	return surface + weight * brdf.transmission() * integrateGgx(incident, exit, shader, bounces, diffuse);
+	const auto bodyLight = weight * brdf.transmission() * integrateGgx(incident, exit, shader, bounces, diffuse);
+	if (paths) paths->add(LightPath::Subsurface, bodyLight);
+	return surface + bodyLight;
 }
 
 Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Shader &shader,
-								 unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted)
+								 unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted,
+								 CameraPaths *paths)
 {
 	const auto &lights = m_scene->meshLights();
 	if (brdf.matchedExit() && transmitted)
@@ -951,7 +1018,7 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 			sky->sunDiskRadiance() : sky->lightRadiance(*transmitted), next);
 	}
 	RadianceSum result;
-	result.add(shader.getLightLoop(ray, col, &brdf));
+	result.add(shader.getLightLoop(ray, col, &brdf, paths));
 	const auto dome = m_scene->dome();
 	if (!dome && lights.empty() && !bounces)
 		return result.value();
@@ -975,7 +1042,12 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 	// At the depth limit still sample direct environment light.
 	enum class Path { shadow, sun, diffuse, specular, caustic };
 	auto trace = [&](const v3s &dir, Path path = Path::shadow) -> Color {
-		const auto e = brdf.evaluate(dir);
+		ProjectedLobes lobes;
+		const auto e = brdf.evaluate(dir, paths ? &lobes : nullptr);
+		auto project = [&](const Color &li, scalar density) {
+			if (paths) paths->surface(lobes, li / density);
+			return li * e.projected / density;
+		};
 		if (!(e.pdf > 0))
 			return Color::zero;
 
@@ -1002,8 +1074,7 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 			{
 				const scalar pdfL = area->pdfSa(origin, hit.position());
 				const scalar weight = m_mis && pdfL > 0 ? e.pdf / (e.pdf + pdfL) : 0;
-				return m_scene->propagateHit(area->radiance() * weight, next, hit) *
-					   e.projected / e.pdf;
+				return project(m_scene->propagateHit(area->radiance() * weight, next, hit), e.pdf);
 			}
 			if (PathTrace::enabled())
 			{
@@ -1035,7 +1106,7 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 				const auto le = lights.evaluate(next, hit);
 				energy += le.radiance * (m_mis ? density / (density + m_meshLightSamples * le.pdf) : 1);
 			}
-			return m_scene->propagateHit(energy, next, hit) * e.projected / density;
+			return project(m_scene->propagateHit(energy, next, hit), density);
 		}
 		if ((path == Path::shadow || path == Path::sun) && PathTrace::enabled())
 			PathTrace::visibility(path == Path::sun ? PathTrace::kSun : PathTrace::kSky, false);
@@ -1050,7 +1121,7 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		const scalar sunPdf = dome->sunPdf(dir, n);
 		const scalar lightPdf = m_mis ? sunPdf + dome->skyPdf(dir, n) : 0;
 		const Color le = sunPdf > 0 ? dome->sunDiskRadiance() : dome->lightRadiance(dir);
-		return m_scene->propagate(le, next) * e.projected / (e.pdf + lightPdf);
+		return project(m_scene->propagate(le, next), e.pdf + lightPdf);
 	};
 
 	// One point per equal-area stratum. The mixture has N times the
@@ -1064,7 +1135,8 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		if (point.mesh)
 		{
 			const Ray shadow(origin, point.direction, VisionType::kOpaque);
-			const auto e = brdf.evaluate(shadow.direction());
+			ProjectedLobes lobes;
+			const auto e = brdf.evaluate(shadow.direction(), paths ? &lobes : nullptr);
 			if (e.pdf > 0)
 			{
 				PERF_COUNT(kRayShadow);
@@ -1078,8 +1150,10 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 				{
 					const auto le = lights.evaluate(shadow, hit);
 					const auto distance = (hit.position() - origin).length();
-					result.add(m_scene->attenuate(le.radiance, shadow, distance) *
-							   e.projected / (count * le.pdf + e.pdf));
+					const auto li = m_scene->attenuate(le.radiance, shadow, distance);
+					const scalar density = count * le.pdf + e.pdf;
+					if (paths) paths->surface(lobes, li / density);
+					result.add(li * e.projected / density);
 				}
 			}
 		}
@@ -1231,13 +1305,15 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 {
 	const unsigned width = m_properties->rx();
 	const unsigned height = m_properties->ry();
-	const unsigned pilotCount = m_adaptiveTolerance > 0 &&
+	const unsigned basePilot = m_adaptiveTolerance > 0 &&
 		m_samples > AdaptivePilot::trials + AdaptivePilot::minimum ? AdaptivePilot::trials : 0;
 	std::uint64_t spanSamples = 0;
 	unsigned guarded = 0;
 	for (unsigned id = begin; id < end; ++id)
 	{
 		RadianceSum radiance;
+		std::optional<PathPixel> parts;
+		if (m_separatePaths) parts.emplace();
 		CompensatedSum alpha;
 		Color albedoSum(Color::zero);
 		v3s normalSum(0, 0, 0);
@@ -1248,8 +1324,12 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			MU::seedRand(m_seed, id);
 		}
 
+		const bool detail = m_detail.samples && m_detail.contains(id % width, id / width);
+		const unsigned kept = detail ? m_detail.samples : m_samples;
+		const unsigned pilotCount = detail ? 0 : basePilot;
+		if (detail) sampler.setSamples(kept);
 		AdaptivePilot pilot;
-		unsigned budget = m_samples;
+		unsigned budget = kept;
 		scalar weight = 1;
 		for (auto s = 0u; s < budget; s++)
 		{
@@ -1268,17 +1348,29 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			}();
 			// What this pixel sees: the traced color, or the visible dome
 			// when the ray misses. The dome sample stays unclamped.
-			auto seen = [&](const Ray &in, bool guides) {
+			std::optional<PathSums> sample;
+			if (parts) sample.emplace();
+			auto seen = [&](const Ray &in, bool guides, scalar factor = 1) {
+				std::optional<CameraPaths> active;
+				if (sample) active.emplace(CameraPaths{*sample, Color(factor)});
+				auto *paths = active ? &*active : nullptr;
 				Collision seenCol;
 				v3s n;
 				Color raw;
 				const Color energy = computeEnergyAndColor(in, seenCol, m_rayDepth,
 														   guides ? &n : nullptr,
-														   guides ? &raw : nullptr, true);
+														   guides ? &raw : nullptr, true, nullptr, paths);
 				if (!seenCol.isValid())
 				{
 					const bool sky = m_scene->domeThrowRay(in, seenCol);
-					return m_scene->propagate(sky ? seenCol.color() : Color::zero, in);
+					const Color background = sky ? seenCol.color() : Color::zero;
+					if (!paths) return m_scene->propagate(background, in);
+					paths->add(LightPath::Emission, m_scene->attenuate(background, in));
+					Color air;
+					const auto result = m_scene->propagate(background, in,
+						std::numeric_limits<scalar>::infinity(), &air);
+					paths->add(LightPath::Volume, air);
+					return result;
 				}
 				// A direct view of glass or a narrow glossy lobe can look
 				// quiet until a rare path connects to the sun. Guard even
@@ -1317,7 +1409,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			{
 				PERF_COUNT(kRayGlow);
 				PathRng::Scope glowBranch(PathRng::kGlow);
-				localColor += seen(camera.glowRay(ray), false) * camera.glow();
+				localColor += seen(camera.glowRay(ray), false, camera.glow()) * camera.glow();
 			}
 
 			if (m_pathRng || PathTrace::enabled())
@@ -1327,6 +1419,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			}
 
 			radiance.add(localColor * weight);
+			if (parts) parts->add(*sample, weight);
 			alpha.add(localColor.alpha() * weight);
 			if (s < pilotCount)
 			{
@@ -1341,10 +1434,11 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 			sampler.next();
 		}
 
-		sampler.resetIterator();
+		if (detail) sampler.setSamples(m_samples);
+		else sampler.resetIterator();
 		spanSamples += budget;
 		// Pilot and fresh weights always sum to the original cap.
-		const unsigned kept = m_samples;
+		if (parts) m_paths.store(id, *parts, kept, budget);
 		Color firstHitColor = radiance.mean(kept);
 		firstHitColor.setA(alpha.value() / kept);
 		if (m_denoise)
@@ -1367,7 +1461,7 @@ void RenderProcess::setDenoise(bool denoise) { m_denoise = denoise; }
 
 bool RenderProcess::applyDenoise()
 {
-	if (!m_denoise || !m_filteredRgb.empty())
+	if ((!m_denoise && !m_separatePaths) || !m_filteredRgb.empty())
 		return true;
 	if (!m_properties)
 	{
@@ -1376,6 +1470,7 @@ bool RenderProcess::applyDenoise()
 	const int width = static_cast<int>(m_properties->rx());
 	const int height = static_cast<int>(m_properties->ry());
 	const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
+	if (!m_denoise) return m_paths.reconstruct(width, height, nullptr, nullptr, false);
 	if (count == 0 || m_contactBuffer.m_pxs.size() < count || m_albedo.size() < count ||
 		m_normal.size() < count)
 	{
@@ -1414,7 +1509,18 @@ bool RenderProcess::applyDenoise()
 
 	std::string error;
 	cleanAux = cleanAux && !m_stochasticGuides.load(std::memory_order_relaxed);
-	if (!denoiseFrame(color.data(), albedo.data(), normal.data(), width, height,
+	if (m_separatePaths)
+	{
+		if (!m_paths.reconstruct(width, height, albedo.data(), normal.data(), cleanAux)) return false;
+		for (size_t i = 0; i < count; ++i)
+		{
+			const auto &c = m_paths.output()[i];
+			color[3*i] = static_cast<float>(c.r());
+			color[3*i+1] = static_cast<float>(c.g());
+			color[3*i+2] = static_cast<float>(c.b());
+		}
+	}
+	else if (!denoiseFrame(color.data(), albedo.data(), normal.data(), width, height,
 					  cleanAux, error))
 	{
 		std::cerr << "Denoise: " << error << std::endl;
@@ -1456,7 +1562,12 @@ const unsigned char *RenderProcess::generateImage()
 	for (size_t i = 0; i < m_contactBuffer.m_pxs.size(); ++i)
 	{
 		Color color = m_contactBuffer.m_pxs[i].m_color;
-		if (m_denoise)
+		if (m_denoise && m_separatePaths)
+		{
+			const auto &c = m_paths.output()[i];
+			color.set(c.r(), c.g(), c.b(), color.alpha());
+		}
+		else if (m_denoise)
 			color.set(m_filteredRgb[3 * i], m_filteredRgb[3 * i + 1],
 					  m_filteredRgb[3 * i + 2], color.alpha());
 		const Color shown = MU::displayColor(color);
@@ -1484,6 +1595,22 @@ bool RenderProcess::writeLinearNpy(const std::string &path) const
 		return false;
 	out.close();
 	return out.good();
+}
+
+bool RenderProcess::writeLightPaths(const std::string &stem, std::vector<std::string> &written)
+{
+	if (!m_separatePaths || !m_properties || !applyDenoise()) return false;
+	for (unsigned i = 0; i <= pathCount; ++i)
+	{
+		const auto name = stem + "." + (i == pathCount ? "reconstructed" : pathNames[i]) + ".npy";
+		if (!m_paths.writePlane(name, i, m_properties->rx(), m_properties->ry()))
+		{
+			std::cerr << "Cannot write light path " << name << std::endl;
+			return false;
+		}
+		written.push_back(name);
+	}
+	return true;
 }
 
 bool RenderProcess::writeLinearExr(const std::string &path)

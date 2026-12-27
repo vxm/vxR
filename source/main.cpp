@@ -311,6 +311,8 @@ struct RunOptions
 	bool denoise{true};
 	bool mis{true};
 	bool splitGlass{false};
+	bool lightPaths{false};
+	DetailSamples detail;
 	bool caustics{false};
 	bool manifold{false};
 	std::string out;
@@ -334,7 +336,7 @@ struct RunOptions
 static int renderOptionArgs(const char *arg)
 {
 	for (const auto *name : {"--accel", "--seed", "--threads", "--stats-out",
-							 "--out", "--res", "--samples", "--adaptive", "--start-frame", "--frame-count",
+							 "--out", "--res", "--samples", "--adaptive", "--detail", "--start-frame", "--frame-count",
 							 "--path-trace", "--path-trace-rect", "--rng"})
 	{
 		if (name == std::string(arg))
@@ -342,7 +344,7 @@ static int renderOptionArgs(const char *arg)
 			return 2;
 		}
 	}
-	for (const auto *name : {"--stats", "--resume", "--quiet", "--no-denoise", "--no-mis", "--split-glass", "--caustics", "--manifold"})
+	for (const auto *name : {"--stats", "--resume", "--quiet", "--no-denoise", "--no-mis", "--split-glass", "--light-paths", "--caustics", "--manifold"})
 	{
 		if (name == std::string(arg))
 		{
@@ -400,6 +402,8 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 				opt.caustics = true;
 			else if (arg == "--split-glass")
 				opt.splitGlass = true;
+			else if (arg == "--light-paths")
+				opt.lightPaths = true;
 			else if (arg == "--no-mis")
 			{
 				opt.mis = false;
@@ -450,6 +454,22 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 		{
 			ok = parseUnsigned(value, number) && number > 0 && number <= 1024;
 			opt.threads = static_cast<unsigned>(number);
+		}
+		else if (arg == "--detail")
+		{
+			auto &d = opt.detail;
+			std::istringstream fields(value);
+			std::string part;
+			for (auto *field : {&d.x, &d.y, &d.width, &d.height, &d.samples})
+			{
+				if (!std::getline(fields, part, ',') || !parseUnsigned(part, number) || number > 1000000)
+				{
+					ok = false;
+					break;
+				}
+				*field = static_cast<unsigned>(number);
+			}
+			ok = ok && fields.eof() && d.width && d.height && d.samples;
 		}
 		else if (arg == "--adaptive")
 		{
@@ -608,6 +628,11 @@ public:
 			key << " caustics-v1";
 		if (o.splitGlass)
 			key << " split-glass-v1";
+		if (o.lightPaths)
+			key << " light-paths-v1";
+		if (o.detail.samples)
+			key << " detail-v1 " << o.detail.x << ' ' << o.detail.y << ' ' << o.detail.width
+				<< ' ' << o.detail.height << ' ' << o.detail.samples;
 		signature = key.str();
 	}
 
@@ -949,6 +974,8 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			rp.setManifold(opt.manifold);
 			rp.setCaustics(opt.caustics);
 			rp.setSplitGlass(opt.splitGlass);
+			rp.setLightPaths(opt.lightPaths);
+			rp.setDetailSamples(opt.detail);
 
 			// create the render process
 
@@ -1020,6 +1047,14 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			if (!bff)
 				return 1;
 			{
+				std::vector<std::string> planes;
+				if (opt.lightPaths)
+				{
+					ScopedPhase encodePhase(Phase::kImageEncode);
+					if (!rp.writeLightPaths(fs::path(fileName).replace_extension("").string(), planes))
+						return 1;
+					std::cout << "\t\tSaved " << planes.size() << " RGB64 light path files" << std::endl;
+				}
 				const auto exrName = fs::path(fileName).replace_extension(".exr").string();
 				{
 					ScopedPhase encodePhase(Phase::kImageEncode);
@@ -1058,6 +1093,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 				if (checkpoint)
 				{
 					checkpoint->add(npyName);
+					for (const auto &plane : planes) checkpoint->add(plane);
 					checkpoint->add(exrName);
 					checkpoint->add(fileName);
 				}
@@ -1075,6 +1111,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					info.width = renderProperties->rx();
 					info.height = renderProperties->ry();
 					info.pixelSamples = samples;
+					info.detail = opt.detail;
 					info.adaptiveTolerance = opt.adaptive;
 					info.highlightPixels = rp.highlightPixels();
 					info.primarySamples = rp.primarySamples();
@@ -1082,6 +1119,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					info.manifold = opt.manifold && opt.mis;
 					info.caustics = opt.caustics && opt.mis;
 					info.splitGlass = opt.splitGlass && opt.mis;
+					info.lightPaths = opt.lightPaths;
 					info.threads = rp.activeThreads();
 					info.hardwareThreads = std::thread::hardware_concurrency();
 					info.seeded = seeded;
@@ -1325,6 +1363,8 @@ int printHelp()
 			  << "\t   --manifold          solve smooth sphere paths to the HDR sun (includes --caustics)" << std::endl
 			  << "\t   --caustics          sample glass spheres from GGX receivers (MIS only)" << std::endl
 			  << "\t   --split-glass       trace both legacy glass lobes at the first three vertices (MIS only)" << std::endl
+			  << "\t   --detail X,Y,W,H,N  use N fixed samples per pixel in a higher-quality window" << std::endl
+			  << "\t   --light-paths       separate and reconstruct light paths (stills also save RGB64 layers)" << std::endl
 			  << "\t   --no-mis            BRDF-only dome sampling for GGX, legacy GI and sun otherwise" << std::endl
 			  << "\t   --rng stream|path   sequential sample stream (default) or path-addressed draws" << std::endl
 			  << "\t   --path-trace <dir>  write per-sample path fingerprints for A/B diagnosis" << std::endl

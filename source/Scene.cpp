@@ -48,13 +48,13 @@ Color Scene::transmit(Color energy, const Ray &ray, scalar limit) const
 	return energy;
 }
 
-Color Scene::propagate(const Color &energy, const Ray &ray, scalar limit) const
+Color Scene::propagate(const Color &energy, const Ray &ray, scalar limit, Color *scattered) const
 {
 	if (!hasVolumes()) return energy;
-	return propagateOrders(energy, ray, limit, 0);
+	return propagateOrders(energy, ray, limit, 0, scattered);
 }
 
-Color Scene::propagateOrders(const Color &energy, const Ray &ray, scalar limit, int remaining) const
+Color Scene::propagateOrders(const Color &energy, const Ray &ray, scalar limit, int remaining, Color *scattered) const
 {
 	Color background = energy;
 	RadianceSum air;
@@ -141,6 +141,7 @@ Color Scene::propagateOrders(const Color &energy, const Ray &ray, scalar limit, 
 		gather(Subsurface::scatter(direction, medium.anisotropy()), true);
 	}
 	const auto source = air.value();
+	if (scattered) *scattered = source;
 	return background + Color(source.r(), source.g(), source.b(), 0);
 }
 

@@ -20,8 +20,9 @@ namespace vxCore
 /// normal are packed RGB floats, width * height * 3. albedo stays in 0..1 and
 /// normal in -1..1. When cleanAux is false the auxiliary images are
 /// prefiltered first. color is replaced with the denoised plate.
+/// With reuseGuides, also return the filtered auxiliary images to the caller.
 bool denoiseFrame(float *color, float *albedo, float *normal, int width,
-				  int height, bool cleanAux, std::string &error);
+				  int height, bool cleanAux, std::string &error, bool reuseGuides = false);
 
 } // namespace vxCore
 

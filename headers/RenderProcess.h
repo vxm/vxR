@@ -8,7 +8,9 @@
 #include <string>
 #include <vector>
 
+#include "DetailSamples.h"
 #include "ImageProperties.h"
+#include "LightPaths.h"
 #include "Process.h"
 #include "Scene.h"
 #include "SceneParser.h"
@@ -61,10 +63,13 @@ private:
 	/// Temporary OIDN output used only for display and compatibility exports.
 	/// The sampled ContactBuffer always retains the original binary64 values.
 	std::vector<float> m_filteredRgb;
+	bool m_separatePaths = false;
+	LightPathFilm m_paths;
 	bool m_denoise{true};
 	std::atomic<bool> m_stochasticGuides{false};
 	///
 	unsigned int m_samples = 1u;
+	DetailSamples m_detail;
 	scalar m_adaptiveTolerance = 0;
 	std::atomic<std::uint64_t> m_primarySamples{0};
 	std::atomic<unsigned> m_highlightPixels{0};
@@ -114,6 +119,9 @@ public:
 	/// Unfiltered, scene-linear RGB master (height, width, 3), binary64.
 	bool writeLinearNpy(std::ostream &out) const;
 	bool writeLinearNpy(const std::string &path) const;
+	void setDetailSamples(const DetailSamples &detail) { m_detail = detail; }
+	void setLightPaths(bool enabled) { m_separatePaths = enabled; }
+	bool writeLightPaths(const std::string &stem, std::vector<std::string> &written);
 	///
 	/// \brief writeLinearExr
 	/// \param path
@@ -266,7 +274,7 @@ public:
 	Color computeEnergyAndColor(const Ray &ray, Collision &col,
 								unsigned int bounces, v3s *shadingNormal = nullptr,
 								Color *shadingAlbedo = nullptr, bool deferMiss = false,
-								const Visible *medium = nullptr);
+								const Visible *medium = nullptr, CameraPaths *paths = nullptr);
 	///
 	/// \brief computeReflection
 	/// \param iter
@@ -313,15 +321,16 @@ private:
 	void applyMisFlag();
 	Color shadeHit(const Ray &ray, const Collision &col, unsigned int bounces,
 				   v3s *shadingNormal = nullptr, Color *shadingAlbedo = nullptr,
-				   const Visible *medium = nullptr);
+				   const Visible *medium = nullptr, CameraPaths *paths = nullptr);
 	Color integrateGgx(const Ray &ray, const Collision &col, const Shader &shader,
-					   unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted = nullptr);
+					   unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted = nullptr,
+					   CameraPaths *paths = nullptr);
 	Color shadeGgx(const Ray &ray, const Collision &col, const Shader &shader,
-				   unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo);
+				   unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo, CameraPaths *paths);
 	/// A null wall means a thin gap in the current medium. A polished solid
 	/// changes the medium only on transmission across its outer boundary.
 	Color shadeDielectric(const Ray &ray, const Collision &col, const Shader &shader,
-						  unsigned int bounces, const Visible *wall, const Visible *medium);
+						  unsigned int bounces, const Visible *wall, const Visible *medium, CameraPaths *paths);
 	/// One sun-disk sample and, when a BRDF sample is also drawn, one
 	/// sky sample. Returns the estimator before albedo.
 	Color domeNextEvent(const Ray &ray, const Collision &col,

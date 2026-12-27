@@ -117,6 +117,19 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
     split = raw.read_bytes()
     assert split != baseline
     assert "Skipping completed" in run(*resume, "--split-glass")
+    planes = [*resume, "--split-glass", "--light-paths"]
+    assert "Skipping completed" not in run(*planes)
+    assert raw.read_bytes() == split
+    assert "Skipping completed" in run(*planes)
+    (root / "glass.engraving.npy").unlink()
+    assert "Skipping completed" not in run(*planes)
+    assert (root / "glass.engraving.npy").exists()
+    assert (root / "glass.reconstructed.npy").exists()
+    assert "Skipping completed" not in run(*planes, "--detail", "1,2,3,4,8")
+    assert "Skipping completed" in run(*planes, "--detail", "1,2,3,4,8")
+    assert "Skipping completed" not in run(*planes, "--detail", "1,2,3,4,9")
+    run(*planes, "--detail", "45,1,4,1,5", expected=1)
+    run(*planes, "--detail", "1,1,4,1,2", expected=1)
     run("-r", "-scene", glass, *shared, "--threads", "1", "--split-glass",
         "--out", root / "single.png")
     assert split == (root / "single.npy").read_bytes()

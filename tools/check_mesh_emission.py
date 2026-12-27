@@ -209,12 +209,28 @@ def check_glass(render, dark):
     reflected = render("reflection", glass + above, split=True, depth=1)
     # The convex mirror preserves the pattern's orientation. The ball lens
     # reverses it. Each interface applies both the surface and shader tints.
-    for i, channel in enumerate(tint):
-        scale = (channel / 256) * (255 / 256)
-        for observed, expected in zip(reflected[i::3], bare[i::3]):
-            assert math.isclose(observed, expected * .04 * scale, rel_tol=1e-12), (i, observed, expected)
-        for observed, expected in zip(transmitted[i::3], reversed(bare[i::3])):
-            assert math.isclose(observed, expected * (.96 * scale)**2, rel_tol=1e-12), (i, observed, expected)
+    # At finite focal length even this narrow bundle is off normal. For each
+    # of the two fixed film offsets, the ray's impact parameter is 3 sin(theta).
+    # The chord has equal internal angles at entry and exit, hence equal F.
+    def reflectance(row, col, sx, sy):
+        x = math.tan(1.27 / 2) * (1 - 2 * row / 32) - sx / 96
+        y = math.tan(1.7786 / 2) * (1 - 2 * col / 48) - sy / 64
+        q = x*x + y*y
+        sin2 = (3 / .75)**2 * q / (256**2 + q)
+        ci, ct = math.sqrt(1 - sin2), math.sqrt(1 - sin2 / 1.5**2)
+        return .5 * (((ci - 1.5*ct) / (ci + 1.5*ct))**2 +
+                     ((1.5*ci - ct) / (1.5*ci + ct))**2)
+
+    for pixel in range(48 * 32):
+        row, col = divmod(pixel, 48)
+        f = [reflectance(row, col, x, y) for x, y in ((.3, .7), (.7, .3))]
+        for i, channel in enumerate(tint):
+            scale = (channel / 256) * (255 / 256)
+            k = 3 * pixel + i
+            mirror = bare[k] * scale * statistics.mean(f)
+            lens = bare[-3*(pixel+1) + i] * scale**2 * statistics.mean((1-v)**2 for v in f)
+            assert math.isclose(reflected[k], mirror, rel_tol=1e-12), (k, reflected[k], mirror)
+            assert math.isclose(transmitted[k], lens, rel_tol=1e-12), (k, transmitted[k], lens)
 
 
 def ball_ply(duplicate=False):

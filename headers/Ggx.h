@@ -10,6 +10,7 @@ namespace vxCore
 
 class Visible;
 class Conductor;
+struct ProjectedLobes;
 
 struct GgxMaterial
 {
@@ -119,7 +120,7 @@ public:
 	bool valid() const { return m_nv > 0; }
 
 	/// The same evaluation is used for light and BRDF samples.
-	Evaluation evaluate(const v3s &unitLight) const;
+	Evaluation evaluate(const v3s &unitLight, ProjectedLobes *lobes = nullptr) const;
 	/// A direction below the surface is a zero contribution. Never resample it.
 	Sample sample() const;
 

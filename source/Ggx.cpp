@@ -1,4 +1,5 @@
 #include "Ggx.h"
+#include "LightPaths.h"
 #include "Conductor.h"
 #include "Mis.h"
 #include "visible.h"
@@ -551,7 +552,7 @@ GgxBrdf::BoundarySample GgxBrdf::sampleExit() const
 	return {dir, maskingRatio(dir, cosine), reflect};
 }
 
-GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light) const
+GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light, ProjectedLobes *lobes) const
 {
 	const scalar nl = saturate(m_n.dot(light));
 	if (!valid() || !(nl > 0) || !(m_surfaceN.dot(light) > 0))
@@ -598,6 +599,7 @@ GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light) const
 	const scalar pdfSpec = distribution / (2 * (m_nv + m_viewRoot));
 	const scalar pdf = m_specularProbability * pdfSpec +
 					   (1 - m_specularProbability) * Mis::cosineHemispherePdf(nl);
+	if (lobes) *lobes = {diffuse * nl, specular * nl};
 	return {(diffuse + specular) * nl, pdf};
 }
 

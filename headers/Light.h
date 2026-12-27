@@ -17,6 +17,7 @@ namespace vxCore
 
 class Scene;
 class GgxBrdf;
+struct CameraPaths;
 
 class Light : public Visible
 {
@@ -52,10 +53,10 @@ protected:
 
 	/// Evaluate a sampled light direction at an opaque GGX surface.
 	Color directSample(const Collision &hit, const GgxBrdf &brdf,
-					   const v3s &toLight, bool directional = false) const;
+					   const v3s &toLight, CameraPaths *paths) const;
 
 	/// One sample for an analytic point, spot, directional or rectangle.
-	Color surfaceConnection(const Collision &hit, const GgxBrdf *brdf) const;
+	Color surfaceConnection(const Collision &hit, const GgxBrdf *brdf, CameraPaths *paths, unsigned count = 1) const;
 
 public:
 	Color emitted() const { return m_kelvin > 0 ? m_color * m_temperature : m_color; }
@@ -153,7 +154,7 @@ public:
 	/// \return
 	///
 	virtual Color acummulationLight(const Ray &, const Collision &,
-							const GgxBrdf *brdf = nullptr) const = 0;
+							const GgxBrdf *brdf = nullptr, CameraPaths *paths = nullptr) const = 0;
 	///
 	/// \brief radius
 	/// \return
@@ -275,7 +276,7 @@ public:
 	virtual v3s getLightRay(const v3s &) const override;
 	virtual scalar lightRatio(const Ray &, const v3s &) const override;
 	virtual Color acummulationLight(const Ray &, const Collision &,
-							const GgxBrdf *brdf = nullptr) const override;
+							const GgxBrdf *brdf = nullptr, CameraPaths *paths = nullptr) const override;
 	bool sampleConnection(const v3s &from, v3s &toLight, Color &Le,
 						  scalar &pdf) const override;
 };
@@ -309,7 +310,7 @@ public:
 	/// \return
 	///
 	Color acummulationLight(const Ray &, const Collision &,
-							const GgxBrdf *brdf = nullptr) const override;
+							const GgxBrdf *brdf = nullptr, CameraPaths *paths = nullptr) const override;
 	///
 	/// \brief set
 	/// \param orientation
@@ -369,7 +370,7 @@ public:
 	/// \return
 	///
 	Color acummulationLight(const Ray &, const Collision &,
-							const GgxBrdf *brdf = nullptr) const override;
+							const GgxBrdf *brdf = nullptr, CameraPaths *paths = nullptr) const override;
 	///
 	/// \brief set
 	/// \param orientation
@@ -433,7 +434,7 @@ public:
 	/// \return
 	///
 	Color acummulationLight(const Ray &, const Collision &,
-							const GgxBrdf *brdf = nullptr) const override;
+							const GgxBrdf *brdf = nullptr, CameraPaths *paths = nullptr) const override;
 	bool directional() const override { return true; }
 	bool sampleConnection(const v3s &from, v3s &toLight, Color &Le,
 						  scalar &pdf) const override;
@@ -490,7 +491,7 @@ public:
 	/// \return
 	///
 	Color acummulationLight(const Ray &, const Collision &,
-							const GgxBrdf *brdf = nullptr) const override;
+							const GgxBrdf *brdf = nullptr, CameraPaths *paths = nullptr) const override;
 	///
 	/// \brief set
 	/// \param orientation
@@ -559,7 +560,7 @@ public:
 	/// \return
 	///
 	Color acummulationLight(const Ray &, const Collision &,
-							const GgxBrdf *brdf = nullptr) const override;
+							const GgxBrdf *brdf = nullptr, CameraPaths *paths = nullptr) const override;
 	///
 	/// \brief gain
 	/// \return
@@ -621,7 +622,7 @@ public:
 	/// \return
 	///
 	Color acummulationLight(const Ray &, const Collision &,
-							const GgxBrdf *brdf = nullptr) const override;
+							const GgxBrdf *brdf = nullptr, CameraPaths *paths = nullptr) const override;
 
 	// renderable interface
 	virtual bool throwRay(const Ray &) const override { return false; }
@@ -658,7 +659,7 @@ public:
 	/// \return
 	///
 	Color acummulationLight(const Ray &, const Collision &,
-							const GgxBrdf *brdf = nullptr) const override;
+							const GgxBrdf *brdf = nullptr, CameraPaths *paths = nullptr) const override;
 	///
 	/// \brief minX
 	/// \return

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>vxR · Inside the Garden crystal</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:1400px;padding:1.4rem;background:#0b1418;color:#f3f3e9;font:15px/1.5 system-ui}
+h1{font:normal clamp(24px,4vw,42px) Georgia;margin:0}p{margin:.5rem 0;color:#c2cfd0}
+header,footer,section{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin:1rem 0}
+header,footer{justify-content:space-between}nav{display:flex;gap:.7rem;flex-wrap:wrap}
+a{color:#9fe4dd;text-underline-offset:4px}button,select{background:#17282e;color:inherit;border:1px solid #496469;border-radius:6px;font:inherit;padding:.45rem}
+button{cursor:pointer}input{flex:1;accent-color:#f9c570;min-width:60px}
+main{position:relative;aspect-ratio:16 / 9;overflow:hidden;background:#000;touch-action:pan-y;cursor:ew-resize;--cut:50%}
+main div{position:absolute;inset:0;overflow:hidden}
+main img{position:absolute;max-width:none;display:block}
+#before{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+main i{background:#ffda96;position:absolute;left:var(--cut);width:1px;top:0;bottom:0;box-shadow:0 0 3px #000}
+small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;gap:.5rem}
+@media(max-width:650px){body{padding:.75rem}select{max-width:78vw}section{gap:.45rem}}
+</style>
+<header><h1>Inside the Garden crystal</h1><small>vxR &nbsp; / &nbsp; 3840 × 2160</small></header>
+<p>One Pretoria Gardens sky. Fixed camera, glass, engraving and exposure. Drag across the image to compare.</p>
+<header>
+ <label>Left <select id="a"></select></label>
+ <label>View <select id="view">
+  <option value="glass">Crystal</option><option value="face">Eye and muzzle</option>
+  <option value="base">Engraved base</option><option value="native">Crystal at 1:1</option>
+  <option value="frame">Full Garden</option><option value="tiger">Tiger and raven</option>
+  <option value="wax">Wax bunny</option><option value="amber">Amber</option>
+ </select></label>
+ <label>Right <select id="b"></select></label>
+</header>
+<main id="stage">
+ <div><img id="right" alt="Right image" draggable="false"></div>
+ <div id="before"><img id="left" alt="Left image" draggable="false"></div><i></i>
+</main>
+<section><button id="onlyA">Left only</button><input id="mix" type="range" min="0" max="100" value="50" aria-label="Left image percentage"><button id="onlyB">Right only</button><button id="half">Split</button></section>
+<p id="status" role="status"></p>
+<footer><nav id="filesA"></nav><nav id="filesB"></nav></footer>
+<p>The two 192-sample views use the same camera rays. The crystal study uses 512 samples per pixel across the Garden and 4,096 in the crystal window. The independent 2,048-sample reference is unfiltered and still contains noise.</p>
+<section>
+ <label>RGB64 layers <select id="source"><option value="1">192 samples</option><option value="2" disabled>Crystal study</option></select></label>
+ <select id="layer" aria-label="Light path"></select><a download id="save">Download NPY</a>
+ <a hidden id="metrics" href="../../images/garden_paths/metrics.json">Measurements</a>
+</section>
+<p>Each layer contains raw linear radiance. The engraving pass isolates light reflected by the microscopic gaps. Straight-through light and reflection off the outer sphere are separate. The reconstructed array includes filtering.</p>
+<script>
+const el=id=>document.getElementById(id), stage=el('stage'), dir='../../images/garden_paths/';
+const frames=[
+ ['Combined · 192','../../images/garden_glass/quartz-forward-1.05-4k'],
+ ['Separated · 192',dir+'paths-192-4k'],
+ ['Crystal · 512 / 4,096',dir+'garden-crystal-4k'],
+ ['Raw reference · 2,048',dir+'reference-2048-4k']
+];
+const windows={glass:[2500,1300,1160],face:[2440,1204,460],base:[2500,1420,595],
+ native:[2500,1290,0],frame:[1920,1080,3840],tiger:[692,1550,1430],wax:[1940,960,1200],amber:[1780,1880,990]};
+function resize(){
+ const [x,y,w]=windows[el('view').value];
+ const scale=w?stage.clientWidth/w:1;
+ for(const im of stage.querySelectorAll('img')){
+  im.style.width=3840*scale+'px';
+  im.style.height=2160*scale+'px';
+  im.style.left=Math.round(stage.clientWidth/2-x*scale)+'px';
+  im.style.top=Math.round(stage.clientHeight/2-y*scale)+'px';
+ }
+}
+function change(id,img,links){
+ const [label,stem]=frames[el(id).selectedIndex];
+ el(img).src=stem+'.png';el(img).alt=label;
+ el(links).replaceChildren();
+ for(const [ext,name] of [['png','4K'],['exr','EXR'],['npy','Raw RGB64']]){
+  const a=document.createElement('a');a.href=stem+'.'+ext;
+  a.textContent=(id==='a'?'Left ':'Right ')+name;el(links).append(a);
+ }
+ resize();
+}
+function split(v){
+ el('mix').value=v;stage.style.setProperty('--cut',el('mix').value+'%');
+ stage.querySelector('i').hidden=['0','100'].includes(el('mix').value);
+}
+function move(e){split(100*(e.clientX-stage.getBoundingClientRect().left)/stage.clientWidth)}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);move(e)};
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))move(e)};
+el('mix').oninput=()=>split(el('mix').value);
+el('onlyA').onclick=()=>split(100);el('onlyB').onclick=()=>split(0);el('half').onclick=()=>split(50);
+el('view').onchange=resize;window.addEventListener('resize',resize);
+const sides=[['a','left','filesA',0],['b','right','filesB',1]];
+const ready=new Map();
+for(const [id,im,links] of sides){
+ frames.forEach(([label])=>{
+  const option=new Option(label+' · pending');option.disabled=true;el(id).add(option);
+ });
+ el(id).onchange=()=>change(id,im,links);
+}
+async function checkFrames(){
+ await Promise.all(frames.map(async ([label,stem],i)=>{
+  if(ready.has(i))return;
+  const im=new Image();
+  im.src=stem+'.png?check='+Date.now();
+  try{await im.decode()}catch{return}
+  if(im.naturalWidth!==3840||im.naturalHeight!==2160)return;
+  ready.set(i,im);
+  for(const [id] of sides){
+   const option=el(id).options[i];option.disabled=false;option.text=label;
+  }
+ }));
+ const available=[...ready.keys()].sort();
+ for(const [id,img,links,index] of sides){
+  if(el(img).hasAttribute('src')||!available.length)continue;
+  el(id).selectedIndex=ready.has(index)?index:available[index%available.length];
+  change(id,img,links);
+ }
+ for(const option of el('source').options)option.disabled=!ready.has(Number(option.value));
+ if(el('source').selectedOptions[0]?.disabled)el('source').value=ready.has(2)?'2':'1';
+ el('save').hidden=!ready.has(Number(el('source').value));download();
+ const pending=frames.filter((_,i)=>!ready.has(i)).map(([title])=>title);
+ el('status').textContent=pending.length?'Waiting for local renders · '+pending.join('   /   '):'';
+ el('metrics').hidden=!!pending.length;
+ if(pending.length)setTimeout(checkFrames,60000);
+}
+for(const k of ['engraving','transmission','specular','subsurface','diffuse','emission','volume','reconstructed'])
+ el('layer').add(new Option(k,k));
+function download(){el('save').href=frames[el('source').value][1]+'.'+el('layer').value+'.npy'}
+el('layer').onchange=el('source').onchange=download;checkFrames();
+</script>
+</html>

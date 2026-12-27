@@ -33,6 +33,7 @@ set(VXR_SOURCES
 	source/Matrix44.cpp
 	source/Quaternion.cpp
 	source/Light.cpp
+	source/LightPaths.cpp
 	source/Ramp.cpp
 	source/BoundingBox.cpp
 	source/Box.cpp

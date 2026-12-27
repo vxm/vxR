@@ -105,7 +105,7 @@ bool runFilter(OIDNDevice device, OIDNBuffer color, OIDNBuffer albedo,
 } // namespace
 
 bool vxCore::denoiseFrame(float *color, float *albedo, float *normal, int width,
-						  int height, bool cleanAux, std::string &error)
+						  int height, bool cleanAux, std::string &error, bool reuseGuides)
 {
 	if (color == nullptr || albedo == nullptr || normal == nullptr || width < 1 ||
 		height < 1)
@@ -166,6 +166,11 @@ bool vxCore::denoiseFrame(float *color, float *albedo, float *normal, int width,
 	if (ok)
 	{
 		oidnReadBuffer(colorBuf, 0, bytes, color);
+		if (!cleanAux && reuseGuides)
+		{
+			oidnReadBuffer(albedoBuf, 0, bytes, albedo);
+			oidnReadBuffer(normalBuf, 0, bytes, normal);
+		}
 		std::cout << "Denoise: Open Image Denoise on " << deviceName;
 		if (cleanAux)
 		{

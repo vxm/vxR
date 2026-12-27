@@ -2,6 +2,7 @@
 #include "Colorimetry.h"
 #include "CompensatedSum.h"
 #include "Ggx.h"
+#include "LightPaths.h"
 #include "LightShader.h"
 #include "PathRng.h"
 #include "PathTrace.h"
@@ -65,7 +66,7 @@ bool Light::reachesLightSource(const Ray &ray) const
 }
 
 Color Light::directSample(const Collision &hit, const GgxBrdf &brdf,
-						  const v3s &toLight, bool directional) const
+						  const v3s &toLight, CameraPaths *paths) const
 {
 	const auto &n = brdf.normal();
 	if (!(n.dot(toLight) > 0 && brdf.surfaceNormal().dot(toLight) > 0))
@@ -77,11 +78,13 @@ Color Light::directSample(const Collision &hit, const GgxBrdf &brdf,
 		Collision blocker;
 		PERF_COUNT(kRayShadow);
 		if (m_scene->throwRay(shadow, blocker) &&
-			(directional || (blocker.position() - hit.position()).dot(dir) < toLight.length()))
+			(blocker.position() - hit.position()).dot(dir) < toLight.length())
 			return Color::zero;
 	}
-	return incident(m_scene, emitted() * brdf.evaluate(dir).projected * m_intensity,
-					hit, toLight, directional);
+	ProjectedLobes lobes;
+	const auto e = brdf.evaluate(dir, paths ? &lobes : nullptr);
+	if (paths) paths->surface(lobes, incident(m_scene, radiance(), hit, toLight));
+	return incident(m_scene, emitted() * e.projected * m_intensity, hit, toLight);
 }
 
 scalar Light::radius() const { return m_radius; }
@@ -135,7 +138,7 @@ scalar Light::connectionWeight(const v3s &toLight, scalar pdf) const
 	return r2 > 0 ? 1 / r2 : 0;
 }
 
-Color Light::surfaceConnection(const Collision &hit, const GgxBrdf *brdf) const
+Color Light::surfaceConnection(const Collision &hit, const GgxBrdf *brdf, CameraPaths *paths, unsigned count) const
 {
 	v3s toLight;
 	Color Le;
@@ -169,9 +172,12 @@ Color Light::surfaceConnection(const Collision &hit, const GgxBrdf *brdf) const
 	// already includes the projected cosine, Fresnel and diffuse factors.
 	if (brdf)
 	{
-		const auto e = brdf->evaluate(dir);
+		ProjectedLobes lobes;
+		const auto e = brdf->evaluate(dir, paths ? &lobes : nullptr);
 		if (pdf > 0 && m_scene && m_scene->lightMis())
 			weight *= pdf / (pdf + e.pdf);
+		if (paths)
+			paths->surface(lobes, incident(m_scene, Le * weight, hit, toLight, directional()) / count);
 		Le = Le * e.projected;
 	}
 	else
@@ -281,9 +287,9 @@ bool PointLight::hasCollision(const Ray &ray) const
 }
 
 Color PointLight::acummulationLight(const Ray &, const Collision &collision,
-									 const GgxBrdf *brdf) const
+									 const GgxBrdf *brdf, CameraPaths *paths) const
 {
-	return surfaceConnection(collision, brdf);
+	return surfaceConnection(collision, brdf, paths);
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -335,7 +341,7 @@ bool SphereLight::hasCollision(const Ray &ray) const
 }
 
 Color SphereLight::acummulationLight(const Ray &, const Collision &collision,
-									 const GgxBrdf *brdf) const
+									 const GgxBrdf *brdf, CameraPaths *paths) const
 {
 	auto sphr = MU::getHollowSphereRand(m_radius);
 
@@ -346,7 +352,7 @@ Color SphereLight::acummulationLight(const Ray &, const Collision &collision,
 	const auto &cp = collision.position();
 	const auto &p = pointLightPosition - cp;
 	if (brdf)
-		return directSample(collision, *brdf, p);
+		return directSample(collision, *brdf, p, paths);
 
 	auto f = collision.nextRay();
 
@@ -402,7 +408,7 @@ int SunLight::throwRay(const Ray &, Collision &) const
 }
 
 Color SunLight::acummulationLight(const Ray &, const Collision &col,
-									 const GgxBrdf *brdf) const
+									 const GgxBrdf *brdf, CameraPaths *paths) const
 {
 	auto sphr = MU::getSolidSphereRand(m_sunRadius * m_radiusMultiplier);
 
@@ -413,7 +419,7 @@ Color SunLight::acummulationLight(const Ray &, const Collision &col,
 	const auto &cp = col.position();
 	const auto &p = pointLightPosition - cp;
 	if (brdf)
-		return directSample(col, *brdf, p);
+		return directSample(col, *brdf, p, paths);
 
 	auto f = col.nextRay();
 
@@ -500,13 +506,13 @@ Color Light::acummulationLight(const Ray &, const Collision &collision) const
 */
 
 Color DirectLight::acummulationLight(const Ray &, const Collision &collision,
-									 const GgxBrdf *brdf) const
+									 const GgxBrdf *brdf, CameraPaths *paths) const
 {
-	return surfaceConnection(collision, brdf);
+	return surfaceConnection(collision, brdf, paths);
 }
 
 Color IBLight::acummulationLight(const Ray &, const Collision &collision,
-									 const GgxBrdf *brdf) const
+									 const GgxBrdf *brdf, CameraPaths *paths) const
 {
 	RadianceSum sum;
 	// compute all sort of shadows.
@@ -517,7 +523,8 @@ Color IBLight::acummulationLight(const Ray &, const Collision &collision,
 		if (brdf)
 		{
 			const auto dir = brdf->sample().direction;
-			const auto e = brdf->evaluate(dir);
+			ProjectedLobes lobes;
+			const auto e = brdf->evaluate(dir, paths ? &lobes : nullptr);
 			if (!(e.pdf > 0))
 				continue;
 			environment.setUV(MU::normalToCartesian(dir));
@@ -531,8 +538,10 @@ Color IBLight::acummulationLight(const Ray &, const Collision &collision,
 				PERF_COUNT(kRayEnvLight);
 				if (!m_scene->throwRay(shadow, blocker))
 				{
-					const auto energy = le * e.projected *
-						(m_intensity * (m_gain + std::pow(luma, m_gamma)) / e.pdf);
+					const auto gain = m_intensity * (m_gain + std::pow(luma, m_gamma)) / e.pdf;
+					const auto energy = le * e.projected * gain;
+					if (paths)
+						paths->surface(lobes, incident(m_scene, le * gain, collision, dir, true) / n);
 					sum.add(incident(m_scene, energy, collision, dir, true));
 				}
 			}
@@ -577,15 +586,17 @@ v3s AmbientLight::getLightRay(const v3s &position) const
 }
 
 Color AmbientLight::acummulationLight(const Ray &, const Collision &hit,
-									 const GgxBrdf *brdf) const
+									 const GgxBrdf *brdf, CameraPaths *paths) const
 {
 	if (brdf)
 	{
 		// Ambient is constant incident radiance, with no visibility test.
 		const auto dir = brdf->sample().direction;
-		const auto e = brdf->evaluate(dir);
+		ProjectedLobes lobes;
+		const auto e = brdf->evaluate(dir, paths ? &lobes : nullptr);
 		if (!(e.pdf > 0))
 			return Color::zero;
+		if (paths) paths->surface(lobes, incident(m_scene, radiance() / e.pdf, hit, dir, true));
 		return incident(m_scene, emitted() * e.projected * (m_intensity / e.pdf), hit, dir, true);
 	}
 	return emitted() * m_intensity;
@@ -701,11 +712,11 @@ bool AreaLight::hasCollision(const Ray &ray) const
 }
 
 Color AreaLight::acummulationLight(const Ray &, const Collision &collision,
-									 const GgxBrdf *brdf) const
+									 const GgxBrdf *brdf, CameraPaths *paths) const
 {
 	RadianceSum sum;
 	for (unsigned i = 0; i < m_samples; ++i)
-		sum.add(surfaceConnection(collision, brdf));
+		sum.add(surfaceConnection(collision, brdf, paths, m_samples));
 	return sum.mean(m_samples);
 }
 
@@ -770,7 +781,7 @@ bool SunLight::sampleConnection(const v3s &from, v3s &toLight, Color &Le, scalar
 }
 
 Color vxCore::SpotLight::acummulationLight(const Ray &, const Collision &collision,
-									 const GgxBrdf *brdf) const
+									 const GgxBrdf *brdf, CameraPaths *paths) const
 {
-	return surfaceConnection(collision, brdf);
+	return surfaceConnection(collision, brdf, paths);
 }

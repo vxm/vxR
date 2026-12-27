@@ -435,7 +435,7 @@ std::vector<std::string> PerfStats::validate(const PerfRunInfo &info)
 	}
 
 	const auto expectedPrimary = info.expectedPrimary();
-	if (expectedPrimary > std::uint64_t(info.width) * info.height * info.pixelSamples ||
+	if (expectedPrimary > info.sampleCap() ||
 		expectedPrimary < std::uint64_t(info.width) * info.height)
 		fail("primary sample budget out of range");
 	if (at(t, Stat::kRayPrimary) != expectedPrimary)
@@ -663,6 +663,16 @@ bool PerfStats::writeJson(const std::string &path, const PerfRunInfo &info)
 	j.uint("width", info.width);
 	j.uint("height", info.height);
 	j.uint("pixel_samples", info.pixelSamples);
+	if (info.detail.samples)
+	{
+		j.open("detail");
+		j.uint("x", info.detail.x);
+		j.uint("y", info.detail.y);
+		j.uint("width", info.detail.width);
+		j.uint("height", info.detail.height);
+		j.uint("samples", info.detail.samples);
+		j.close();
+	}
 	if (info.adaptiveTolerance > 0)
 	{
 		j.num("adaptive_tolerance", info.adaptiveTolerance);
@@ -673,6 +683,7 @@ bool PerfStats::writeJson(const std::string &path, const PerfRunInfo &info)
 	j.boolean("manifold", info.manifold);
 	j.boolean("caustics", info.caustics);
 	j.boolean("split_glass", info.splitGlass);
+	j.boolean("light_paths", info.lightPaths);
 	if (info.seeded)
 	{
 		j.uint("seed", info.seed);

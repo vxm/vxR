@@ -66,6 +66,8 @@ All renderer builds disable fast math and floating-point contraction (`-fno-fast
 | `--adaptive <tolerance>` | Enable [adaptive sampling](#adaptive-sampling) with a target in (0, 1]. |
 | `--no-mis` | Sample the dome through the BRDF alone for GGX. Legacy shaders use the original GI ray and direct sun term. Skips the HDR sampling table. |
 | `--no-denoise` | Skip filtering the EXR and display image. The `.npy` master is always unfiltered. |
+| `--light-paths` | [Separate and reconstruct camera-side light paths](#garden-light-paths). Stills also save seven raw RGB64 layers and their reconstruction. |
+| `--detail X,Y,W,H,N` | Use a higher fixed sample count N in a rectangular pixel window. X and Y are the zero-based left and top edges. |
 | `--out <file.jpg>` or `--out <file.png>` | Display path. The `.npy` and `.exr` files use the same stem. Absolute paths are kept. A relative path is written under the main checkout's `images/`. With no `--out`, the file is `images/<scene>/<scene>.jpg`. |
 | `--stats` | Print ray counts, timings, and sanity checks. |
 | `--stats-out <file>` | Write those counters as JSON. Implies `--stats`. |
@@ -383,6 +385,38 @@ python3 -B tools/garden_quartz.py
 For the closer tiger placement, run `python3 -B tools/garden_quartz.py --tiger-forward 1.05`. This writes `images/garden_glass/quartz-forward-1.05.vx`. It translates the tiger grid, cuts, raven and pedestal along negative Z while preserving the camera and all other placements. Use `quartz-forward-1.05` in place of `quartz` in the render command above to keep both versions.
 
 `subsurfaceVeinColor` supplies the single-scattering albedo at a vein centre, using the scene's 0–255 RGB convention. Set a positive `subsurfaceMeanFreePath` and `subsurfaceVeinWidth`. The renderer interpolates the pigment at each accepted scattering event using the same field that modulates density and absorption. With `subsurfaceDensityVariation = 0.85`, extinction at the vein centre is 15% of the surrounding value, so light travels farther between collisions. The pink inclusions are an artistic approximation of quartz in blue stone.
+
+### Garden light paths
+
+[Compare the crystal at 4K](scenes/garden/paths.html). The four views use the [same Garden](scenes/garden_glass/quartz-forward-1.05.vx) and Pretoria Gardens HDR sky. The viewer reads local outputs from `images/`. Keep the camera, sky, exposure and sample seed fixed for the first two runs. The third uses an independent seed and no filter. The last spends more camera rays on the crystal.
+
+~~~sh
+mkdir -p images/garden_glass images/garden_paths
+scene=scenes/garden_glass/quartz-forward-1.05.vx
+./build/vxR -r -scene "$scene" --res 3840x2160 --samples 192 --seed 271828 --threads 14 --accel bvh --split-glass --out garden_glass/quartz-forward-1.05-4k.png --stats-out images/garden_glass/quartz-forward-1.05-4k.json
+./build/vxR -r -scene "$scene" --res 3840x2160 --samples 192 --seed 271828 --threads 14 --accel bvh --split-glass --light-paths --out garden_paths/paths-192-4k.png --stats-out images/garden_paths/paths-192-4k.json
+./build/vxR -r -scene "$scene" --res 3840x2160 --samples 2048 --seed 314159 --threads 16 --accel bvh --split-glass --no-denoise --out garden_paths/reference-2048-4k.png --stats-out images/garden_paths/reference-2048-4k.json
+./build/vxR -r -scene "$scene" --res 3840x2160 --samples 512 --seed 271828 --threads 14 --accel bvh --split-glass --light-paths --detail 2176,960,672,672,4096 --out garden_paths/garden-crystal-4k.png --stats-out images/garden_paths/garden-crystal-4k.json
+python3 -B tools/compare_light_paths.py --hero images/garden_paths/garden-crystal-4k
+~~~
+
+For a still named `shot.png`, `shot.npy` remains the original unfiltered estimator. Each `shot.<layer>.npy` stores one additive contribution to it. Each file is scene-linear RGB64, about 190 MiB at 4K. A sample can contribute to multiple layers. The split uses the evaluated terms of the BRDF with their existing mixture weights, even when only one lobe supplied the ray. Secondary lighting stays with the event that the camera sees.
+
+| Layer | Contribution |
+| --- | --- |
+| diffuse | Surface diffuse response, including indirect illumination |
+| specular | Glossy and mirror response, including the outer reflection on glass |
+| transmission | Light carried through a dielectric, with its Fresnel, index and absorption factors |
+| engraving | During the first polished-solid traversal, light returned by a reflection at a microscopic gap. A ray passing straight through the gap can still contribute to transmission. |
+| subsurface | Light returning through the body of a scattering material |
+| emission | Direct views of lights, luminous surfaces and the visible sky |
+| volume | Camera-segment in-scattering. Extinction stays on the light it attenuates. |
+
+With `--no-denoise`, `shot.reconstructed.npy` is the compensated sum of the raw layers. With filtering, that file contains the recombined result used for the EXR and display. OIDN filters separate float32 copies of active layers with shared first-hit guides. Direct emission stays raw. For specular, transmission and engraving, a relative standard error estimate across whole camera samples blends well-supported detail back in. The blend reaches half at 8% for reflection and transmission and 18% for engraving, starting at eight samples. This is a reconstruction heuristic, especially with adaptive sampling. Accumulation, layer storage and the final sum use binary64. The filter can suppress isolated glints. Keep the raw files for measurements. EXR-only dollies still write only EXRs.
+
+The detail window receives exactly N samples per pixel, including when the rest of the image uses adaptive sampling. N must exceed the base budget and the window must fit inside the frame. The original raster coordinates and pixel seeds are preserved. Leave space around the subject for the spatial filter. The queue tracks both options and checks the layer files on resume.
+
+Run `python3 -B tools/test_light_paths.py build/vxR` for small synthetic controls. The 4K comparison script requires NumPy and a C++17 compiler. It verifies the two matched masters, saves a separate `.raw-sum.npy` for each set of layers, checks the EXR luminance against the export arrays and measures linear luminance errors against the raw reference. The reference contains sampling noise. The final crystal window has twice its sample count.
 
 ### Spotlight units and colour
 
