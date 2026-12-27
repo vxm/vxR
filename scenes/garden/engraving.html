@@ -15,28 +15,41 @@ i{position:absolute;top:0;bottom:0;left:50%;width:1px;background:#fff}
 input{flex:1;accent-color:#efc48c;min-width:4rem}a{color:#efc48c}
 </style>
 <header><h1>vxR · Light inside glass</h1>
-<select aria-label="Comparison" id="scene"><option>Original to portrait</option><option>Glass transport</option><option>Engraving and floor</option><option>Studio lighting and quality</option></select>
+<select aria-label="Comparison" id="scene"><option>Original to portrait</option><option>Glass transport</option><option>Engraving and floor</option><option>Studio lighting and quality</option><option value="garden">Garden · Full scene</option><option value="detail">Garden · Long lens</option></select>
 <select aria-label="View" id="zoom"><option>Full frame</option><option>Face</option><option>Paws and oval</option><option>Light on pedestal</option></select></header>
 <main><img id="newer" alt="After"><div id="old"><img id="older" alt="Before"></div><i></i></main>
 <footer><button id="before">Before</button><input aria-label="Amount of before image" type="range" value="50" id="mix"><button id="after">After</button></footer>
 <p id="description"></p><footer id="links"></footer>
 <script>
 const get=id=>document.getElementById(id);
-const stems=['glassHero128','glassTransmission128','glassLayered128','glassPortrait256'];
-const pairs=[[0,3],[0,1],[1,2],[2,3]];
+const stems=['glassHero128','glassTransmission128','glassLayered128','glassPortrait256',
+ 'garden-control-4k','garden-selective-4k','lens-control-4k','lens-selective-4k'];
+const pairs=[[0,3],[0,1],[1,2],[2,3],[4,5],[6,7]];
 const caption=['Original scan vertices and glass → layered bunny on an engraved oval, with revised lighting and quality.',
  'Same vertices and light. Straight shadow transmission → polished glass with refraction of indirect light and bulk absorption.',
  'Same polished sphere and lights. Scan vertices → seven-view sampling, a new pose and a planar oval.',
- 'Same glass and engraving. New panel positions, intensity, colour temperature, dome and backdrop.'];
+ 'Same glass and engraving. New panel positions, intensity, colour temperature, dome and backdrop.',
+ 'The original Garden sphere under the Pretoria sky. Compare the engraving in the glass to the right of the wax bunny.',
+ 'A longer lens on the same glass. Compare the eyelids and muzzle. The pose, oval, daylight and camera match across the pair.'];
+const origins=[
+ ['50% 50%','38% 31%','50% 72%','50% 100%'],
+ ['50% 50%','64% 64%','67% 77%','68% 91%'],
+ ['50% 50%','34% 29%','50% 91%','50% 100%']
+];
 function change(){
  const k=get('scene').selectedIndex,z=get('zoom').selectedIndex;
- get('description').textContent=caption[k]+'  3840 × 2160 · Frame 88 · Seed 271828 · No denoising · '+(k===0||k===3?'128 → 256 samples, depth 16 → 32':'128 samples, depth 16');
+ const garden=k>=4;
+ const metadata=garden
+   ? '20,517 → 21,994 bunny sites · depth 16 · '+(k===4?'192 samples, denoised display':'256 samples, no denoising')
+   : 'Frame 88 · No denoising · '+(k===0||k===3?'128 → 256 samples, depth 16 → 32':'128 samples, depth 16');
+ get('description').textContent=caption[k]+'  3840 × 2160 · Seed 271828 · '+metadata;
+ get('zoom').options[3].textContent=k===5?'Lower rim':'Light on pedestal';
  get('links').replaceChildren();
  pairs[k].forEach((n,i)=>{
-  const base='../../images/garden_glass/'+stems[n]+'.0088.',img=get(i?'newer':'older');
+  const base='../../images/garden_glass/'+stems[n]+(garden?'.':'.0088.'),img=get(i?'newer':'older');
   if(img.getAttribute('src')!==base+'png')img.src=base+'png';
-  img.style.transformOrigin=['50% 50%','38% 31%','50% 72%','50% 100%'][z];
-  img.style.transform=z?'scale(3)':'none';
+  img.style.transformOrigin=origins[garden?k-3:0][z];
+  img.style.transform=z?(k===4?'scale(6)':'scale(3)'):'none';
   for(const ext of ['png','exr','npy']){
     const a=document.createElement('a');a.href=base+ext;a.textContent=(i?'After ':'Before ')+ext.toUpperCase();get('links').append(a);
   }
@@ -48,5 +61,18 @@ function slide(e){const rect=view.getBoundingClientRect();compare(100*(e.clientX
 view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);slide(e)};
 view.onpointermove=e=>{if(view.hasPointerCapture(e.pointerId))slide(e)};
 get('before').onclick=()=>compare(100);get('after').onclick=()=>compare(0);
-get('mix').oninput=e=>compare(e.target.value);get('scene').onchange=get('zoom').onchange=change;change();
+get('mix').oninput=e=>compare(e.target.value);
+function selectPair(){
+ const k=get('scene').selectedIndex;
+ compare(k===4?62:k===5?39:50);
+ change();
+}
+get('scene').onchange=selectPair;
+get('zoom').onchange=change;
+function openLink(){
+ const name=location.hash.slice(1);
+ if(name==='garden'||name==='detail')get('scene').value=name;
+ selectPair();
+}
+window.onhashchange=openLink;openLink();
 </script></html>

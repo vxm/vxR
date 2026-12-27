@@ -54,6 +54,9 @@ protected:
 	Color directSample(const Collision &hit, const GgxBrdf &brdf,
 					   const v3s &toLight, bool directional = false) const;
 
+	/// One sample for an analytic point, spot, directional or rectangle.
+	Color surfaceConnection(const Collision &hit, const GgxBrdf *brdf) const;
+
 public:
 	Color emitted() const { return m_kelvin > 0 ? m_color * m_temperature : m_color; }
 	Color radiance() const { return emitted() * m_intensity; }
@@ -62,6 +65,8 @@ public:
 	virtual bool sampleConnection(const v3s &from, v3s &toLight, Color &Le,
 								  scalar &pdf) const;
 	virtual bool directional() const { return false; }
+	/// Convert intensity or sampled radiance to incident energy. Apply once.
+	scalar connectionWeight(const v3s &toLight, scalar pdf) const;
 
 public:
 	///
@@ -252,15 +257,9 @@ public:
 	///
 	void setOrientation(const v3s &orientation);
 	///
-	/// \brief setMin
-	/// \param maxAngle
-	///
-	void setMin(scalar maxAngle) { m_maxAngle = maxAngle; }
-	///
-	/// \brief setMax
-	/// \param minAngle
-	///
-	void setMax(scalar minAngle) { m_minAngle = minAngle; }
+	/// Half-angles in radians. Use setCone to validate the pair together.
+	void setMin(scalar minAngle) { m_minAngle = minAngle; }
+	void setMax(scalar maxAngle) { m_maxAngle = maxAngle; }
 	void setCone(scalar innerRadians, scalar outerRadians);
 	scalar coneWeight(const v3s &fromLight) const;
 

@@ -73,7 +73,7 @@ def project(tris, axis, step, rng):
     return [np.column_stack((xy, depth[hits]))[:, np.argsort(axes)] for depth in (near, far)]
 
 
-def separate(points, pitch):
+def separate(points, pitch, *, sort=True):
     """Quantize focus along Z. Adjacent planes already meet the 3-D clearance."""
     occupied = {}
     sites = []
@@ -86,7 +86,8 @@ def separate(points, pitch):
         occupied.setdefault((i, j, layer), []).append((x, y))
         sites.append((x, y, layer * pitch))
     # Plan deeper layers first, with the nominal writing beam coming from -Z.
-    sites.sort(key=lambda p: (-p[2], p[1], p[0]))
+    if sort:
+        sites.sort(key=lambda p: (-p[2], p[1], p[0]))
     return np.asarray(sites)
 
 
@@ -107,6 +108,67 @@ def sample_surface(tris, pitch, rng):
     oblique, _ = project(tris @ basis, 2, .78 * pitch, rng)
     candidates.append(oblique @ basis.T)
     return separate(rng.permutation(np.vstack(candidates)), pitch)
+
+
+def face_masks(points):
+    """Local coordinates on the fitted Stanford scan, before the display pose.
+
+    The two orbits lie on oblique surfaces. Weight an annulus along the lid,
+    leave space in its recess, then trace the two pads below the nose.
+    """
+    x, y, z = points.T
+    add = np.zeros(len(points))
+    clear = np.zeros(len(points))
+    for side, cx, cy, cz in [(-1, .122, .205, -.122), (1, .266, .205, -.111)]:
+        u = .56 * side * (x - cx) + .83 * (z - cz)
+        v = (y - cy) - .14*u
+        w = .83 * side * (x - cx) - .56 * (z - cz)
+        radius = np.hypot(u / .029, v / .016)
+        surface = np.exp(-(w/.028)**2)
+        add += np.exp(-((radius - 1.22)/.33)**2) * surface * np.clip(.8+v*18, .3, 1)
+        clear = np.maximum(clear, (radius < .88) & (np.abs(w) < .033))
+    # The central cleft and the small nose are part of the actual scan.
+    u = x - .211 - .16*(y-.123)
+    muzzle = np.exp(-((z+.213)/.026)**2)
+    add += muzzle * np.exp(-((u/.022)**2 + ((y-.15)/.010)**2))
+    pads = np.hypot((np.abs(u)-.024)/.023, (y-.119)/.020)
+    add += .73*muzzle*np.exp(-((pads-1)/.30)**2)
+    gap = (np.abs(u)<.0045) & (y>.096) & (y<.139) & (z<-.19)
+    clear = np.maximum(clear, gap)
+    return np.where(clear > 0, 0, np.clip(add, 0, 1)), clear.astype(bool)
+
+
+def face_pair(sites, triangles, pitch, passes=1):
+    """Common site IDs keep the same facet orientations everywhere else."""
+    _, cut = face_masks(sites)
+    shared = sites[~cut]
+    control = np.vstack((shared, sites[cut]))
+    # Oversample actual triangles, independently of their vertex count.
+    head = triangles[(triangles[:, :, 1].max(1) > .078) &
+                     (triangles[:, :, 0].max(1) > .06) &
+                     (triangles[:, :, 2].min(1) < -.04)]
+    start = head[:, 0]
+    a, b = head[:, 1]-start, head[:, 2]-start
+    normals = np.cross(a, b)
+    areas = np.linalg.norm(normals, axis=1)
+    rng = np.random.default_rng(2207)
+    idx = rng.choice(len(head), int(22*areas.sum()/pitch**2), p=areas/areas.sum())
+    u, v = rng.random((2, len(idx), 1))
+    r = np.sqrt(u)
+    samples = start[idx] + r*((1-v)*a[idx] + v*b[idx])
+    # An inward scan pass behind the brow can support its edge in bright
+    # daylight. Keep the eye socket and the muzzle cleft clear at every depth.
+    if passes > 1:
+        inward = -normals[idx] / areas[idx, None]
+        samples = np.vstack([samples + (i * 1.45 * pitch) * inward for i in range(passes)])
+    samples[:, 2] = np.rint(samples[:, 2]/pitch)*pitch
+    weights, _ = face_masks(samples)
+    extra = samples[rng.random(len(samples)) < weights]
+    selective = separate(np.vstack((shared, extra)), pitch, sort=False)
+    if not np.array_equal(selective[:len(shared)], shared):
+        raise ValueError("The common engraving sites moved")
+    print(f"Shared {len(shared)}, removed {cut.sum()}, added {len(selective)-len(shared)}")
+    return control, selective
 
 
 def oval(y, pitch):
@@ -181,7 +243,7 @@ def light_portrait(scene):
     return scene
 
 
-def portrait(args):
+def plan(pitch, tilt_degrees, yaw_degrees):
     rng = np.random.default_rng(271828)
     vertices, faces = read_mesh(SCAN)
     # Same fit and orientation as the old vertex cloud, before thinning.
@@ -189,7 +251,6 @@ def portrait(args):
     c, s = math.cos(a), math.sin(a)
     vertices = (vertices - vertices.mean(0)) @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
     vertices *= (HOST_RADIUS * .56 - .0043) / np.linalg.norm(vertices, axis=1).max()
-    pitch = args.pitch
     bunny = sample_surface(vertices[faces], pitch, rng)
     bottom = vertices[:, 1].min() + .006
     # Trim the scan near its artificial closure. Keep a web of unbroken glass
@@ -197,12 +258,18 @@ def portrait(args):
     bunny = bunny[bunny[:, 1] >= bottom]
     floor = oval(bottom - pitch, pitch)
     # Pose the entire crystal inscription as a rigid object, including its write planes.
-    a = math.radians(args.tilt)
+    a = math.radians(tilt_degrees)
     c, s = math.cos(a), math.sin(a)
     tilt = np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
-    a = math.radians(args.yaw)
+    a = math.radians(yaw_degrees)
     c, s = math.cos(a), math.sin(a)
     rotation = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]) @ tilt
+    return vertices[faces], bunny, floor, rotation
+
+
+def portrait(args):
+    pitch = args.pitch
+    tris, bunny, floor, rotation = plan(pitch, args.tilt, args.yaw)
     out = args.out
     out.parent.mkdir(parents=True, exist_ok=True)
     scene = SOURCE.read_text()
@@ -223,6 +290,12 @@ def portrait(args):
     scene = scene[:start] + nodes + scene[end:]
     out.with_name(out.stem + "-matched.vx").write_text(scene)
     out.write_text(light_portrait(scene))
+    if getattr(args, "face_pair", False):
+        for label, sites in zip(("control", "selective"), face_pair(bunny, tris, pitch)):
+            path = out.with_name(f"{out.stem}-{label}.ply")
+            write_cloud(path, sites @ rotation)
+            content = light_portrait(scene).replace(out.stem+"-bunny.ply", path.name)
+            out.with_name(f"{out.stem}-{label}.vx").write_text(content)
 
 
 if __name__ == "__main__":
@@ -231,6 +304,7 @@ if __name__ == "__main__":
     parser.add_argument("--pitch", type=float, default=.0042)
     parser.add_argument("--tilt", type=float, default=12)
     parser.add_argument("--yaw", type=float, default=-2)
+    parser.add_argument("--face-pair", action="store_true", help="Also plan matched eye and muzzle studies")
     args = parser.parse_args()
     if not .002 <= args.pitch <= .02 or not all(map(math.isfinite, (args.tilt, args.yaw))):
         parser.error("Choose finite angles and a pitch between .002 and .02 scene units")

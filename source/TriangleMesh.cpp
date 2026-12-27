@@ -176,6 +176,7 @@ std::vector<std::size_t> TriangleMesh::positionGroups() const
 	// PLYs with per-face normals or UV seams may duplicate every corner.
 	// Group exactly coincident positions for this calculation alone.
 	std::vector<std::size_t> group(m_vertices.size());
+	if (group.empty()) return group;
 	{
 		std::vector<std::size_t> order(m_vertices.size());
 		std::iota(order.begin(), order.end(), std::size_t{0});
@@ -367,11 +368,10 @@ static v3s barycentrics(const TriRef &t, const v3s &point)
 	return {1 - b - c, b, c};
 }
 
-void TriangleMesh::prepareInteriorEmission(scalar meanFreePath, unsigned workers, scalar curvatureScale)
+void TriangleMesh::validateSolid(const std::vector<std::size_t> &group) const
 {
-	if (!(meanFreePath > 0) || !std::isfinite(meanFreePath) || m_triangles.empty())
-		throw std::invalid_argument("A luminous interior needs a positive emissionMeanFreePath and a mesh");
-	const auto group = positionGroups();
+	if (m_triangles.empty())
+		throw std::invalid_argument("Empty solid mesh");
 	// Each edge must meet its oppositely directed partner, including across UV seams.
 	{
 		std::vector<std::pair<std::size_t, std::size_t>> edges;
@@ -381,20 +381,35 @@ void TriangleMesh::prepareInteriorEmission(scalar meanFreePath, unsigned workers
 		const auto id = [&](const v3s &p) { return group[&p - m_vertices.data()]; };
 		for (const auto &t : m_triangles)
 		{
+			if (!(t.area() > 0))
+				throw std::invalid_argument("Degenerate face on a solid mesh");
 			edges.emplace_back(id(t.p1), id(t.p2));
 			edges.emplace_back(id(t.p2), id(t.p3));
 			edges.emplace_back(id(t.p3), id(t.p1));
 			volume.add((t.p1-reference).dot((t.p2-reference).cross(t.p3-reference)));
 		}
 		if (!(volume.value() > 0))
-			throw std::invalid_argument("interiorEmission needs a positive signed volume");
+			throw std::invalid_argument("Solid mesh needs positive signed volume");
 		std::sort(edges.begin(), edges.end());
 		if (std::adjacent_find(edges.begin(), edges.end()) != edges.end())
-			throw std::invalid_argument("Repeated directed edge on an interior emitter");
+			throw std::invalid_argument("Repeated directed edge on a solid mesh");
 		for (const auto &[a, b] : edges)
 			if (a == b || !std::binary_search(edges.begin(), edges.end(), std::make_pair(b,a)))
-				throw std::invalid_argument("interiorEmission requires a closed, consistently wound mesh");
+				throw std::invalid_argument("Expected a closed, consistently wound solid mesh");
 	}
+}
+
+void TriangleMesh::validateSolid() const
+{
+	validateSolid(positionGroups());
+}
+
+void TriangleMesh::prepareInteriorEmission(scalar meanFreePath, unsigned workers, scalar curvatureScale)
+{
+	if (!(meanFreePath > 0) || !std::isfinite(meanFreePath) || m_triangles.empty())
+		throw std::invalid_argument("A luminous interior needs a positive emissionMeanFreePath and a mesh");
+	const auto group = positionGroups();
+	validateSolid(group);
 
 	// The incident radiance from a homogeneous emitting/absorbing chord of
 	// length d is S*(1-exp(-d/mfp)). A thin diffuse exit layer redistributes
@@ -645,7 +660,9 @@ int TriangleMesh::throwRay(const Ray &ray, Collision &col) const
 	const auto mode = GeoGrid::backend();
 	const int hit = mode == MeshBackend::kRef ? throwRayRef(ray, col) :
 					mode == MeshBackend::kBvh ? throwRayBvh(ray, col) : throwRayCsr(ray, col);
-	if (hit && !m_cornerNormals.empty())
+	if (hit && glassAbsorption())
+		col.setNormal(m_triangles[col.m_primitiveId].n1);
+	else if (hit && !m_cornerNormals.empty())
 	{
 		const auto &t = m_triangles[col.m_primitiveId];
 		const v3s smooth = interpolatedNormal(col);

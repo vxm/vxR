@@ -440,7 +440,7 @@ Color RenderProcess::computeSubsurface(const Ray &ray, const Collision &col,
 Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
 										   unsigned int bounces, v3s *shadingNormal,
 										   Color *shadingAlbedo, bool deferMiss,
-										   const Sphere *medium)
+										   const Visible *medium)
 {
 	if (m_rayDepth >= bounces)
 	{
@@ -514,7 +514,7 @@ scalar dielectricFresnel(scalar cosTheta, scalar nFrom, scalar nTo)
 } // namespace
 
 Color RenderProcess::shadeDielectric(const Ray &ray, const Collision &col, const Shader &shader,
-									 unsigned int bounces, const Sphere *wall, const Sphere *medium)
+									 unsigned int bounces, const Visible *wall, const Visible *medium)
 {
 	if (!bounces)
 		return Color::zero;
@@ -540,7 +540,7 @@ Color RenderProcess::shadeDielectric(const Ray &ray, const Collision &col, const
 			PERF_COUNT(kRayRefraction);
 		}
 		v3s out = d;
-		const Sphere *nextMedium = medium;
+		const Visible *nextMedium = medium;
 		scalar index = from, weight = 1;
 		if (reflect)
 			out = d + n * (2 * cosI);
@@ -554,9 +554,13 @@ Color RenderProcess::shadeDielectric(const Ray &ray, const Collision &col, const
 			weight = eta * eta;
 		}
 		// The legacy normal bias is larger than an entire engraving site.
+		const auto *sphere = dynamic_cast<const Sphere *>(wall);
 		const scalar bias = 64 * std::numeric_limits<scalar>::epsilon() *
-			std::max({scalar(1), col.position().length(), wall ? wall->radius() : scalar(0)});
-		Ray next(col.position() + n * (reflect ? bias : -bias), out, VisionType::kAll);
+			std::max({scalar(1), col.position().length(), sphere ? sphere->radius() : scalar(0)});
+		// A ray inside a faceted stone must see its back-facing exit facets.
+		const auto vision = nextMedium && !dynamic_cast<const Sphere *>(nextMedium)
+			? VisionType::kInterior : VisionType::kAll;
+		Ray next(col.position() + n * (reflect ? bias : -bias), out, vision);
 		next.setIor(index);
 		Collision hit;
 		return computeEnergyAndColor(next, hit, bounces - 1, nullptr, nullptr, false, nextMedium) * weight;
@@ -571,13 +575,13 @@ Color RenderProcess::shadeDielectric(const Ray &ray, const Collision &col, const
 
 Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 							  unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo,
-							  const Sphere *medium)
+							  const Visible *medium)
 {
 	auto sh = getShader(col);
 	if (shadingNormal)
 		*shadingNormal = col.normal();
-	const auto *wall = dynamic_cast<const Sphere *>(col.m_geo);
-	if ((wall && wall->glassAbsorption()) ||
+	const auto *wall = col.m_geo && col.m_geo->glassAbsorption() ? col.m_geo : nullptr;
+	if (wall ||
 		(sh->microfracture() && dynamic_cast<const FractureCloud *>(col.m_geo)))
 	{
 		if (shadingAlbedo)

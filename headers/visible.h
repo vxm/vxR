@@ -44,7 +44,13 @@ protected:
 
 	VisibleType m_type = VisibleType::kOpaque;
 
+	// Presence selects a polished dielectric, including optically clear (0,0,0).
+	std::optional<v3s> m_glassAbsorption;
+
 public:
+	void setGlassAbsorption(const v3s &sigma) { m_glassAbsorption = sigma; }
+	const std::optional<v3s> &glassAbsorption() const { return m_glassAbsorption; }
+
 	///
 	/// \brief Visible
 	///

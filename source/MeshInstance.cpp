@@ -14,6 +14,8 @@ MeshInstance::MeshInstance(std::shared_ptr<const TriangleMesh> source, const Mat
 	m_transform = placement;
 	m_color = m_source->color();
 	m_shader = m_source->shader();
+	if (const auto &absorption = m_source->glassAbsorption())
+		setGlassAbsorption(*absorption);
 	m_type = m_source->type();
 	updateBoundingBox();
 }

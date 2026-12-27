@@ -1,0 +1,5 @@
+# Prepare with python3 -B tools/garden_crystal.py. Run at 3840x2160 from the repo root.
+images/garden_glass/court-selective.vx --split-glass --seed 271828 --samples 192 --out garden_glass/garden-selective-4k.png --stats-out images/garden_glass/garden-selective-4k.json
+images/garden_glass/court-control.vx --split-glass --seed 271828 --samples 192 --out garden_glass/garden-control-4k.png --stats-out images/garden_glass/garden-control-4k.json
+images/garden_glass/lens-selective.vx --split-glass --seed 271828 --samples 256 --no-denoise --out garden_glass/lens-selective-4k.png --stats-out images/garden_glass/lens-selective-4k.json
+images/garden_glass/lens-control.vx --split-glass --seed 271828 --samples 256 --no-denoise --out garden_glass/lens-control-4k.png --stats-out images/garden_glass/lens-control-4k.json

@@ -123,6 +123,62 @@ bool Light::sampleConnection(const v3s &from, v3s &toLight, Color &Le, scalar &p
 	return toLight.length() > 0;
 }
 
+scalar Light::connectionWeight(const v3s &toLight, scalar pdf) const
+{
+	if (directional())
+		return 1;
+	// For a finite emitter pdf is per steradian, so it already includes
+	// squared distance, emitter foreshortening and the area density.
+	if (pdf > 0)
+		return 1 / pdf;
+	const scalar r2 = toLight.dot(toLight);
+	return r2 > 0 ? 1 / r2 : 0;
+}
+
+Color Light::surfaceConnection(const Collision &hit, const GgxBrdf *brdf) const
+{
+	v3s toLight;
+	Color Le;
+	scalar pdf = 0;
+	if (!sampleConnection(hit.position(), toLight, Le, pdf))
+		return Color::zero;
+	const auto dir = toLight.unit();
+	const scalar cosine = (brdf ? brdf->normal() : hit.normal().unit()).dot(dir);
+	if (!(cosine > 0) || (brdf && !(brdf->surfaceNormal().dot(dir) > 0)))
+		return Color::zero;
+
+	scalar weight = connectionWeight(toLight, pdf);
+	if (!(weight > 0))
+		return Color::zero;
+	if (m_castShadows)
+	{
+		const auto origin = brdf ? brdf->rayOrigin(hit.position())
+								 : hit.position() + hit.normal().small();
+		const auto delta = directional() ? dir : toLight - (origin - hit.position());
+		const Ray shadow(origin, delta.unit(), VisionType::kOpaque);
+		Collision blocker;
+		PERF_COUNT(kRayShadow);
+		const bool blocked = m_scene->throwRay(shadow, blocker) &&
+			(directional() || (blocker.position() - origin).length() < delta.length());
+		if (vxCompute::PathTrace::enabled())
+			vxCompute::PathTrace::visibility(vxCompute::PathTrace::kLight, blocked);
+		if (blocked)
+			return Color::zero;
+	}
+	// The legacy Lambert shader applies albedo in the integrator. GGX
+	// already includes the projected cosine, Fresnel and diffuse factors.
+	if (brdf)
+	{
+		const auto e = brdf->evaluate(dir);
+		if (pdf > 0 && m_scene && m_scene->lightMis())
+			weight *= pdf / (pdf + e.pdf);
+		Le = Le * e.projected;
+	}
+	else
+		weight *= cosine / MU::PI;
+	return incident(m_scene, Le * weight, hit, toLight, directional());
+}
+
 v3s Light::position() const { return m_position; }
 
 v3s Light::getLightRay(const v3s &position) const
@@ -168,23 +224,25 @@ SpotLight::SpotLight() : Light() {}
 
 SpotLight::SpotLight(const v3s &position, const v3s &orientation,
 					 scalar maxAngle, scalar minAngle)
-	: Light(position), m_orientation(orientation), m_maxAngle(maxAngle),
-	  m_minAngle(minAngle)
+	: Light(position)
 {
+	setOrientation(orientation);
+	setCone(minAngle, maxAngle);
 }
 
 void SpotLight::set(const v3s &position, const v3s &orientation,
 					scalar maxAngle, scalar minAngle)
 {
 	m_position.set(position);
-	m_orientation.set(orientation);
-	m_maxAngle = maxAngle;
-	m_minAngle = minAngle;
+	setOrientation(orientation);
+	setCone(minAngle, maxAngle);
 }
 
 void SpotLight::setOrientation(const v3s &orientation)
 {
-	m_orientation.set(orientation);
+	if (!(orientation.length() > 0) || !std::isfinite(orientation.length()))
+		throw std::invalid_argument("Spot orientation must be finite and nonzero");
+	m_orientation.set(orientation.unit());
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -225,32 +283,7 @@ bool PointLight::hasCollision(const Ray &ray) const
 Color PointLight::acummulationLight(const Ray &, const Collision &collision,
 									 const GgxBrdf *brdf) const
 {
-	const auto &&pp = collision.position();
-	const auto &&p = pp - (m_position + m_transform.origin());
-	if (brdf)
-		return directSample(collision, *brdf, p.inverted());
-
-	auto f = collision.nextRay();
-
-	Color ret{Color::zero};
-	if (collision.normal().follows(p))
-	{
-		auto ratio = lightRatio(f, p.inverted());
-		auto lumm = m_intensity * ratio;
-
-		Ray ff(pp + collision.normal().small(), p.inverted(), VisionType::kOpaque);
-		ff.setLength(p.length());
-
-		// Shadows off means the light always arrives, matching DirectLight
-		// and SunLight. The old test required shadows to be on, so a point
-		// light with castShadows false contributed nothing.
-		if (!m_castShadows || reachesLightSource(ff))
-		{
-			ret = incident(m_scene, emitted().gained(lumm), collision, p.inverted());
-		}
-	}
-
-	return ret;
+	return surfaceConnection(collision, brdf);
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -469,36 +502,7 @@ Color Light::acummulationLight(const Ray &, const Collision &collision) const
 Color DirectLight::acummulationLight(const Ray &, const Collision &collision,
 									 const GgxBrdf *brdf) const
 {
-	if (brdf)
-		return directSample(collision, *brdf, m_orientation.inverted(), true);
-	const auto cPnt = collision.position();
-
-	Ray f(cPnt, collision.normal());
-	// compute all sort of shadows.
-	Color ret{Color::zero};
-
-	if (collision.normal().follows(m_orientation))
-	{
-		auto ratio = lightRatio(f, m_orientation.inverted());
-		auto lumm = m_intensity * ratio;
-
-		v3s littleNormal = collision.normal() / scalar(10000.0);
-		const Ray ff(cPnt + littleNormal, m_orientation.inverted());
-
-		Collision col;
-		if (!m_castShadows ||
-			(PERF_COUNT(kRayShadow), !(m_scene->throwRay(ff, col) == 1)))
-		{
-			ret = incident(m_scene, emitted().gained(lumm), collision, m_orientation.inverted(), true);
-		}
-	}
-
-	if (!PerfStats::quiet())
-	{
-		std::cout << "direct light acummul: " << ret << std::endl;
-	}
-
-	return ret;
+	return surfaceConnection(collision, brdf);
 }
 
 Color IBLight::acummulationLight(const Ray &, const Collision &collision,
@@ -629,10 +633,10 @@ scalar AreaLight::pdfSa(const v3s &from, const v3s &onLight) const
 	const v3s toLight = onLight - from;
 	const scalar r2 = toLight.dot(toLight);
 	const scalar area = worldArea();
-	const scalar cosine = std::abs(worldNormal().dot(toLight.unit()));
-	if (!(r2 > 0) || !(area > 0) || !(cosine > 0))
+	if (!(r2 > 0) || !(area > 0))
 		return 0;
-	return r2 / (cosine * area);
+	const scalar cosine = std::abs(worldNormal().dot(toLight.unit()));
+	return cosine > 0 ? r2 / (cosine * area) : 0;
 }
 
 bool AreaLight::sampleConnection(const v3s &from, v3s &toLight, Color &Le, scalar &pdf) const
@@ -640,8 +644,10 @@ bool AreaLight::sampleConnection(const v3s &from, v3s &toLight, Color &Le, scala
 	const v3s sample = samplePoint();
 	toLight = sample - from;
 	Le = radiance();
+	// A collapsed rectangle historically represents point samples. A
+	// finite, edge-on rectangle has zero projected area and contributes zero.
 	pdf = pdfSa(from, sample);
-	return pdf > 0 && toLight.length() > 0;
+	return pdf > 0 || (toLight.dot(toLight) > 0 && worldArea() == 0);
 }
 
 void AreaLight::updateBoundingBox()
@@ -698,73 +704,8 @@ Color AreaLight::acummulationLight(const Ray &, const Collision &collision,
 									 const GgxBrdf *brdf) const
 {
 	RadianceSum sum;
-	Ray f(collision.position(), collision.normal());
-	const auto &&cPnt = collision.position();
-
-	const auto littleNormal = collision.normal().small();
-	const scalar spanX = m_maxX - m_minX;
-	const scalar spanY = m_maxY - m_minY;
-	const scalar area = worldArea();
-	const v3s nLight = worldNormal();
-
-	for (auto x = 0u; x < m_samples; x++)
-	{
-		const auto u = MU::getRand(spanX) + m_minX;
-		const auto v = MU::getRand(spanY) + m_minY;
-		// Local rectangle is the XZ plane; minY/maxY are the Z extents.
-		const v3s sample = m_transform.transformPoint(v3s(u, 0.0, v));
-		const v3s orientation = sample - cPnt;
-		if (brdf)
-		{
-			const scalar r2 = orientation.dot(orientation);
-			const auto dir = orientation.unit();
-			const scalar cosine = std::abs(nLight.dot(dir));
-			if (!(r2 > 0) || !(cosine > 0))
-				continue;
-			if (!(area > 0))
-			{
-				sum.add(directSample(collision, *brdf, orientation));
-				continue;
-			}
-			const auto e = brdf->evaluate(dir);
-			if (!(e.pdf > 0) || !(brdf->normal().dot(orientation) > 0))
-				continue;
-			if (m_castShadows)
-			{
-				const Ray shadow(brdf->rayOrigin(cPnt), dir, VisionType::kOpaque);
-				Collision blocker;
-				PERF_COUNT(kRayShadow);
-				if (m_scene->throwRay(shadow, blocker) &&
-					(blocker.position() - cPnt).dot(dir) < orientation.length())
-					continue;
-			}
-			const scalar pdf = r2 / (cosine * area);
-			const scalar weight = (m_scene && m_scene->lightMis())
-				? pdf / (pdf + e.pdf) : 1;
-			sum.add(incident(m_scene,
-							 radiance() * e.projected * (cosine * area / r2) * weight,
-							 collision, orientation));
-			continue;
-		}
-		if (collision.normal().follows(orientation.inverted()))
-		{
-			Ray ff(cPnt + littleNormal, orientation);
-			ff.setLength(orientation.length());
-			Collision col;
-			const auto dir = orientation.unit();
-			const bool blocked =
-				m_castShadows &&
-				(PERF_COUNT(kRayShadow), m_scene->throwRay(ff, col) == 1) &&
-				(col.position() - cPnt).dot(dir) < orientation.length();
-			if (!blocked)
-			{
-				auto ratio = lightRatio(f, orientation);
-				const auto energy = emitted().gained(m_intensity * (ratio * ratio * ratio));
-				sum.add(incident(m_scene, energy, collision, orientation));
-			}
-		}
-	}
-
+	for (unsigned i = 0; i < m_samples; ++i)
+		sum.add(surfaceConnection(collision, brdf));
 	return sum.mean(m_samples);
 }
 
@@ -774,9 +715,9 @@ void AreaLight::setMinX(const scalar &minX) { m_minX = minX; }
 
 void SpotLight::setCone(scalar innerRadians, scalar outerRadians)
 {
-	if (!(innerRadians >= 0 && outerRadians >= innerRadians) ||
+	if (!(innerRadians >= 0 && outerRadians >= innerRadians && outerRadians <= MU::PI) ||
 		!std::isfinite(innerRadians) || !std::isfinite(outerRadians))
-		throw std::invalid_argument("spot cone requires 0 <= minAngle <= maxAngle");
+		throw std::invalid_argument("spot cone requires 0 <= minAngle <= maxAngle <= 180 degrees");
 	m_minAngle = innerRadians;
 	m_maxAngle = outerRadians;
 }
@@ -831,23 +772,5 @@ bool SunLight::sampleConnection(const v3s &from, v3s &toLight, Color &Le, scalar
 Color vxCore::SpotLight::acummulationLight(const Ray &, const Collision &collision,
 									 const GgxBrdf *brdf) const
 {
-	const v3s lightPos = m_position + m_transform.origin();
-	const v3s toLight = lightPos - collision.position();
-	const scalar cone = coneWeight(toLight.inverted());
-	if (!(cone > 0))
-		return Color::zero;
-	if (brdf)
-		return directSample(collision, *brdf, toLight).gained(cone);
-
-	if (!collision.normal().follows(toLight.inverted()))
-		return Color::zero;
-
-	Ray ff(collision.position() + collision.normal().small(), toLight, VisionType::kOpaque);
-	ff.setLength(toLight.length());
-	if (m_castShadows && !reachesLightSource(ff))
-		return Color::zero;
-
-	const Ray f(collision.position(), collision.normal());
-	const scalar lumm = m_intensity * lightRatio(f, toLight) * cone;
-	return incident(m_scene, emitted().gained(lumm), collision, toLight);
+	return surfaceConnection(collision, brdf);
 }

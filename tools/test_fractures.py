@@ -127,3 +127,59 @@ active = "true"
     mirror = probe(0, 0).replace("0 0 3 1]", "0 0 -6 1]")
     np.testing.assert_allclose(render(root, "mirror", mirror), white * .04, rtol=2e-8)
     print("Glass passed normal and oblique Snell, Fresnel, RGB absorption and straight-ray rejection")
+
+    # Closed facets must also leave the medium. The same parallel beam through
+    # two flat faces travels exactly two units inside the material.
+    slab = probe(.2, .2).replace('type = "vxSphere"', 'type = "vxGeometry"').replace(
+        '    radius = 1\n', '    filePath = "cube.ply"\n')
+    cube = """ply
+format ascii 1.0
+element vertex 8
+property double x
+property double y
+property double z
+element face 6
+property list uchar int vertex_indices
+end_header
+-1 -1 -1
+1 -1 -1
+1 1 -1
+-1 1 -1
+-1 -1 1
+1 -1 1
+1 1 1
+-1 1 1
+4 0 3 2 1
+4 4 5 6 7
+4 0 1 5 4
+4 1 2 6 5
+4 2 3 7 6
+4 3 0 4 7
+"""
+    (root / "cube.ply").write_text(cube)
+    rgb = render(root, "parallel", slab)
+    np.testing.assert_allclose(rgb, white * .96**2 * np.exp(-2*sigma), rtol=2e-8)
+    # Instancing changes world path length without changing the local mesh.
+    prototype = slab.replace('filePath = "cube.ply"', 'filePath = "cube.ply"\n    prototype = 1')
+    for scale in (.5, 1., 1.5):
+        placed = prototype + f"""
+node
+{{
+name = "placed"
+type = "vxInstance"
+active = "true"
+    source = "host"
+    transform = [1 0 0 0 0 1 0 0 0 0 {scale} 0 0.1 0 0 1]
+}}
+"""
+        actual = render(root, f"placed{scale}", placed)
+        np.testing.assert_allclose(actual, white * .96**2 * np.exp(-2*scale*sigma), rtol=2e-8)
+    print("Instanced glass passed world-space absorption at three thicknesses")
+    (root / "open.ply").write_text(cube.replace("element face 6", "element face 5").split("4 3 0 4 7")[0])
+    try:
+        render(root, "open", slab.replace("cube.ply", "open.ply"))
+    except subprocess.CalledProcessError as exc:
+        assert exc.returncode > 0 and not (root / "open.0088.npy").exists()
+    else:
+        raise AssertionError("Open glass surface was accepted")
+    print("Faceted glass passed thickness, interface transmission and open-shell rejection")

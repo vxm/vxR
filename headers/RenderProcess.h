@@ -266,7 +266,7 @@ public:
 	Color computeEnergyAndColor(const Ray &ray, Collision &col,
 								unsigned int bounces, v3s *shadingNormal = nullptr,
 								Color *shadingAlbedo = nullptr, bool deferMiss = false,
-								const Sphere *medium = nullptr);
+								const Visible *medium = nullptr);
 	///
 	/// \brief computeReflection
 	/// \param iter
@@ -313,15 +313,15 @@ private:
 	void applyMisFlag();
 	Color shadeHit(const Ray &ray, const Collision &col, unsigned int bounces,
 				   v3s *shadingNormal = nullptr, Color *shadingAlbedo = nullptr,
-				   const Sphere *medium = nullptr);
+				   const Visible *medium = nullptr);
 	Color integrateGgx(const Ray &ray, const Collision &col, const Shader &shader,
 					   unsigned int bounces, const GgxBrdf &brdf, const v3s *transmitted = nullptr);
 	Color shadeGgx(const Ray &ray, const Collision &col, const Shader &shader,
 				   unsigned int bounces, v3s *shadingNormal, Color *shadingAlbedo);
-	/// A null wall means a thin gap in the current medium. A polished sphere
+	/// A null wall means a thin gap in the current medium. A polished solid
 	/// changes the medium only on transmission across its outer boundary.
 	Color shadeDielectric(const Ray &ray, const Collision &col, const Shader &shader,
-						  unsigned int bounces, const Sphere *wall, const Sphere *medium);
+						  unsigned int bounces, const Visible *wall, const Visible *medium);
 	/// One sun-disk sample and, when a BRDF sample is also drawn, one
 	/// sky sample. Returns the estimator before albedo.
 	Color domeNextEvent(const Ray &ray, const Collision &col,

@@ -332,7 +332,9 @@ python3 -B tools/test_fractures.py
 
 On a `vxSphere`, `glassAbsorption = 0.065 0.019 0.012` enables polished dielectric transport. These are illustrative linear RGB absorption coefficients in inverse scene units. Use `0 0 0` for clear glass without bulk loss. Omit the attribute to retain the legacy material. The new boundary takes the non-GGX shader's refractive indices and replaces its color and lobe controls with Snell refraction, unpolarized dielectric Fresnel and total internal reflection. Camera-path transmission carries the squared incident-to-transmitted index ratio, which cancels across a complete traversal. Each interior segment of length `d` contributes `exp(-glassAbsorption * d)`, including segments between cracks. A reflection outside the glass sees no bulk tint.
 
-Leave `shadowTransmit` off. Straight shadow rays stop at the sphere. Indirect paths from the receiver can reach the panels through the sphere, concentrating light onto the base. With `--split-glass` the first three path levels can trace both branches. Later events sample one branch with its Fresnel probability. Use a camera outside one solid sphere in air containing only the engraving. Overlapping dielectrics, a camera inside the glass and sources with zero angular extent are outside this model.
+Leave `shadowTransmit` off. Straight shadow rays stop at the boundary. Indirect paths from the receiver can reach the panels through the sphere, concentrating light onto the base. With `--split-glass` the first three path levels can trace both branches. Later events sample one branch with its Fresnel probability. Keep the camera in air. The renderer tracks a single current dielectric. Nested or overlapping solids, a camera inside glass and refracted direct lighting from point sources are unsupported.
+
+The same `glassAbsorption` attribute works on `vxGeometry` solids. Supply a closed, outward-wound PLY with nondegenerate triangles. The importer checks positive signed volume and opposite edge pairs, including across coincident seams. It does not check for self-intersections. Refraction uses geometric facet normals even when the PLY contains vertex normals. Omit `smoothAngle`, `shadowTransmit` and emission. For instanced glass, put the dielectric shader and absorption on the prototype. Each placement inherits both. Path lengths are measured in world space, so scaling up a placement increases absorption.
 
 The [laser site planner](tools/engrave_glass.py) projects the closed bunny triangles from six axial views and one oblique view. It keeps the visible surface samples, gives more weight to the presentation side, snaps depth to focus planes and enforces minimum spacing within each plane. The plane separation equals the minimum pitch. The engraved oval sits one pitch below the body cutoff. Its dots and double rim lie in a single plane. Both clouds rotate together after planning. No opaque surface or light source is added inside the glass.
 
@@ -346,6 +348,49 @@ python3 -B tools/test_engrave_glass.py
 ./build/vxR -r -scene images/garden_glass/engraved-glass.vx --accel bvh --seed 271828 --split-glass --start-frame 88 --frame-count 1 --res 3840x2160 --samples 128 --threads 16 --no-denoise --out garden_glass/glassTransmission128.png --stats-out images/garden_glass/glassTransmission128.json
 ./build/vxR --queue queues/engraving.queue --res 3840x2160 --threads 16 --accel bvh
 ~~~
+
+### Daylight Garden engraving
+
+Six [saved Garden scenes](scenes/garden_glass/) can be rendered directly with `-scene`. The four engraving comparisons are `court-control.vx`, `court-selective.vx`, `lens-control.vx` and `lens-selective.vx`. The mineral studies are [Quartz](scenes/garden_glass/quartz.vx) and [Quartz with the tiger closer to the camera](scenes/garden_glass/quartz-forward-1.05.vx). The engraving clouds, raven seat and gemstone meshes are included. Supply `dancing_faun_low.ply`, `lucyTop_2.ply`, `raven_skull.ply` and `tiger_snake.ply` in `geometry/`, and `../../HDRI/pretoria_gardens_4k.exr` relative to the checkout root. The generators below write separate working copies in `images/garden_glass/` for the render queue.
+
+The [Garden generator](tools/garden_crystal.py) keeps the original Garden Silk sphere at (−1.30, 0.1435, −1.66), radius 0.6525. The wax bunny stays on its pedestal. A slim basalt backplate behind the sphere reduces the bright background visible through the engraving. The only light is `pretoria_gardens_4k.exr` at yaw 132°, gain 0.78, without light clamping. Three extra sprays of leaves cast real shadows. This scene omits the ground mist.
+
+The [comparison viewer](scenes/garden/engraving.html#garden) offers the wide shot at 192 samples per pixel and a [longer lens](scenes/garden/engraving.html#detail) from the same position at 256 samples. Both use depth 16 and seed 271828. Only the wide pair uses display denoising. Each view links the PNG, linear float32 EXR and unprocessed float64 NPY. The renders are local files.
+
+The baseline and selective versions share 20,439 sites in the same order, preserving their microfacet orientations. The selective pass clears 78 sites in the recesses and adds 1,555 around the lids and muzzle. The masks are specific to the fitted bunny scan. Candidates come from the surface and two shallow layers along inward normals. Spacing is enforced across all passes. Both engravings have the same 4,383-site planar oval. The separate studio generator accepts `--face-pair` for a single surface pass.
+
+The blue stone stands use varying GGX roughness and albedo. A carved jade figure uses heterogeneous subsurface scattering. Six amethyst points and the amber pebble use closed refractive meshes with RGB absorption. These are illustrative material settings without measured gemstone spectra or dispersion.
+
+Run from the repository root with NumPy, the [Garden meshes](#carving-the-voxel-tiger), [rabbit scan](scenes/lunar_court/rabbit_closed.ply) and Pretoria panorama installed. The first command prepares Garden Silk and its support geometry. Skip it if those files already exist.
+
+~~~sh
+python3 -B tools/garden_tiger.py
+python3 -B tools/garden_crystal.py
+python3 -B tools/test_engrave_glass.py
+python3 -B tools/test_fractures.py
+./build/vxR --queue queues/garden_crystal.queue --res 3840x2160 --threads 16 --accel bvh
+~~~
+
+### Rose quartz and amber
+
+The [second Garden](tools/garden_quartz.py) reads the selective wide scene, scales the carved tiger and the raven together and places six copies of one closed amber mesh on the floor. Prepare the Daylight Garden first. This variation writes a separate scene and image.
+
+~~~sh
+python3 -B tools/garden_quartz.py
+./build/vxR -r -scene images/garden_glass/quartz.vx --res 3840x2160 --samples 192 --threads 16 --accel bvh --split-glass --seed 271828 --out garden_glass/quartz-4k.png --stats-out images/garden_glass/quartz-4k.json
+~~~
+
+For the closer tiger placement, run `python3 -B tools/garden_quartz.py --tiger-forward 1.05`. This writes `images/garden_glass/quartz-forward-1.05.vx`. It translates the tiger grid, cuts, raven and pedestal along negative Z while preserving the camera and all other placements. Use `quartz-forward-1.05` in place of `quartz` in the render command above to keep both versions.
+
+`subsurfaceVeinColor` supplies the single-scattering albedo at a vein centre, using the scene's 0–255 RGB convention. Set a positive `subsurfaceMeanFreePath` and `subsurfaceVeinWidth`. The renderer interpolates the pigment at each accepted scattering event using the same field that modulates density and absorption. With `subsurfaceDensityVariation = 0.85`, extinction at the vein centre is 15% of the surrounding value, so light travels farther between collisions. The pink inclusions are an artistic approximation of quartz in blue stone.
+
+### Spotlight units and colour
+
+`vxSpotLight` uses inner and outer **half-angles** in degrees (defaults 20° and 35°). Both spots on axis and `vxPointLight` use `intensity / distance²` on surfaces and in fog. The penumbra interpolates smoothly between cone cosines. Widening the cone at constant axial intensity increases total output. A spot is a point source, so use a finite area light for visible reflections and soft source shadows.
+
+`vxDirectLight` has no distance falloff. A rectangular `vxAreaLight` contributes according to its projected solid angle, including the distance term once. For these four sources a Lambert surface multiplies incident energy by albedo and the receiving cosine divided by π. GGX uses its own projected BRDF. Older scenes may need retuning, especially distant point and spot sources and legacy diffuse materials. These corrections leave the HDR dome unchanged. The older sphere and analytic sun samplers still use separate approximations.
+
+Optional `temperature` integrates a tungsten-weighted Planck spectrum in the visible range, then normalizes the resulting linear RGB luminance. An explicit `color` multiplies that tint. Use white for the unmodified temperature colour. Intensity is a separate relative control. Cool settings are colour approximations, without a calibrated daylight spectrum or a physically specified lamp.
 
 ## Incandescent Garden
 

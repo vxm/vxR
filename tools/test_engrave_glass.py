@@ -47,3 +47,26 @@ with TemporaryDirectory() as folder:
     glass.portrait(options)
     assert saved == [p.read_bytes() for p in files]
     print("Passed projection, spacing, containment, coplanarity and repeatability checks")
+
+    options.face_pair = True
+    glass.portrait(options)
+    control, detailed = (np.loadtxt(path.with_name("test-" + s + ".ply"), skiprows=9)
+                         for s in ("control", "selective"))
+    assert sorted(control.tolist()) == sorted(bunny.tolist())
+    check_spacing(np.vstack((detailed, floor)), options.pitch)
+    tris, sites, _, rotation = glass.plan(options.pitch, options.tilt, options.yaw)
+    _, cut = glass.face_masks(sites)
+    common = len(sites) - int(cut.sum())
+    assert 0 < common < len(sites) and len(detailed) > common
+    np.testing.assert_array_equal(control[:common], detailed[:common])
+    weights, removed = glass.face_masks(detailed[common:] @ rotation.T)
+    assert not removed.any() and (weights > 0).all()
+    # The outdoor Garden has two additional passes beneath the surface.
+    baseline, garden = glass.face_pair(sites, tris, options.pitch, passes=3)
+    np.testing.assert_array_equal(baseline[:common], garden[:common])
+    np.testing.assert_array_equal(baseline @ rotation, control)
+    assert len(garden) > len(detailed)
+    weights, removed = glass.face_masks(garden[common:])
+    assert not removed.any() and (weights > 0).all()
+    check_spacing(np.vstack((garden @ rotation, floor)), options.pitch)
+    print("Face pair passed shared site IDs, local changes and three-dimensional clearance")

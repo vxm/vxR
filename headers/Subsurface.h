@@ -53,7 +53,7 @@ inline bool collision(const Visible &solid, const GgxMaterial &medium, v3s &p,
 		if (flight >= distance)
 			return false;
 		const auto candidate = p + dir * flight;
-		if (amplitude || medium.subsurfaceAbsorptionVariation)
+		if (amplitude || medium.subsurfaceAbsorptionVariation || medium.subsurfaceVeinColor)
 			field = medium.mediumField(solid.materialPosition(candidate));
 		if (!amplitude || MU::getRand() * majorant < 1 + amplitude * field)
 		{
@@ -63,19 +63,31 @@ inline bool collision(const Visible &solid, const GgxMaterial &medium, v3s &p,
 	}
 }
 
+// The same mineral field controls extinction and the colour at a real
+// scattering event. Never apply a vein pigment at a rejected collision.
+inline Color veinAlbedo(const GgxMaterial &medium, const Color &base, scalar field)
+{
+	if (!medium.subsurfaceVeinColor)
+		return base;
+	const auto t = std::clamp(-field, 0.0, 1.0);
+	return base * (1 - t) + *medium.subsurfaceVeinColor * t;
+}
+
 // Reduced single-scattering albedo gives OIDN a noise-free proxy for
 // diffuse body reflectance. Keep it separate from radiance and path RNG.
 inline Color guide(const GgxMaterial &medium, const Color &albedo, const v3s &local)
 {
-	const scalar absorption = medium.subsurfaceAbsorptionVariation == 0 ? 1 :
-		1 + medium.subsurfaceAbsorptionVariation * medium.mediumField(local);
+	const auto field = medium.subsurfaceAbsorptionVariation || medium.subsurfaceVeinColor ?
+		medium.mediumField(local) : 0;
+	const auto pigment = veinAlbedo(medium, albedo, field);
+	const scalar absorption = 1 + medium.subsurfaceAbsorptionVariation * field;
 	auto reflectance = [&](scalar a) {
 		const scalar loss = std::clamp((1 - a) * absorption, 0.0, 1.0);
 		const scalar scatter = (1 - loss) * (1 - medium.subsurfaceAnisotropy);
 		const scalar r = std::sqrt(loss / (loss + scatter));
 		return (1 - r) / (1 + r);
 	};
-	return {reflectance(albedo.r()), reflectance(albedo.g()), reflectance(albedo.b()), 1};
+	return {reflectance(pigment.r()), reflectance(pigment.g()), reflectance(pigment.b()), 1};
 }
 
 inline v3s inside(const v3s &p, const v3s &outward)
@@ -115,14 +127,15 @@ inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &m
 		{
 			if (vxCompute::PathTrace::enabled())
 				vxCompute::PathTrace::sss(step, true);
+			const auto pigment = veinAlbedo(medium, albedo, field);
 			if (medium.subsurfaceAbsorptionVariation)
 			{
 				const scalar factor = 1 + medium.subsurfaceAbsorptionVariation * field;
 				auto survive = [factor](scalar a) { return std::max(0.0, 1 - (1 - a) * factor); };
-				weight *= Color(survive(albedo.r()), survive(albedo.g()), survive(albedo.b()), 1);
+				weight *= Color(survive(pigment.r()), survive(pigment.g()), survive(pigment.b()), 1);
 			}
 			else
-				weight *= albedo;
+				weight *= pigment;
 			if (weight.r() + weight.g() + weight.b() == 0)
 				return;
 			dir = scatter(dir, medium.subsurfaceAnisotropy);

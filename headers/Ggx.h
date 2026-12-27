@@ -53,6 +53,7 @@ struct GgxMaterial
 	scalar subsurfaceAbsorptionVariation = 0;
 	scalar subsurfaceVeinStretch = 1; // aspect ratio along material Y
 	scalar subsurfaceVeinWidth = 0; // normalized noise bandwidth, zero disables seams
+	std::optional<Color> subsurfaceVeinColor; // single-scatter albedo in seam centres
 	scalar subsurfaceScale = 0.05;
 	std::uint32_t subsurfaceSeed = 0;
 	scalar diffuseSigma = 0; // Oren-Nayar RMS slope angle in radians

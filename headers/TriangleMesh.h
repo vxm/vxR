@@ -41,6 +41,7 @@ class TriangleMesh final : public Geometry
 	bool m_windingVisibility = false;
 	std::vector<v3s> m_cornerNormals;
 	std::vector<std::size_t> positionGroups() const;
+	void validateSolid(const std::vector<std::size_t> &group) const;
 	void prepareNormals();
 	/// Undo the transform baked into the imported positions for solid textures.
 	Matrix44 m_worldToMaterial;
@@ -82,6 +83,7 @@ public:
 	/// Unnormalised interpolation before a ray-dependent silhouette fallback.
 	v3s interpolatedNormal(const Collision &hit) const;
 	void prepareCurvature();
+	void validateSolid() const;
 	/// Diffuse exitance of a unit source function inside a closed emitting mesh.
 	void prepareInteriorEmission(scalar meanFreePath, unsigned workers, scalar curvatureScale);
 	scalar interiorEmission(const Collision &hit) const;

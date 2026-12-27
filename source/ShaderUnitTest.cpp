@@ -393,6 +393,13 @@ void testMedium()
 	medium.subsurfaceSeed = 37;
 	GgxMaterial veined = medium;
 	veined.subsurfaceVeinWidth = 0.24;
+	veined.subsurfaceVeinColor = Color(.98,.73,.8,1);
+	const Color host(.68,.86,.93,1);
+	if (!near(Subsurface::veinAlbedo(veined,host,0).r(), .68) ||
+		!near(Subsurface::veinAlbedo(veined,host,-1).r(), .98) ||
+		!near(Subsurface::veinAlbedo(veined,host,-.5).r(), .83) ||
+		!near(Subsurface::veinAlbedo(medium,host,-1).r(), .68))
+		fail("Volume vein colour did not interpolate between host and inclusion");
 	GgxMaterial stretched = veined;
 	stretched.subsurfaceVeinStretch = 4;
 	bool seam = false, base = false;
@@ -1391,6 +1398,41 @@ void testGgxLighting()
 
 void testAreaLights()
 {
+	{
+		AreaLight panel;
+		panel.setColor(Color(1.0));
+		panel.setIntensity(2);
+		panel.setComputeShadows(false);
+		panel.setSamples(1);
+		panel.setMinX(-1);
+		panel.setMaxX(1);
+		panel.setMinY(-.5);
+		panel.setMaxY(.5);
+		Matrix44 place = Matrix44::identity44;
+		place.setOrigin(v3s(0, 3, 0));
+		panel.setTransform(place);
+		const v3s up(0, 1, 0);
+		const auto hit = hitAt(v3s::zero, up);
+		const Ray down(up, up.inverted());
+		const GgxBrdf brdf({.42, 0, 1.5}, Color(1.0), up, up);
+		v3s delta;
+		Color Le;
+		scalar pdf;
+		MU::seedRand(331, 5);
+		if (!panel.sampleConnection(v3s::zero, delta, Le, pdf))
+			fail("Rectangle rejected a facing receiver");
+		const auto dir = delta.unit();
+		const auto geometry = 2 * dir.y() / delta.dot(delta);
+		if (std::abs(pdf * geometry - 1) > 1e-12)
+			fail("Rectangle solid-angle density disagrees with its projected area");
+		MU::seedRand(331, 5);
+		const auto lambert = panel.acummulationLight(down, hit);
+		MU::seedRand(331, 5);
+		const auto ggx = panel.acummulationLight(down, hit, &brdf);
+		if (std::abs(lambert.r() - 2 * geometry * dir.y() / MU::PI) > 1e-12 ||
+			std::abs(ggx.r() - 2 * geometry * brdf.evaluate(dir).projected.r()) > 1e-12)
+			fail("Area light disagrees with projected solid angle");
+	}
 	MU::seedRand(4242, 7);
 
 	auto makeLamp = [](AreaLight &lamp) {
@@ -1704,6 +1746,47 @@ void testWarmLights()
 		const auto lit = spot.acummulationLight(down, hitAt(v3s(0, 0, 0), v3s(0, 1, 0)));
 		if (!(lit.r() > lit.g() && lit.g() > lit.b()))
 			fail("2700 K spot light did not warm the surface inside its cone");
+		const v3s up(0, 1, 0);
+		const GgxBrdf brdf({.4, 0, 1.5}, Color(1.0), up, up);
+		const auto ggx = spot.acummulationLight(down, hitAt(v3s::zero, up), &brdf);
+		const auto far = hitAt(v3s(0, -3, 0), up);
+		if (!(ggx.r() > 0) ||
+			!near(spot.acummulationLight(down, far).r() * 4, lit.r()) ||
+			!near(spot.acummulationLight(down, far, &brdf).r() * 4, ggx.r()))
+			fail("Spotlight distance falloff disagrees with inverse square");
+		v3s delta;
+		scalar pdf;
+		Color Le;
+		if (!spot.sampleConnection(v3s::zero, delta, Le, pdf) || pdf != 0 ||
+			!near(Le.r() / delta.dot(delta), lit.r() * MU::PI))
+			fail("Spotlight volume and surface factors disagree");
+		PointLight point;
+		point.setComputeShadows(false);
+		point.setTransform(place);
+		point.setIntensity(2);
+		point.setColor(Color(1.0));
+		point.setTemperature(2700);
+		const auto receiver = hitAt(v3s::zero, up);
+		if (!near(lit.r(), 2 * tungsten.r() / (9 * MU::PI)) ||
+			!near(point.acummulationLight(down, receiver).r(), lit.r()) ||
+			!near(point.acummulationLight(down, far).r() * 4, lit.r()) ||
+			!near(point.acummulationLight(down, far, &brdf).r() * 4, ggx.r()))
+			fail("Point and on-axis spot disagree with radiant intensity / (pi * r^2)");
+		const auto tilted = hitAt(v3s::zero, v3s(std::sqrt(.75), .5, 0));
+		if (!near(point.acummulationLight(down, tilted).r() * 2, lit.r()) ||
+			point.acummulationLight(down, hitAt(v3s(0,3,0),up)).r() != 0)
+			fail("Point receiver cosine or zero-distance rejection failed");
+		DirectLight direct;
+		direct.setColor(Color(1.0));
+		direct.setIntensity(2);
+		direct.setComputeShadows(false);
+		direct.setOrientation(v3s(0, -1, 0));
+		if (!near(direct.acummulationLight(down, receiver).r(), 2 / MU::PI) ||
+			!near(direct.acummulationLight(down, far).r(), 2 / MU::PI))
+			fail("Directional light must stay constant with distance");
+		for (const auto &rgb : {candle, tungsten, halogen, day})
+			if (!near(.2126 * rgb.r() + .7152 * rgb.g() + .0722 * rgb.b(), 1))
+				fail("Kelvin changed the normalized luminance");
 		const auto missed =
 			spot.acummulationLight(down, hitAt(v3s(4, 0, 0), v3s(0, 1, 0)));
 		if (missed.r() != 0 || missed.g() != 0 || missed.b() != 0)

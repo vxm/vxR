@@ -85,14 +85,16 @@ Color Scene::propagateOrders(const Color &energy, const Ray &ray, scalar limit, 
 			if (!light->sampleConnection(point, toLight, Le, pdf))
 				continue;
 			const Ray shadow(point, toLight, VisionType::kOpaque);
-			Collision blocker;
-			PERF_COUNT(kRayShadow);
-			if (throwRay(shadow, blocker) &&
-				(light->directional() ||
-				 (blocker.position() - point).dot(toLight.unit()) < toLight.length()))
-				continue;
-			const scalar r2 = toLight.dot(toLight);
-			const scalar geom = light->directional() ? 1 : (pdf > 0 ? 1 / pdf : (r2 > 0 ? 1 / r2 : 0));
+			if (light->computeShadows())
+			{
+				Collision blocker;
+				PERF_COUNT(kRayShadow);
+				if (throwRay(shadow, blocker) &&
+					(light->directional() ||
+					 (blocker.position() - point).dot(toLight.unit()) < toLight.length()))
+					continue;
+			}
+			const scalar geom = light->connectionWeight(toLight, pdf);
 			if (!(geom > 0))
 				continue;
 			const scalar phase = medium.phase(direction.dot(toLight.unit()));
@@ -914,6 +916,27 @@ void Scene::buildCylinders()
 	}
 }
 
+static void configureGlass(Node &node, Visible &object)
+{
+	if (const auto *attr = node.attribute("glassAbsorption"))
+	{
+		if (attr->valueType != ValueType::kVector3d)
+			throw std::invalid_argument("Expected RGB glassAbsorption on " + node.name());
+		const auto sigma = attr->asVector3d();
+		for (const auto s : {sigma.x(), sigma.y(), sigma.z()})
+			if (s < 0 || !std::isfinite(s))
+				throw std::invalid_argument("Invalid glassAbsorption on " + node.name());
+		const auto sh = object.shader();
+		if (!sh || sh->ggx() || sh->microfracture() ||
+			!(sh->ior() > 0) || !std::isfinite(sh->ior()) ||
+			!(sh->exteriorIor() > 0) || !std::isfinite(sh->exteriorIor()))
+			throw std::invalid_argument("Expected dielectric shader with positive indices on " + node.name());
+		if (object.type() == VisibleType::kSemitransparent)
+			throw std::invalid_argument("glassAbsorption conflicts with shadowTransmit on " + node.name());
+		object.setGlassAbsorption(sigma);
+	}
+}
+
 void Scene::buildSpheres()
 {
 	for (const auto &node : m_nodeDB->getNodesByType("vxSphere"))
@@ -949,23 +972,7 @@ void Scene::buildSpheres()
 			if (transmit->asInt() == 1)
 				sphereGeo->setType(VisibleType::kSemitransparent);
 		}
-		if (const auto *attr = node->attribute("glassAbsorption"))
-		{
-			if (attr->valueType != ValueType::kVector3d)
-				throw std::invalid_argument("Expected RGB glassAbsorption on " + node->name());
-			const auto sigma = attr->asVector3d();
-			for (const auto s : {sigma.x(), sigma.y(), sigma.z()})
-				if (s < 0 || !std::isfinite(s))
-					throw std::invalid_argument("Invalid glassAbsorption on " + node->name());
-			const auto sh = sphereGeo->shader();
-			if (!sh || sh->ggx() || sh->microfracture() ||
-				!(sh->ior() > 0) || !std::isfinite(sh->ior()) ||
-				!(sh->exteriorIor() > 0) || !std::isfinite(sh->exteriorIor()))
-				throw std::invalid_argument("Expected dielectric shader with positive indices on " + node->name());
-			if (sphereGeo->type() == VisibleType::kSemitransparent)
-				throw std::invalid_argument("glassAbsorption conflicts with shadowTransmit on " + node->name());
-			sphereGeo->setGlassAbsorption(sigma);
-		}
+		configureGlass(*node, *sphereGeo);
 
 		m_geometries.emplace_back(sphereGeo);
 		m_accel->addVisible(sphereGeo);
@@ -1103,11 +1110,16 @@ void Scene::buildGeometries(unsigned workers)
 		auto geo = prototype ? std::make_shared<TriangleMesh>() : createGeometry(path, transform);
 		if (prototype) geo->setConstructionPath(path);
 		const bool emits = emission && (emission->asVector3d() != v3s::zero || source != v3s::zero);
-		if (geo->triangleCount() && (emits || geo->windingVisibility()))
-			throw std::invalid_argument("Duplicate emissive mesh placement: " + node->name());
-		if (emits)
+		const bool glass = node->attribute("glassAbsorption") != nullptr;
+		if (glass && (emission || node->attribute("smoothAngle") ||
+					  node->attribute("shadowTransmit")))
+			throw std::invalid_argument("Polished glass needs a flat-shaded solid on " + node->name());
+		if (geo->triangleCount() && (emits || glass || geo->windingVisibility()))
+			throw std::invalid_argument("Duplicate glass or emissive mesh placement: " + node->name());
+		if (emits || glass)
 			geo->setWindingVisibility();
 		material(node, geo);
+		configureGlass(*node, *geo);
 		for (const auto &attr : node->attributes())
 			if (attr.first == "smoothAngle")
 				geo->setSmoothAngle(node->getScalar("smoothAngle"));
@@ -1116,12 +1128,14 @@ void Scene::buildGeometries(unsigned workers)
 			PLYImporter reader(geo);
 			if (!reader.processPLYFile(path) || !geo->triangleCount())
 			{
-				if (prototype || emission || mapped(geo->shader()))
+				if (prototype || emission || glass || mapped(geo->shader()))
 					throw std::invalid_argument("Cannot load mesh " + path);
 				continue;
 			}
 			geo->updateBoundingBox();
 		}
+		if (glass)
+			geo->validateSolid();
 		if (mapped(geo->shader()) && !geo->uvsCount())
 			throw std::invalid_argument("Textured mesh needs vertex UVs in " + path);
 		if (emission)
@@ -1137,6 +1151,8 @@ void Scene::buildGeometries(unsigned workers)
 	const auto instances = m_nodeDB->getNodesByType("vxInstance");
 	for (const auto &node : instances)
 	{
+		if (node->attribute("glassAbsorption"))
+			throw std::invalid_argument("Set glassAbsorption on the mesh prototype");
 		if (node->attribute("emission") || node->attribute("emissionOpticalDepth") ||
 			node->attribute("interiorEmission") || node->attribute("emissionMeanFreePath") ||
 			node->attribute("emissionCurvatureScale") || node->attribute("emissionFacing") ||
@@ -1151,6 +1167,8 @@ void Scene::buildGeometries(unsigned workers)
 		if (found == prototypes.end())
 			throw std::invalid_argument("Unknown mesh prototype " + source->asString() + " on " + node->name());
 		const auto &mesh = found->second;
+		if (mesh->glassAbsorption() && (node->attribute("shader") || node->attribute("shadowTransmit")))
+			throw std::invalid_argument("Glass instances inherit the dielectric from their prototype");
 		auto instance = std::make_shared<MeshInstance>(mesh, matrix->asMatrix44());
 		material(node, instance);
 		const auto shader = instance->shader();
@@ -1338,6 +1356,17 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 			readNumber(material.curvatureRoughness);
 		else if (name == "curvatureMetallic")
 			readNumber(material.curvatureMetallic);
+		else if (name == "subsurfaceVeinColor")
+		{
+			if (value.valueType != ValueType::kVector3d)
+				throw std::invalid_argument("Expected RGB subsurfaceVeinColor on " + node.name());
+			const auto rgb = value.asVector3d();
+			for (const auto channel : {rgb.x(), rgb.y(), rgb.z()})
+				if (!(channel >= 0 && channel <= 255))
+					throw std::invalid_argument("subsurfaceVeinColor expects 0..255 on " + node.name());
+			material.subsurfaceVeinColor = Color(rgb / 256.0);
+			hasParameters = true;
+		}
 		else if (name == "albedoColor" || name == "edgeColor" || name == "cavityColor")
 		{
 			hasParameters = true;
@@ -1352,6 +1381,9 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 						  << ", ignoring the pigment\n";
 		}
 	}
+	if (material.subsurfaceVeinColor && (!(material.subsurfaceVeinWidth > 0) ||
+									   !(material.subsurfaceMeanFreePath > 0)))
+		throw std::invalid_argument("subsurfaceVeinColor needs vein width and mean free path");
 	auto parseSeed = [](scalar x) {
 		return static_cast<std::uint32_t>(
 			std::clamp(x, 0.0, scalar(std::numeric_limits<std::uint32_t>::max())));
