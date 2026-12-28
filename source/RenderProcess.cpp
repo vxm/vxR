@@ -33,6 +33,7 @@
 #include "Pixel.h"
 #include "RenderProcess.h"
 #include "Sampler.h"
+#include "StillCheckpoint.h"
 #include "TimeUtils.h"
 
 namespace vxCompute
@@ -123,6 +124,8 @@ Status::code RenderProcess::execute()
 	m_primarySamples = 0;
 	m_highlightPixels = 0;
 	m_renderNs = 0;
+	m_restoredPixels = 0;
+	m_restoredNs = 0;
 	const auto camera = m_scene ? m_scene->camera() : nullptr;
 	const unsigned count = m_properties ? m_properties->numPixels() : 0;
 	if (!camera || !count || !m_samples)
@@ -163,22 +166,45 @@ Status::code RenderProcess::execute()
 		m_normal.assign(count, v3s(0, 0, 0));
 	}
 
+	std::unique_ptr<StillCheckpoint> checkpoint;
+	if (!m_checkpointPath.empty())
+	{
+		try
+		{
+			if (!m_seeded || PathTrace::enabled())
+				throw std::runtime_error("Checkpoints require seeded pixels without path tracing diagnostics");
+			checkpoint = std::make_unique<StillCheckpoint>(*this, count);
+			std::cout << "Restored " << m_restoredPixels << " pixels from checkpoint" << std::endl;
+		}
+		catch (const std::exception &error)
+		{
+			std::cerr << "Checkpoint failed: " << error.what() << '\n';
+			return Status::code::kError;
+		}
+	}
+
 	// Assign contiguous spans for locality. Leave enough spans to balance
 	// uneven path lengths, including images narrower than the worker count.
 	const unsigned workers = activeThreads();
-	const unsigned span = std::clamp(count / workers / 8, 1u, 64u);
+	const unsigned span = checkpoint ? StillCheckpoint::span : std::clamp(count / workers / 8, 1u, 64u);
 	std::atomic<std::size_t> next{0};
 	auto work = [&](unsigned worker) {
 		Sampler sampler(m_samples);
+		if (checkpoint && worker == 0 && PerfStats::enabled())
+			PerfStats::local() = checkpoint->stats();
 		auto lastReport = std::chrono::steady_clock::now();
 		for (;;)
 		{
 			const auto index = next.fetch_add(span, std::memory_order_relaxed);
-			if (index >= count)
+			if (index >= count || (checkpoint && checkpoint->failed()))
 				break;
 			const auto begin = static_cast<unsigned>(index);
+			if (checkpoint && checkpoint->restored(begin)) continue;
 			const auto length = std::min(span, count - begin);
-			renderSpan(begin, begin + length, *camera, sampler);
+			StatArray before;
+			if (checkpoint && PerfStats::enabled()) before = PerfStats::local();
+			const auto [samples, guarded] = renderSpan(begin, begin + length, *camera, sampler);
+			if (checkpoint) checkpoint->save(begin, samples, guarded, before);
 			m_completedPixels.fetch_add(length, std::memory_order_relaxed);
 			// A one-worker render runs inline, without the future wait loop.
 			if (workers == 1)
@@ -223,7 +249,7 @@ Status::code RenderProcess::execute()
 		std::cerr << "Render failed: " << error.what() << '\n';
 		return Status::code::kError;
 	}
-	m_renderNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+	m_renderNs = m_restoredNs + std::chrono::duration_cast<std::chrono::nanoseconds>(
 					 std::chrono::steady_clock::now() - begin).count();
 	if (PathTrace::enabled() && !PathTrace::writeFrame())
 		return Status::code::kError;
@@ -1311,7 +1337,7 @@ Color RenderProcess::weightDomeSample(const v3s &normal, const v3s &dir,
 	return radiance * w;
 }
 
-void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camera,
+std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camera,
 							   Sampler &sampler)
 {
 	const unsigned width = m_properties->rx();
@@ -1474,6 +1500,7 @@ void RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camer
 	m_primarySamples.fetch_add(spanSamples, std::memory_order_relaxed);
 	if (guarded)
 		m_highlightPixels.fetch_add(guarded, std::memory_order_relaxed);
+	return {spanSamples, guarded};
 }
 
 void RenderProcess::setDenoise(bool denoise) { m_denoise = denoise; }

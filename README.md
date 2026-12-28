@@ -286,9 +286,22 @@ Every queue run automatically writes checkpoints beside the queue file. For exam
 
 - Jobs run in list order. Keep their positions stable or append new jobs. A normal run without `--resume` renders again and updates the checkpoints.
 - vxR publishes a completion record by renaming a temporary file after writing all requested outputs. It checks the job position, scene path and contents, external density file contents, render options, and the paths, sizes and modification times of the output files. This includes the NPY, EXR, display image and any requested stats file. Changing the worker count alone is fine.
-- An interrupted still restarts from sample one. Dolly frames have individual checkpoints. Refusing to overwrite an existing EXR leaves its checkpoint intact. Other animations replay the whole job because simulation state depends on previous frames. Multi-frame clocks with an explicit display output write numbered frames and sidecars, for example `shot.0000.png`, `shot.0000.exr` and `shot.0000.npy`. Give each explicitly named output one active render settings node.
+- An interrupted still restarts from sample one unless its job uses [a still checkpoint](#resuming-an-interrupted-still). Dolly frames have individual checkpoints. Refusing to overwrite an existing EXR leaves its checkpoint intact. Other animations replay the whole job because simulation state depends on previous frames. Multi-frame clocks with an explicit display output write numbered frames and sidecars, for example `shot.0000.png`, `shot.0000.exr` and `shot.0000.npy`. Give each explicitly named output one active render settings node.
 - Queue-level `--resume` requires checkpoints. It cannot infer completion from older stills. For existing dolly EXRs without checkpoints, the separate per-line `--resume` option trusts nonempty frames as described in [camera dolly and EXR sequences](#camera-dolly-and-exr-sequences). Use a fresh output folder for a changed shot. vxR protects existing dolly EXRs from replacement.
 - The queue directory must be writable. Run one instance per queue and give each job its own output paths. The queue checks PLY contents for prototypes and textured jobs. Start a fresh run after changing other external meshes, HDRIs or the renderer itself.
+
+### Resuming an interrupted still
+
+Add `--checkpoint FILE` to a single seeded still or an individual queue line. Give each job its own file. The path is relative to the working directory. Run the same command again to recover completed pixels automatically. For a queue, add `--resume` to the queue command to skip completed jobs too.
+
+~~~sh
+./build/vxR -r -scene scenes/fog_area.vx --res 3840x2160 --samples 192 --seed 42 \
+    --threads 2 --out mist.png --checkpoint images/mist.vxcp
+~~~
+
+Keep a copy of the executable during long runs. Recovery checks the binary, scene, linked assets including the HDR sky and lens file, sampling, transport, filters and statistics mode. Worker count and export names can change. Use a fresh checkpoint path when changing the image. A completed journal remains available for re-export. It stores binary64 pixels, guides, optional light paths and sample counters in checksummed spans of 64 pixels. At 4K allow about 0.31 GB for unfiltered RGB with alpha, or 2.30 GB with guides and separated paths. Each span is flushed to the operating system. A partial trailing write is discarded on recovery. A damaged complete record stops recovery. This protects completed spans across a process interruption. It cannot guarantee persistence during a power failure.
+
+Statistics include the restored sampling time and counters. `config.restored_pixels` and `config.restored_render_seconds` identify the recovered portion. The option requires one active settings node, one still frame and deterministic sampling. It excludes dollies, temporal filtering and path diagnostics. Run `python3 -B tools/test_still_checkpoint.py build/vxR` to exercise interruption and recovery with a different worker count.
 
 ## Scene file
 

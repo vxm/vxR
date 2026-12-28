@@ -9,20 +9,28 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <vector>
 #include <sstream>
 #include <stdexcept>
 #include <sys/wait.h>
 #include <thread>
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <strings.h>
+#endif
+
 #include "AccelStructure.h"
 #include "AccelUnitTest.h"
 #include "ShaderUnitTest.h"
 #include "Clock.h"
 #include "FileUtils.h"
+#include "GeoGrid.h"
 #include "Grid.h"
 #include "GridUnitTest.h"
 #include "ImageProperties.h"
+#include "LightPaths.h"
 #include "MathUtils.h"
 #include "MathUtilsUnitTest.h"
 #include "PathRng.h"
@@ -308,6 +316,7 @@ struct RunOptions
 	std::string statsOut;
 	bool quiet{false};
 	bool resume{false};
+	std::string stillCheckpoint;
 	bool denoise{true};
 	bool mis{true};
 	bool splitGlass{false};
@@ -337,7 +346,7 @@ static int renderOptionArgs(const char *arg)
 {
 	for (const auto *name : {"--accel", "--seed", "--threads", "--stats-out",
 							 "--out", "--res", "--samples", "--adaptive", "--detail", "--start-frame", "--frame-count",
-							 "--path-trace", "--path-trace-rect", "--rng"})
+							 "--path-trace", "--path-trace-rect", "--rng", "--checkpoint"})
 	{
 		if (name == std::string(arg))
 		{
@@ -432,6 +441,11 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 		else if (arg == "--stats-out")
 		{
 			opt.statsOut = value;
+		}
+		else if (arg == "--checkpoint")
+		{
+			ok = !value.empty() && value.rfind("--", 0) != 0 && opt.stillCheckpoint.empty();
+			opt.stillCheckpoint = value;
 		}
 		else if (arg == "--out")
 		{
@@ -546,6 +560,100 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 	return true;
 }
 
+// Hash the renderer itself. Git metadata can change during a render or describe
+// sources that were never built into this executable.
+static fs::path rendererBinary()
+{
+#if defined(__APPLE__)
+	std::uint32_t size = 0;
+	_NSGetExecutablePath(nullptr, &size);
+	std::vector<char> path(size);
+	if (size && _NSGetExecutablePath(path.data(), &size) == 0)
+		return path.data();
+#elif defined(__linux__)
+	return "/proc/self/exe";
+#endif
+	throw std::runtime_error("Cannot locate renderer binary for --checkpoint");
+}
+
+static std::uint64_t fileFingerprint(const fs::path &path)
+{
+	if (!fs::is_regular_file(path))
+		throw std::runtime_error("Invalid checkpoint input " + path.string());
+	const auto size = fs::file_size(path);
+	std::uint64_t bytes = 0;
+	const auto hash = PerfStats::fnv1aFile(path.string(), &bytes);
+	if (!bytes || bytes != size)
+		throw std::runtime_error("Could not read checkpoint input " + path.string());
+	return hash;
+}
+
+static std::uint64_t stillFingerprint(const RunOptions &o, const std::string &scene,
+									  const SceneParser &parser, unsigned width, unsigned height,
+									  unsigned samples, int frame, bool stable, bool pathRng, bool statsOn)
+{
+	// Include scene-only controls (depth, GI, mesh lighting, etc.) in the scene
+	// hash. Output names, thread count and logging can change between runs.
+	static const auto binary = fileFingerprint(rendererBinary());
+	std::ostringstream key;
+	key << "vxR-still-v1 " << binary << ' ' << fileFingerprint(scene) << ' '
+		<< width << ' ' << height << ' ' << samples << ' ' << frame << ' '
+		<< o.seed << ' ' << stable << ' ' << pathRng << ' ' << statsOn << ' '
+		<< o.accel << ' ' << GeoGrid::backendName() << ' ' << static_cast<int>(Grid::traversal()) << ' '
+		<< o.denoise << ' ' << o.mis << ' ' << o.caustics << ' ' << o.manifold << ' '
+		<< o.splitGlass << ' ' << o.lightPaths << ' ' << std::hexfloat << o.adaptive << ' '
+		<< o.detail.x << ' ' << o.detail.y << ' ' << o.detail.width << ' '
+		<< o.detail.height << ' ' << o.detail.samples;
+
+	// Preserve the association between each asset name and its contents, even
+	// if two distinct names used to point to the same file.
+	std::map<fs::path, std::uint64_t> contents;
+	for (const auto &asset : parser.assetPaths())
+	{
+		const auto path = fs::canonical(FileUtils::resolve(asset));
+		auto [entry, fresh] = contents.try_emplace(path);
+		if (fresh) entry->second = fileFingerprint(path);
+		key << ' ' << std::quoted(asset) << ' ' << entry->second;
+	}
+	const auto text = key.str();
+	return PerfStats::fnv1a64(text.data(), text.size());
+}
+
+static bool sameDestination(const fs::path &a, const fs::path &b)
+{
+	std::error_code ec;
+	if (fs::equivalent(a, b, ec)) return true; // existing hard links
+	const auto left = fs::weakly_canonical(fs::absolute(a));
+	const auto right = fs::weakly_canonical(fs::absolute(b));
+#ifdef __APPLE__
+	// New files on a case-insensitive volume may have different spellings.
+	return strcasecmp(left.c_str(), right.c_str()) == 0;
+#else
+	return left == right;
+#endif
+}
+
+static void checkStillDestinations(const RunOptions &o, const fs::path &display)
+{
+	std::vector<fs::path> files{display, fs::path(display).replace_extension(".npy"),
+								fs::path(display).replace_extension(".exr")};
+	if (o.lightPaths)
+	{
+		const auto stem = fs::path(display).replace_extension("").string();
+		for (const auto *name : pathNames)
+			files.emplace_back(stem + "." + name + ".npy");
+		files.emplace_back(stem + ".reconstructed.npy");
+	}
+	for (const auto &extra : {o.statsOut, o.stillCheckpoint})
+	{
+		if (extra.empty()) continue;
+		for (const auto &file : files)
+			if (sameDestination(extra, file))
+				throw std::runtime_error("Checkpoint, stats and image outputs must be distinct: " + extra);
+		files.emplace_back(extra);
+	}
+}
+
 // Record the actual published paths, including automatically numbered stills.
 // A metadata check avoids rereading hundreds of MB for each 4K master.
 class QueueCheckpoint
@@ -639,6 +747,11 @@ public:
 	void assetDependency(const std::string &path, const std::string &kind)
 	{
 		signature += " " + kind + "-v1 " + std::to_string(PerfStats::fnv1aFile(path));
+	}
+
+	void stillDependency(std::uint64_t key)
+	{
+		signature += " still-v1 " + std::to_string(key);
 	}
 
 	bool begin(const std::string &unit)
@@ -762,6 +875,14 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 	}
 	// The scene build draws random numbers too (Grid::createRandom).
 	const bool seeded = opt.seeded || stableSamples || pathRng;
+	const bool recoverable = !opt.stillCheckpoint.empty();
+	if (recoverable && (!seeded || dolly || settings.size() != 1 || frameEnd - frameStart != 1 ||
+						!opt.temporalInput.empty() || !opt.pathTrace.empty() || opt.traceRect))
+	{
+		std::cerr << "--checkpoint needs a single seeded still (--seed N, --rng path or stableSamples), "
+					 "without dolly, temporal filtering or path tracing\n";
+		return 1;
+	}
 	if (seeded)
 		MU::seedRand(opt.seed, ~std::uint64_t(0));
 
@@ -800,14 +921,14 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 		return 1;
 	}
 
-	if (checkpoint)
+	// A per-span checkpoint provides a stronger dependency key for this job.
+	if (checkpoint && !recoverable)
+	{
 		for (const auto &volume : sceneParser->getNodesByType("vxVolume"))
 			for (const auto &[key,value] : volume->attributes())
 				if (key == "densityFile" && value.valueType == ValueType::kString)
 					checkpoint->assetDependency(FileUtils::resolve(value.asString()), "density");
 
-	if (checkpoint)
-	{
 		for (const auto &camera : sceneParser->getNodesByType("vxCamera"))
 			if (const auto *file = camera->attribute("lensFile"); file && file->valueType == ValueType::kString)
 				checkpoint->assetDependency(FileUtils::resolve(file->asString()), "lens");
@@ -826,7 +947,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 
 	// Stateful animations must replay earlier simulation steps. Dolly poses
 	// are absolute, so each dolly frame can be checkpointed independently.
-	if (checkpoint && !dolly && !checkpoint->begin("job"))
+	if (checkpoint && !dolly && !recoverable && !checkpoint->begin("job"))
 		return 0;
 	size_t pass = 0;
 	for (const auto &renderSettings : settings)
@@ -883,12 +1004,35 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			const auto rayDepth = renderSettings->getInt("rayDepth");
 			const auto giMultiplier = renderSettings->getScalar("giMultiplier");
 
-			//			const auto numThreads = node->getInt("numThreads");
+			std::uint64_t stillKey = 0;
+			if (recoverable)
+			{
+				try
+				{
+					checkStillDestinations(opt, fileName);
+					stillKey = stillFingerprint(opt, scenePath, *sceneParser, width, height,
+												samples, i, stableSamples, pathRng, statsOn);
+					if (checkpoint)
+					{
+						checkpoint->stillDependency(stillKey);
+						if (!checkpoint->begin("job")) return 0;
+					}
+					if (!ensureParentDir(fs::absolute(opt.stillCheckpoint), pathError))
+						throw std::runtime_error(pathError);
+				}
+				catch (const std::exception &error)
+				{
+					std::cerr << "Cannot prepare --checkpoint: " << error.what() << '\n';
+					return 1;
+				}
+			}
 
 			// Img properties for render.
 			auto renderProperties =
 				std::make_shared<ImageProperties>(width, height);
 			render rp(renderProperties, samples);
+			if (recoverable)
+				rp.setCheckpoint(opt.stillCheckpoint, stillKey);
 			if (const auto *field = renderSettings->attribute("meshLightSamples"))
 			{
 				if (field->valueType != ValueType::kInt || field->asInt() < 1)
@@ -1004,6 +1148,8 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 				std::cout << "Mean primary samples per pixel (including pilot): "
 						  << scalar(rp.primarySamples()) / renderProperties->numPixels() << std::endl;
 			PerfStats::setPhase(Phase::kRenderWall, rp.renderSeconds());
+			PerfStats::setPhase(Phase::kRenderExecute,
+								PerfStats::phase(Phase::kRenderExecute) + rp.restoredSeconds());
 			{
 				char seconds[32];
 				snprintf(seconds, sizeof(seconds), "%.4f", rp.renderSeconds());
@@ -1126,6 +1272,8 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 					info.adaptiveTolerance = opt.adaptive;
 					info.highlightPixels = rp.highlightPixels();
 					info.primarySamples = rp.primarySamples();
+					info.restoredPixels = rp.restoredPixels();
+					info.restoredSeconds = rp.restoredSeconds();
 					info.rayDepth = rayDepth;
 					info.manifold = opt.manifold && opt.mis;
 					info.caustics = opt.caustics && opt.mis;
@@ -1143,7 +1291,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 						Phase::kTotal,
 						std::chrono::duration<double>(
 							std::chrono::steady_clock::now() - totalStart)
-							.count());
+							.count() + info.restoredSeconds);
 					PerfStats::printSummary(std::cout, info);
 
 					if (!opt.statsOut.empty())
@@ -1213,9 +1361,9 @@ static int runQueue(int argc, char *argv[])
 	RunOptions defaults;
 	if (!parseRunOptions({argv + 3, argv + argc}, defaults, true))
 		return 2;
-	if (!defaults.out.empty() || !defaults.statsOut.empty())
+	if (!defaults.out.empty() || !defaults.statsOut.empty() || !defaults.stillCheckpoint.empty())
 	{
-		std::cerr << "Put --out and --stats-out on individual queue lines\n";
+		std::cerr << "Put --out, --stats-out and --checkpoint on individual queue lines\n";
 		return 2;
 	}
 
@@ -1248,6 +1396,20 @@ static int runQueue(int argc, char *argv[])
 		}
 		if (!parseRunOptions(options, job.options, true))
 			return error("invalid render options");
+		if (!job.options.stillCheckpoint.empty())
+		{
+			try
+			{
+				for (const auto &previous : jobs)
+					if (!previous.options.stillCheckpoint.empty() &&
+						sameDestination(previous.options.stillCheckpoint, job.options.stillCheckpoint))
+						return error("Each queue job needs a distinct --checkpoint path");
+			}
+			catch (const fs::filesystem_error &failure)
+			{
+				return error(failure.what());
+			}
+		}
 		if (!fs::is_regular_file(job.scene) || !std::ifstream(job.scene))
 			return error("cannot read scene " + job.scene);
 		jobs.push_back(std::move(job));
@@ -1365,6 +1527,7 @@ int printHelp()
 			  << "\t                     (.0002 suffix when that file already exists)." << std::endl
 			  << "\t                     Also writes raw float64 RGB .npy and float32 .exr." << std::endl
 			  << "\t   --resume            resume a saved queue or skip completed dolly EXRs" << std::endl
+			  << "\t   --checkpoint <file> save and restore a seeded still (per job in queues)" << std::endl
 			  << "\t   --start-frame N     begin at absolute dolly frame N without retiming the shot" << std::endl
 			  << "\t   --frame-count N     render N dolly frames (default: through the clock end)" << std::endl
 			  << "\t   --stats             print counters, timings and sanity checks" << std::endl

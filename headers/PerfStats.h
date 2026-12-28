@@ -124,6 +124,8 @@ struct PerfRunInfo
 	bool splitGlass{false};
 	bool lightPaths{false};
 	unsigned threads{0};
+	unsigned restoredPixels{0};
+	double restoredSeconds{0};
 	unsigned hardwareThreads{0};
 	bool seeded{false};
 	std::uint64_t seed{0};

@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+namespace vxCompute { class StillCheckpoint; }
 namespace vxCore
 {
 // Disjoint camera-side events. Engraving is the portion of the first
@@ -53,6 +54,7 @@ struct PathPixel
 
 class LightPathFilm
 {
+	friend class vxCompute::StillCheckpoint;
 	std::array<std::vector<Color>, pathCount> m_layers;
 	std::array<std::vector<scalar>, pathCount> m_confidence;
 	std::vector<Color> m_output;

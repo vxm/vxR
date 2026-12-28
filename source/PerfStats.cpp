@@ -693,6 +693,11 @@ bool PerfStats::writeJson(const std::string &path, const PerfRunInfo &info)
 		j.null("seed");
 	}
 	j.uint("threads", info.threads);
+	if (info.restoredPixels)
+	{
+		j.uint("restored_pixels", info.restoredPixels);
+		j.num("restored_render_seconds", info.restoredSeconds);
+	}
 	j.uint("hardware_threads", info.hardwareThreads);
 	j.str("accel", info.accel);
 	j.boolean("quiet", quiet());

@@ -10,7 +10,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, checks on lens prescriptions, volume fields, maps and textured meshes | Mid-image recovery and tracking every external dependency, including HDRIs |
+| Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
 | Camera and transforms | Camera and mesh matrices, thin lens, [spherical prescriptions](README.md#spherical-lens-files), curved aperture blades, barrel clipping, resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, [measured lens calibration, internal stops, dispersion and distorted reprojection](#physical-lenses-first) |

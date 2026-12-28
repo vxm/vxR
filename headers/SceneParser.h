@@ -2,6 +2,7 @@
 #define VXSCENEPARSER_H
 
 #include <functional>
+#include <set>
 
 #include "FileUtils.h"
 #include "Matrix44.h"
@@ -79,6 +80,21 @@ public:
 	/// \return
 	/// Active nodes whose type matches, in file order.
 	std::vector<vxNodeHandle> getNodesByType(const std::string &type);
+
+	/// Input filenames mentioned by active nodes, as written in the scene.
+	/// A mesh may occur in hundreds of nodes. Visit its contents only once.
+	std::set<std::string> assetPaths() const
+	{
+		std::set<std::string> paths;
+		for (const auto &entry : m_nodes)
+			for (const auto &[key, value] : entry.second->attributes())
+				if (value.valueType == ValueType::kString &&
+					(key == "filePath" || key == "imagePath" || key == "albedoMap" ||
+					 key == "roughnessMap" || key == "densityFile" || key == "lensFile"))
+					paths.insert(value.asString());
+		return paths;
+	}
+
 	///
 	/// \brief getNodeByName
 	/// \param name

@@ -46,3 +46,4 @@ images/**
 
 # Local render queue checkpoints
 *.queue.state/
+*.vxcp

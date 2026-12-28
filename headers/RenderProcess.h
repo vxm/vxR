@@ -6,6 +6,7 @@
 #include <iosfwd>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "DetailSamples.h"
@@ -30,6 +31,11 @@ using namespace vxCore;
 class RenderProcess : public Process
 {
 private:
+	friend class StillCheckpoint;
+	std::string m_checkpointPath;
+	std::uint64_t m_checkpointKey = 0;
+	unsigned m_restoredPixels = 0;
+	std::int64_t m_restoredNs = 0;
 	///
 	/// \brief m_properties
 	///
@@ -97,7 +103,8 @@ private:
 	int m_pathTraceFrame = 0;
 
 	/// One worker owns all samples for each pixel in [begin, end).
-	void renderSpan(unsigned begin, unsigned end, const Camera &camera, Sampler &sampler);
+	std::pair<std::uint64_t, unsigned> renderSpan(unsigned begin, unsigned end,
+		const Camera &camera, Sampler &sampler);
 
 	///
 	/// \brief applyDenoise
@@ -113,6 +120,13 @@ public:
 	virtual ~RenderProcess() {}
 
 	virtual Status::code execute();
+	void setCheckpoint(const std::string &file, std::uint64_t key)
+	{
+		m_checkpointPath = file;
+		m_checkpointKey = key;
+	}
+	unsigned restoredPixels() const { return m_restoredPixels; }
+	double restoredSeconds() const { return double(m_restoredNs) * 1e-9; }
 
 	// void createBucketList(unsigned int samples);
 	const unsigned char *generateImage();
