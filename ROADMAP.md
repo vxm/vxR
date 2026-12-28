@@ -38,6 +38,21 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 **Evidence to keep.** Save the scene, camera, seed, actual sample counts, build, worker count, timings, raw RGB64 arrays and 4K views at a common exposure. Label diagnostic crops and any exposure compensation. Judge the whole composition and the native pixels. Benchmark speed with isolated runs. Continue long renders at low priority on a limited worker budget while the workstation is in use. Include filtering in that budget.
 
+### Open Garden validation
+
+The [current Garden](scenes/garden_glass/quartz-triplet.vx) keeps the carved 224³ tiger, the gold raven, its seat and the three cuts. It has one grid. The secondary voxel ornaments, studded reliefs, side screens and foreground urn have been removed. A solid onyx pedestal supports the rear sculpture. The lower fence ends behind the bronze head, leaving her silhouette against blue. The open foreground reveals the amethyst and the reflections below the bust. Use the [scene generator](tools/garden_open.py) to preserve this layout when making new camera variants.
+
+The [4K viewer](scenes/garden/paths.html) reads `images/garden_paths/open/`. Keep the earlier Garden controls separate. Removing the side screens changes illumination and reflections even on objects that stayed put.
+
+| Study | What is established | What to check next |
+| --- | --- | --- |
+| Composition | Two 864 × 486 studies compared the fence placement under the same HDR sky. The lower fence was selected. | Inspect the right edge, cast shadows on the bronze and floor contact at native resolution. |
+| [Triplet](queues/garden_sand.queue) and [Garden 44](queues/garden_optics.queue) | First 4K exposures started with the same 3 mm straight blades, seed, legacy pixel sampling and 192 samples per pixel. The calibrated disks favour Garden 44 near the edges. | Compare the clock, Venus, the carved opening and raven at 1:1. Use the matched 2 mm full-pixel pair to check how the result changes when stopped down. Judge the 4.3 mm portrait separately. |
+| [Internal iris](queues/garden_iris.queue) | Three calibrated 3 mm views use seven curved blades and full-pixel integration. Garden 44i improved the edge targets in the [optical tests](#physical-lenses-first). | Compare Garden 44 rear versus internal stop, then the two internal prescriptions. Check image displacement, lost rays, noise and the falloff of detail from the bunny to the bronze before choosing a default. |
+| [Engraved crystal](queues/garden_paths.queue) | Same camera and scene for the ordinary and separated 192-sample runs, the 512-sample exposure with extra crystal samples and the independent 2,048-sample reference. | Verify raw equality and layer sums on this composition. Score the reconstruction, then check that glints in the eye, ear and engraved base remain local. |
+
+**Marble and fine detail.** The first completed rows at 192 samples show visible variance in Venus’s hair, face and shoulders. They are unfiltered and the three lenses shift the image slightly. Inspect the raw, subsurface, specular and reconstructed crops at matched framing. Repeat a fixed crop with an independent seed and a higher budget on the same camera. Test whether highlights persist and whether the filter preserves the nose, curls and the boundary of the cast shadow. Keep a separate record of true quartz glints on the central sand bunny.
+
 ### Physical lenses first
 
 **Working prototype.** The [air-spaced triplet](README.md#dry-quartz-and-a-physical-triplet) has a fixed 44.56 mm effective focal length. Rays cross six spherical faces with Snell refraction and Fresnel losses. The rear stop supports a circle, straight blades or circular arcs. Tests cover focus, aperture area and sampling weights, clipping, off-axis attenuation and spherical aberration. The original 4K sand views, prior to opening up the Garden, compared a thin lens and two seven-blade stops. At 192 samples per pixel, reducing the stop from 3 to 2 mm and increasing gain by 2.25× changed mean linear EXR luminance from 0.10614 to 0.10627. More of the stepped tiger and gold raven came into focus. Neither stop clipped rays in this shot. Keep the wider-field clipping test.
@@ -89,7 +104,7 @@ An independent reverse-ray check traces 32,768 samples from each film point and 
 
 ### Light paths and the engraved bunny
 
-**Implemented.** [Seven additive camera-side layers](README.md#garden-light-paths) preserve the raw estimator. They separate diffuse, specular, transmission, engraving, subsurface, emission and volume contributions. The 4K combined and separated runs at 192 samples per pixel produced identical raw arrays. The maximum per-channel difference between the raw layer sum and the master was 2.27 × 10⁻¹³. These checks establish reconstruction before filtering. The filtered image still needs a separate quality comparison.
+**Implemented.** [Seven additive camera-side layers](README.md#garden-light-paths) preserve the raw estimator. They separate diffuse, specular, transmission, engraving, subsurface, emission and volume contributions. In the earlier Garden composition the 4K combined and separated runs at 192 samples per pixel produced identical raw arrays. The maximum per-channel difference between the raw layer sum and the master was 2.27 × 10⁻¹³. These checks establish reconstruction before filtering. The filtered image still needs a separate quality comparison.
 
 - **Measure reconstruction.** Compare those two 192-sample filters to the unfiltered 2,048-sample run with an independent seed. Score the 512-sample Garden with its 672 × 672 window at 4,096 samples separately. That window has twice the reference budget. Use the [fixed regions](tools/compare_light_paths.py) for the eye and muzzle, ear, body, base, glass and entire frame. Report linear error, exposure error and how much of squared error comes from the brightest outliers. Repeat with additional seeds before changing defaults.
 - **Keep the engraving distinct from noise.** Inspect outer sky reflections, light transmitted through the sphere and reflections at internal gaps individually. Measure which bright sites persist under repeat sampling. Test separate depth, normal and surface identity guides along reflected and refracted paths. The current layers share first-hit guides. Check that isolated glints survive without spreading bright noise into adjacent pixels.
@@ -136,9 +151,15 @@ The [initial implementation](https://github.com/vxm/vxR/commit/9dcdea75b887d2dd3
 
 [Persistent resume](README.md#resuming-a-render-queue) records completed jobs and individual dolly frames. An unsuccessful retry that encounters an existing EXR preserves the previous checkpoint. Stateful animations replay as a unit and keep separate numbered outputs for each frame. The [queue tests](tools/test_queue.py) interrupt a live process, check for altered or missing files and verify that completed outputs survive unchanged.
 
-**Open recovery test.** An interruption at 93.5% of Garden frame 0088 required restarting the frame. For long renders, evaluate saving completed pixel ranges with their binary64 values, denoising guides and render settings. Compare a resumed frame with an uninterrupted run at a different worker count. Measure checkpoint time, storage and byte agreement before enabling this by default.
+**Seeded still recovery is implemented.** The [per-still journal](README.md#resuming-an-interrupted-still) flushes completed spans of 64 pixels. It preserves binary64 radiance, opacity, first-hit guides, seven optional paths, confidence values, sample counts, performance counters and elapsed sampling time. It rejects mismatched inputs and damaged complete records. A partial trailing record is discarded after earlier records pass validation. Use the same executable and render inputs to resume with a different worker count.
 
-Include the seven layers, variance estimates and detail window in the resume test. Detect changes to HDRIs and other external dependencies. Explore changing a live worker budget without restarting a long exposure. Compare the raw result with a fixed worker count and check that concurrent jobs respect a shared CPU budget.
+The [interruption test](tools/test_still_checkpoint.py) stops two workers, simulates a torn append and resumes with one worker. It verified byte equality of the RGB64 master, all seven layers and reconstruction against an uninterrupted run, plus identical counters with a higher-budget detail window. The queue test also covers an incomplete last span, re-export, changed EXR lighting and a replaced lens file. At 3840 × 2160 the current format requires about 309 MB with no filters or layers, 707 MB with guides alone, or 2.30 GB with guides and separated paths.
+
+**Remaining recovery work**
+
+- Extend pixel recovery to a dolly frame. An interruption at 93.5% of Garden frame 0088 required restarting that frame. Current dolly checkpoints cover completed frames only.
+- Measure checkpoint overhead in an isolated run and verify recovery on a long 4K job. Test disk exhaustion and power loss separately from a stopped process. Keep recovery opt-in while measuring storage and overhead.
+- Track all external dependencies in ordinary queues too. Explore live changes to a shared CPU budget across simultaneous jobs and filtering. Compare raw output against a fixed worker count. The current Open Garden batch uses explicit limits of one or two workers per job, eight in total.
 
 ## Garden dolly and temporal stability
 

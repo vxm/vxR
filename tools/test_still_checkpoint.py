@@ -98,6 +98,31 @@ with tempfile.TemporaryDirectory(prefix="vxR still checkpoint ") as tmp:
     run("resumed", expected=1)
 
     # A non-square frame with a short final span, no guides and no stats.
+    sky = root / "sky.exr"
+    sky.write_bytes((root / "reference.exr").read_bytes())
+    source += """
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "sky.exr"
+    gain = 0
+    gamma = 1
+}
+node
+{
+name = "dome"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    radius = 1000
+    intensity = 0.78
+    yaw = 132
+    lightClamp = 0
+}
+"""
     scene.write_text(source.replace('type = "vxCamera"', 'type = "vxCamera"\n'
                       '    lensModel = "spherical"\n    lensFile = "objective.lens"'))
     lens = root / "objective.lens"
@@ -122,6 +147,9 @@ with tempfile.TemporaryDirectory(prefix="vxR still checkpoint ") as tmp:
     assert "Restored 133 pixels" in queued()
     assert master == (root / "small.npy").read_bytes()
     saved = cp.read_bytes()
+    sky.write_bytes((root / "small.exr").read_bytes())
+    assert "Checkpoint differs" in queued(1)
+    sky.write_bytes((root / "reference.exr").read_bytes())
     lens.write_bytes(Path("data/lenses/garden-44.lens").read_bytes())
     assert "Checkpoint differs" in queued(1)
     queue.write_text(line + line)
