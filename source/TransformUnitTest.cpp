@@ -189,6 +189,47 @@ int TransformUnitTest::run()
 	}
 
 	{
+		// Recover the sampled row and column by intersecting the ray with
+		// the focus plane. Exercise both gate axes and the frame corners.
+		for (const auto width : {3840u, 79u})
+		{
+			const unsigned height = width == 3840 ? 2160 : 173;
+			Camera cam(std::make_shared<ImageProperties>(width, height));
+			cam.set(v3s::zero, v3s::constZ, 4, 1.12, 1.59);
+			cam.setTransform(Matrix44::identity44);
+			cam.setThinLens(true);
+			cam.setFocalLength(2.3);
+			cam.setLensSize(.05);
+			cam.setBoxFilter(true);
+			const auto axis = cam.cameraSpaceLook();
+			const v3s across(std::sqrt(.5), 0, -std::sqrt(.5));
+			for (const unsigned samples : {1u, 4u, 192u})
+			{
+				Sampler sampler(samples);
+				for (unsigned i = 0; i < 48; ++i)
+				{
+					const unsigned row = (i%2) ? height-1 : 0;
+					const unsigned col = (i%4 < 2) ? width-1 : 0;
+					MU::seedRand(123, i);
+					const scalar yf = (row+MU::getRand())/height;
+					const scalar xf = (col+MU::getRand())/width;
+					MU::seedRand(123, i);
+					const auto ray = cam.ray({scalar(row)/height,scalar(col)/width}, sampler);
+					const auto p = ray.origin()+ray.direction()*
+						((4-axis.dot(ray.origin()))/axis.dot(ray.direction()));
+					const scalar x = (.5-p.dot(across)*2.3/(8*std::tan(1.59/2)));
+					const scalar y = (.5-p.y()*2.3/(8*std::tan(1.12/2)));
+					if (std::abs(x-xf) > 2e-14 || std::abs(y-yf) > 2e-14)
+					{
+						fail("box sampling did not cover the correct sensor pixel");
+						break;
+					}
+				}
+			}
+		}
+	}
+
+	{
 		Camera cam = makeTestCamera(Matrix44::identity44);
 		cam.setThinLens(true);
 		const auto axis = cam.cameraSpaceLook();

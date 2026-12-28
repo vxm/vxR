@@ -25,7 +25,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | [Volumetric fog](#volumetric-fog-and-density-grids) | [Homogeneous absorption, discrete voxel densities and bounded multiple scattering under HDR light](README.md#volumetric-fog), plus direct in-scattering from explicit lights | Sparse traversal, interpolation, mesh-emitter fog lighting and convergence studies |
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
 | Denoising and color | OIDN surface and subsurface guides, [temporal reprojection](README.md#temporal-denoising) for camera dollies through static scenes, filmic display and sRGB | Moving objects, reflected and refracted motion, exposure controls and selectable view transforms |
-| Sampling | Worker scheduling, mesh BVH cache, stable per-sample streams, adaptive sampling with highlight detection and roulette inside scattering solids | Rare indirect paths missed by the pilot, general path roulette and firefly bias tests |
+| Sampling | Worker scheduling, mesh BVH cache, [full-pixel box integration](README.md#pixel-sampling), stable per-sample streams, adaptive sampling with highlight detection and roulette inside scattering solids | Rare indirect paths missed by the pilot, general path roulette and firefly bias tests |
 | Spectral transport | Measured conductor tables integrated into RGB | External spectra, spectral lights and materials, wavelength sampling, XYZ output and reference validation |
 | Blender | Separate F12 extension, scene camera and limited active camera, viewport references and attribute editing | Blender-authored triangles in memory, persistent scene reuse, compositor passes and previews |
 | Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths), [sphere targeting](README.md#caustic-sampling), [sphere manifold sampling](README.md#sphere-manifold-sampling) and [glass microfractures](#glass-microfractures) | Mesh caustics, reflective chains and multi-object specular chains |
@@ -65,6 +65,15 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 ### Dry sand and quartz
 
 **Implemented.** The [dry sand bunny](scenes/garden_glass/quartz-sand.vx) replaces wax on the large sculpture. The little rabbit inside the sphere remains an engraving. Grain colour, surface normals and roughness share an object-space field. Sparkle comes from the light and dielectric Fresnel. The silhouette is still the smooth mesh.
+
+**Sampling across a moving grain field.** The legacy Garden jitter reached 70.54% of each pixel horizontally and 39.68% vertically. The optional [box filter](README.md#pixel-sampling) integrates a full pixel and centres its temporal visibility ray. The [sand test](tools/test_sand_motion.py) moves the camera by a quarter pixel along both axes between five views of a fixed plane. Each 320 × 180 candidate uses 128 samples per pixel. A separate 4K exposure at each pose contributes 576 samples per comparison pixel after averaging in linear light. All measurements use unfiltered RGB64.
+
+| Sensor sampling | Mean luminance | Luminance MAE | Luminance RMSE | MAE of changes relative to reference |
+| --- | ---: | ---: | ---: | ---: |
+| Legacy | 0.426782 | 0.048432 | 0.089138 | 0.064925 |
+| Box | 0.426838 | 0.015681 | 0.031503 | 0.023298 |
+
+The mean absolute error in adjacent-frame changes fell 64.1% after subtracting the change in the reference pair. Both sets include physical camera movement. The reference is also sampled. This tests one grain scale and directional source. Check the engraved glass, grain glints and voxel silhouettes under the Garden sky before considering a default change.
 
 1. Compare wax, rough diffuse sand and the current quartz mixture with the same lens. Include a close 4K view of the muzzle and a grazing view of the rim. Check grain size in physical units, shadow contrast and whether sun glints follow individual grains under a moving light.
 2. Build a reference patch from explicitly shaped grains with a range of sizes and orientations. Trace masking, shadows, refraction, absorption and multiple scattering inside and between clear quartz and worn opaque grains. Compare brightness, colour and directional response to the surface approximation. Check energy under uniform illumination.

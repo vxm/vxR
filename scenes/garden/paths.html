@@ -40,11 +40,18 @@ small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;g
 <footer><nav id="filesA"></nav><nav id="filesB"></nav></footer>
 <p>Combined and Separated use identical 192-sample raw images. The crystal study uses 512 samples per pixel across the Garden and 4,096 in the crystal window. The independent 2,048-sample reference is unfiltered and still contains noise.</p>
 <section>
- <label>RGB64 layers <select id="source"><option value="1">Separated</option><option value="2" disabled>Crystal study</option><option value="4" disabled>Sand · thin lens</option><option value="5" disabled>Sand · triplet 3 mm</option><option value="6" disabled>Sand · triplet 2 mm</option></select></label>
+ <label>RGB64 layers <select id="source"><option value="1">Separated</option><option value="2" disabled>Crystal study</option><option value="4" disabled>Sand · thin lens</option><option value="5" disabled>Sand · triplet 3 mm</option><option value="6" disabled>Sand · triplet 2 mm</option><option value="7" disabled>Sand · 2 mm box</option></select></label>
  <select id="layer" aria-label="Light path"></select><a download id="save">Download NPY</a>
  <a hidden id="metrics" href="../../images/garden_paths/metrics.json">Measurements</a>
 </section>
 <p>The engraving pass isolates light reflected by microscopic gaps. The reconstructed array includes filtering. The triplet changes projection slightly at the edges. The 2 mm stop uses 2.25 times the 3 mm sensor gain to compensate for the smaller opening.</p>
+<p>The two 2 mm views differ only in sensor sampling. Box integrates the full pixel, moving its sampling centre slightly. Look at the grains, stepped tiger edges and bright sites in the glass.</p>
+<details id="portrait" hidden>
+ <summary>Quartz portrait · closer camera, seven curved blades</summary>
+ <p>This is a separate composition with a 4.3 mm stop.</p>
+ <a href="../../images/garden_paths/quartz-portrait-4k.png"><img loading="lazy" alt="Close view of the sand bunny" style="width:100%" id="portraitImage"></a>
+ <nav><a href="../../images/garden_paths/quartz-portrait-4k.exr">Portrait EXR</a><a href="../../images/garden_paths/quartz-portrait-4k.npy">Raw RGB64</a></nav>
+</details>
 <script>
 const el=id=>document.getElementById(id), stage=el('stage'), dir='../../images/garden_paths/';
 const frames=[
@@ -54,7 +61,8 @@ const frames=[
  ['Raw reference · 2,048',dir+'reference-2048-4k'],
  ['Sand · thin lens · 192',dir+'sand-4k'],
  ['Sand · triplet 3 mm · 192',dir+'triplet-4k'],
- ['Sand · triplet 2 mm · 192',dir+'triplet-2mm-4k']
+ ['Sand · triplet 2 mm · 192',dir+'triplet-2mm-4k'],
+ ['Sand · 2 mm box · 192',dir+'triplet-2mm-box-4k']
 ];
 const windows={glass:[2500,1300,1160],face:[2440,1204,460],base:[2500,1420,595],
  native:[2500,1290,0],frame:[1920,1080,3840],tiger:[766,1550,1430],wax:[1940,960,1600],
@@ -97,13 +105,15 @@ for(const [id,im,links] of sides){
  });
  el(id).onchange=()=>change(id,im,links);
 }
-async function checkFrames(){
- await Promise.all(frames.map(async ([label,stem],i)=>{
-  if(ready.has(i))return;
+async function is4K(stem){
   const im=new Image();
   im.src=stem+'.png?check='+Date.now();
-  try{await im.decode()}catch{return}
-  if(im.naturalWidth!==3840||im.naturalHeight!==2160)return;
+  try{await im.decode()}catch{return false}
+  return im.naturalWidth===3840&&im.naturalHeight===2160;
+}
+async function checkFrames(){
+ await Promise.all(frames.map(async ([label,stem],i)=>{
+  if(ready.has(i)||!await is4K(stem))return;
   ready.add(i);
   for(const [id] of sides){
    const option=el(id).options[i];option.disabled=false;option.text=label;
@@ -122,7 +132,11 @@ async function checkFrames(){
  const pending=frames.filter((_,i)=>!ready.has(i)).map(([title])=>title);
  el('status').textContent=pending.length?'Waiting for local renders · '+pending.join('   /   '):'';
  el('metrics').hidden=![0,1,2,3].every(i=>ready.has(i));
- if(pending.length)setTimeout(checkFrames,60000);
+ const portrait=dir+'quartz-portrait-4k';
+ if(el('portrait').hidden&&await is4K(portrait)){
+  el('portraitImage').src=portrait+'.png';el('portrait').hidden=false;
+ }
+ if(pending.length||el('portrait').hidden)setTimeout(checkFrames,60000);
 }
 for(const k of ['engraving','transmission','specular','subsurface','diffuse','emission','volume','reconstructed'])
  el('layer').add(new Option(k,k));

@@ -77,6 +77,12 @@ with tempfile.TemporaryDirectory() as tmp:
     rounded, _ = run(root, curved, "curved", workers=1)
     assert np.count_nonzero(focused != rounded) > 100
     np.testing.assert_array_equal(rounded, run(root, curved, "curved_mt", workers=2, paths=False))
+    box = curved.replace('type = "vxCamera"', 'type = "vxCamera"\n    pixelFilter = "box"')
+    boxed, _ = run(root, box, "box", workers=1)
+    assert np.count_nonzero(boxed != rounded) > 100
+    np.testing.assert_array_equal(boxed, run(root, box, "box_mt", workers=2, paths=False))
+    legacy = curved.replace('type = "vxCamera"', 'type = "vxCamera"\n    pixelFilter = "legacy"')
+    np.testing.assert_array_equal(rounded, run(root, legacy, "legacy", workers=1, paths=False))
     circular = optical.replace("apertureBlades = 7", "apertureBlades = 0")
     np.testing.assert_array_equal(run(root, circular, "circle", paths=False),
                                   run(root, curved.replace("bladeCurvature = 0.8", "bladeCurvature = 1"),

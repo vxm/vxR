@@ -32,6 +32,7 @@ private:
 	scalar m_focalLength = {1.0};
 	bool m_thinLens = false;
 	std::optional<TripletLens> m_triplet;
+	bool m_boxFilter = false;
 	scalar m_lensSize = {0.02};
 	scalar m_horizontalAperture = {1.42};
 	scalar m_verticalAperture = {1.42};
@@ -85,6 +86,8 @@ public:
 	/// \return
 	///
 	Ray ray(const v2s &coord, Sampler &sampler, scalar *importance = nullptr) const;
+	void setBoxFilter(bool enable) { m_boxFilter = enable; }
+	bool boxFilter() const { return m_boxFilter; }
 	void setTriplet(const TripletLens::Settings &settings);
 	bool hasTriplet() const { return m_triplet.has_value(); }
 	scalar projectionScale() const

@@ -128,10 +128,14 @@ Ray Camera::ray(const v2s &coord, Sampler &sampler, scalar *importance) const
 	const auto xFactor = coord.x() * scalar(2.0) - 1.0;
 	const auto yFactor = coord.y() * scalar(2.0) - 1.0;
 
-	const auto &&s = sampler.xy(m_pixelRadius);
-
-	const auto compX = m_hApTan * xFactor - s.x() / (scalar(2.0) * m_rx);
-	const auto compY = m_vApTan * yFactor - s.y() / (scalar(2.0) * m_ry);
+	// coord is the top-left corner in (row, column) order. A box filter
+	// integrates the full sensor pixel for any aspect ratio and gate.
+	// Preserve the original sampling and draw count for legacy shots.
+	const auto s = m_boxFilter ? MU::getRand2d(1) : sampler.xy(m_pixelRadius);
+	const auto compX = m_boxFilter ? m_hApTan * (xFactor + 2*s.x()/m_ry)
+								   : m_hApTan * xFactor - s.x() / (scalar(2.0) * m_rx);
+	const auto compY = m_boxFilter ? m_vApTan * (yFactor + 2*s.y()/m_rx)
+								   : m_vApTan * yFactor - s.y() / (scalar(2.0) * m_ry);
 
 	if (importance) *importance = 1;
 	if (m_triplet)

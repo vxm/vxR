@@ -1,4 +1,4 @@
-"""Generate the compensated 2 mm Garden and close quartz portrait from one triplet scene."""
+"""Generate matched 2 mm Garden studies and a close quartz portrait from one triplet scene."""
 import re
 
 from garden_tiger import ROOT, camera, set_camera
@@ -16,6 +16,8 @@ def main():
     small = scene.replace("stopDiameterMM = 3\n", "stopDiameterMM = 2\n")
     small = small.replace("sensorGain = 423.35\n", "sensorGain = 952.5375\n")
     (folder / "triplet-2mm.vx").write_text(small)
+    box = small.replace('type = "vxCamera"\n', 'type = "vxCamera"\n    pixelFilter = "box"\n')
+    (folder / "triplet-2mm-box.vx").write_text(box)
 
     # Gain is sensor distance squared divided by curved pupil area
     # and the product of all six axial Fresnel transmission factors.

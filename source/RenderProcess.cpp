@@ -1512,7 +1512,8 @@ bool RenderProcess::applyDenoise()
 	if (m_scene != nullptr && m_scene->camera() != nullptr)
 	{
 		const auto &cam = *m_scene->camera();
-		cleanAux = !cam.hasTriplet() && cam.lensSize() <= scalar(1e-8) && cam.pixelRadius() <= scalar(1e-8);
+		cleanAux = !cam.hasTriplet() && !cam.boxFilter() &&
+				   cam.lensSize() <= scalar(1e-8) && cam.pixelRadius() <= scalar(1e-8);
 	}
 
 	std::string error;

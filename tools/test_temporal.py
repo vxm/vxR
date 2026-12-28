@@ -80,6 +80,12 @@ with tempfile.TemporaryDirectory(prefix="vxR temporal ") as tmp:
     assert len(set(frames("static"))) == 1
     filter_clip("static", "still", 7)
     assert frames("static") == frames("still")
+    scene.write_text(moving.replace('type = "vxCamera"', 'type = "vxCamera"\n    pixelFilter = "box"'))
+    render("box")
+    assert frames("box") != original
+    filter_clip("box", "box_one", 7, "--threads", "1")
+    filter_clip("box", "box_two", 7)
+    assert frames("box_one") == frames("box_two") != frames("box")
     scene.write_text(fixture)
     assert "dolly" in render("wrong", "--start-frame", "0", expected=1)
     assert "dolly" in filter_clip("move", "wrong", 1, expected=1)

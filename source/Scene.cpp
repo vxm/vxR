@@ -427,6 +427,13 @@ void Scene::buildCameras()
 				m_camera->setGlowSpread(node->getScalar("glowSpread"));
 			}
 		}
+		if (const auto *filter = node->attribute("pixelFilter"))
+		{
+			if (filter->valueType != ValueType::kString ||
+				(filter->asString() != "box" && filter->asString() != "legacy"))
+				throw std::invalid_argument("Expected pixelFilter \"box\" or \"legacy\"");
+			m_camera->setBoxFilter(filter->asString() == "box");
+		}
 		if (const auto *model = node->attribute("lensModel"))
 		{
 			if (model->valueType != ValueType::kString || model->asString() != "triplet")

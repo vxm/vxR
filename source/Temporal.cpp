@@ -106,8 +106,8 @@ struct Projection
 			throw std::invalid_argument("invalid camera for reprojection");
 		depthAxis = axis*(forward.length()/determinant);
 		const double mean = (1+camera.pixelRadius())*.5;
-		cx = w*.5-mean/(2*h*dx);
-		cy = h*.5-mean/(2*w*dy);
+		cx = w*.5-(camera.boxFilter() ? .5 : mean/(2*h*dx));
+		cy = h*.5-(camera.boxFilter() ? .5 : mean/(2*w*dy));
 	}
 
 	Guide trace(const Scene &scene, const v3s &origin, int x, int y) const

@@ -450,6 +450,7 @@ The [camera study generator](tools/garden_optics.py) writes two variants beside 
 ~~~sh
 python3 -B tools/garden_optics.py
 ./build/vxR -r -scene images/garden_paths/triplet-2mm.vx --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --out garden_paths/triplet-2mm-4k.png --stats-out images/garden_paths/triplet-2mm-4k.json
+./build/vxR -r -scene images/garden_paths/triplet-2mm-box.vx --res 3840x2160 --samples 192 --seed 271828 --threads 1 --accel bvh --split-glass --light-paths --out garden_paths/triplet-2mm-box-4k.png --stats-out images/garden_paths/triplet-2mm-box-4k.json
 ./build/vxR -r -scene images/garden_paths/portrait-quartz.vx --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --out garden_paths/quartz-portrait-4k.png --stats-out images/garden_paths/quartz-portrait-4k.json
 ~~~
 
@@ -734,6 +735,14 @@ active = "true"
 - `orbitRelief` (0 to 1) reserves a fraction of the depth for interior relief. Orbits approaching the circle of radius `trapRadius` (0 to 2) project farther. Positive `terraces` rounds height up to that many steps. Zero leaves only voxel quantization.
 - `noiseRelief` from 0 to 1 erodes the height at three scales before terrace quantization. Set `operation = "subtract"` to cut cavities using the resulting shape. The default operation is `"add"`. Keep the cutting node names after the additive shapes in lexical order. With `grounded = 1` the target grid retains only cells connected by faces to its lowest Y layer. This runs after `fillColumns`, so omit column filling to preserve overhangs.
 - `layerPalette` divides the maximum depth into equal bands from back to front. It overrides the interior `palette` (default 21) and exterior `rimPalette` (default 4). Clipping at the grid edge preserves layer positions.
+
+### Pixel sampling
+
+Set `pixelFilter = "box"` on `vxCamera` to sample uniformly across each complete sensor pixel. Each ray uses two independent offsets spanning one row and one column, scaled by the actual gate angles and resolution. This option works with the thin lens and triplet. It supersedes `pixelRadius`. Aperture sampling remains independent. The temporal pass uses the corresponding pixel centres for the cameras it supports.
+
+Existing shots default to `pixelFilter = "legacy"`. Their jitter depends on the gate, aspect ratio, sample count and `pixelRadius`. For the 16:9 Garden with `pixelRadius = 1` and more than four samples, it covers about 71% of a pixel horizontally and 40% vertically, starting at the top left. Changing filters affects both alignment and coverage. Keep one setting across a sequence, including reprojection, and use a fresh output stem.
+
+Run `python3 -B tools/test_sand_motion.py` to check fine highlights. The camera moves diagonally by a quarter pixel per axis between poses. Both filters use the same seed and 128 samples per pixel at 320 × 180. Each pose has a separate unfiltered 3840 × 2160 box reference with four samples per pixel and a different seed. Averaging 12 × 12 pixels gives 576 stratified reference samples per comparison pixel. The [test](tools/test_sand_motion.py) compares raw linear luminance and subtracts the reference frame change before measuring the remaining variation. The references still contain sampling noise. See `images/sand-motion/metrics.json` or use `--measure-only` to rescore the files.
 
 ### Camera dolly and EXR sequences
 
