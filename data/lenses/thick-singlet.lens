@@ -1,0 +1,4 @@
+# Thick plano-convex test singlet. The exit sphere is centred at Z = 3 mm.
+# Vertex Z (mm)   Signed radius (mm)    Index after face    Clear diameter (mm)
+ 0.0                0.0                 1.50                4.0
+ 8.0               -5.0                 1.00                4.0

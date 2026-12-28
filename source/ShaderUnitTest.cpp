@@ -40,6 +40,10 @@
 #include <string>
 #include <vector>
 
+#ifndef VXR_SOURCE_DIR
+#define VXR_SOURCE_DIR "."
+#endif
+
 using namespace vxCore;
 
 namespace
@@ -688,6 +692,37 @@ void testGgx()
 	checkSampling(oblique);
 	brushed.anisotropy = -0.86;
 	checkSampling(GgxBrdf(brushed, base, n, v));
+}
+
+void testThickSinglet()
+{
+	TripletLens::Settings settings;
+	settings.lensFile = std::string(VXR_SOURCE_DIR) + "/data/lenses/thick-singlet.lens";
+	settings.blades = 0;
+	settings.exposure = 1;
+	constexpr scalar focus = 866;
+	const TripletLens lens(settings, focus/settings.mmPerUnit);
+	// The plane face has no paraxial power. The 8 mm glass gap
+	// contributes a reduced distance of 8/1.5 before the powered face.
+	const scalar distance = 1/(1./10-1/(focus-8))-8/1.5;
+	const scalar expected = .96*.96*MU::PI*2.25/(distance*distance);
+	const auto axis = lens.trace(0, 0, 0, 0);
+	if (!(std::abs(lens.effectiveFocalLength()-10) < 1e-12 &&
+		  std::abs(lens.sensorDistance()-distance) < 1e-12 &&
+		  std::abs(axis.weight-expected) < 1e-14 &&
+		  (axis.origin-v3s(0,0,8)).length() < 1e-12 && axis.direction == v3s::constZ))
+		fail("thick singlet vertex intersection or axial Fresnel throughput");
+	const auto left = lens.trace(0, 0, .5, .16);
+	const auto right = lens.trace(0, 0, 0, .16);
+	if (!(left.weight > 0 && std::abs(left.weight-right.weight) < 1e-14 &&
+		  std::abs(left.origin.x()+right.origin.x()) < 1e-12 &&
+		  std::abs(left.direction.x()+right.direction.x()) < 1e-12 &&
+		  std::abs((right.origin-v3s(0,0,3)).length()-5) < 1e-12 && right.origin.z() > 3))
+		fail("thick singlet symmetric rays should exit through the vertex cap");
+	const auto paraxial = lens.trace(0, 0, 0, 1e-10);
+	const scalar x = paraxial.origin.x()+(focus-paraxial.origin.z())*paraxial.direction.x()/paraxial.direction.z();
+	if (!(paraxial.weight > 0 && std::abs(x) < 1e-9))
+		fail("thick singlet paraxial focus");
 }
 
 void testTriplet()
@@ -1955,6 +1990,7 @@ int ShaderUnitTest::run()
 	testGgxRoughness();
 	testDrySand();
 	testTriplet();
+	testThickSinglet();
 	testGgxAlbedo();
 	testCurvature();
 	testMeshCurvature();

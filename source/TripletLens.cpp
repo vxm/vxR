@@ -151,15 +151,20 @@ TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, sca
 	{
 		const auto q = p-v3s(0,0,s.z);
 		const scalar k = s.curvature;
-		// k |q+t d|^2 = 2 (q.z + t d.z). Rationalize the vertex-side
-		// root so the long-radius surfaces retain their small sag.
+		// k |q+t d|^2 = 2 (q.z + t d.z). The incident-facing root
+		// is (b - sqrt(det))/k. Rationalize it for long radii and
+		// planes. In thick glass the ray can start behind the centre
+		// of a negative-radius face, where b < 0 and the direct form
+		// avoids cancellation instead.
 		const scalar b = dir.z()-k*q.dot(dir), c = k*q.dot(q)-2*q.z();
 		const scalar det = b*b-k*c;
-		if (!(b > 0 && det > 0)) return {};
-		const scalar t = c/(b+std::sqrt(det));
-		if (!(t >= 0)) return {};
+		if (!(det > 0) || !std::isfinite(det) || (k == 0 && b <= 0)) return {};
+		const scalar root = std::sqrt(det);
+		const scalar t = b >= 0 ? c/(b+root) : (b-root)/k;
+		if (!(t >= 0) || !std::isfinite(t)) return {};
 		p = p+dir*t;
-		if (p.x()*p.x()+p.y()*p.y() > s.clearRadius*s.clearRadius) return {};
+		// Only the cap containing the prescribed vertex is physical.
+		if (!(1-k*(p.z()-s.z) > 0 && p.x()*p.x()+p.y()*p.y() <= s.clearRadius*s.clearRadius)) return {};
 		const auto normal = (v3s::constZ-(p-v3s(0,0,s.z))*k).unit();
 		const scalar ci = std::min(1., normal.dot(dir)), eta = n/s.index;
 		if (!(ci > 0)) return {};
