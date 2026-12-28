@@ -445,15 +445,12 @@ The [triplet scene](scenes/garden_glass/quartz-triplet.vx) selects `lensModel = 
 
 Focus moves the film plane using the paraxial matrix. Individual samples follow Snell refraction and Fresnel transmission through six spherical faces. The sensor integrates projected solid angle with a cosine-to-the-fourth factor. A ray stopped by the barrel or total internal reflection contributes zero and stays in the sample count. Stats report `lens_blocked`. At fixed gain, halving the diameter quarters the on-axis pupil weight. The common RGB path omits dispersion, diffraction, coatings and ghost reflections. UV footprints use a paraxial approximation. Temporal reprojection currently needs an undistorted camera.
 
-To reproduce the smaller stop in the viewer, keep the seven blades straight and multiply gain by (3/2)². The asset paths below account for the generated scene's directory.
+The [camera study generator](tools/garden_optics.py) writes two variants beside the local renders. The smaller stop in the viewer keeps the seven blades straight and multiplies gain by (3/2)². The close portrait moves the camera and uses seven curved blades. Its 4.3 mm aperture and focus are chosen to show the grain texture across the rabbit's face. Treat this view as a separate composition.
 
 ~~~sh
-mkdir -p images/garden_paths
-sed -e 's/stopDiameterMM = 3$/stopDiameterMM = 2/' \
-    -e 's/sensorGain = 423\.35$/sensorGain = 952.5375/' \
-    -e 's|filePath = "\([^/"]*\.ply\)"|filePath = "../../scenes/garden_glass/\1"|' \
-    scenes/garden_glass/quartz-triplet.vx > images/garden_paths/triplet-2mm.vx
+python3 -B tools/garden_optics.py
 ./build/vxR -r -scene images/garden_paths/triplet-2mm.vx --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --out garden_paths/triplet-2mm-4k.png --stats-out images/garden_paths/triplet-2mm-4k.json
+./build/vxR -r -scene images/garden_paths/portrait-quartz.vx --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --out garden_paths/quartz-portrait-4k.png --stats-out images/garden_paths/quartz-portrait-4k.json
 ~~~
 
 ### Aperture calibration

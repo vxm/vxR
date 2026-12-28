@@ -1,0 +1,36 @@
+"""Generate the compensated 2 mm Garden and close quartz portrait from one triplet scene."""
+import re
+
+from garden_tiger import ROOT, camera, set_camera
+
+
+def main():
+    folder = ROOT / "images/garden_paths"
+    folder.mkdir(parents=True, exist_ok=True)
+    scene = (ROOT / "scenes/garden_glass/quartz-triplet.vx").read_text()
+    # Both folders have the same depth. Only bare mesh filenames move.
+    scene = re.sub(r'filePath = "([^/"]+\.ply)"', r'filePath = "../../scenes/garden_glass/\1"', scene)
+    for setting in ("stopDiameterMM = 3\n", "sensorGain = 423.35\n"):
+        if scene.count(setting) != 1:
+            raise ValueError("Check camera settings before recalibrating the Garden stop")
+    small = scene.replace("stopDiameterMM = 3\n", "stopDiameterMM = 2\n")
+    small = small.replace("sensorGain = 423.35\n", "sensorGain = 952.5375\n")
+    (folder / "triplet-2mm.vx").write_text(small)
+
+    # Gain is sensor distance squared divided by curved pupil area
+    # and the product of all six axial Fresnel transmission factors.
+    pose = camera((-1.05, 2.27, -5.03), (-.10, .71, -.14), 2.58, .016, focus=4.63)
+    pose = pose.replace("    thinLens = 1", """    lensModel = "triplet"
+    lensMmPerUnit = 85
+    sensorWidthMM = 43
+    stopDiameterMM = 4.3
+    apertureBlades = 7
+    bladeRotation = 12
+    bladeCurvature = 0.8
+    sensorGain = 215.040326995""")
+    portrait = set_camera(scene, pose).replace("    numThreads = -1", "    numThreads = 2")
+    (folder / "portrait-quartz.vx").write_text(portrait)
+
+
+if __name__ == "__main__":
+    main()
