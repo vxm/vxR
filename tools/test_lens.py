@@ -43,15 +43,16 @@ def main():
     results = {}
     runs = (("triplet", 46.22, 423.35), ("garden-44", 46.226135742, 501.578591615))
     if args.iris:
-        runs = (("rear", 46.226135742, 449.544381898), ("internal", 46.226135742, 420.949423477))
+        runs = (("rear", 46.226135742, 449.544381898), ("internal", 46.226135742, 420.949423477),
+                ("garden-44i", 46.219306558, 523.571688091))
     for name, width, gain in runs:
         stem = root / (name+"-focus-4k")
         if not args.measure_only:
-            lens = Path("data/lenses", ("garden-44" if args.iris else name)+".lens").resolve()
+            lens = Path("data/lenses", ("garden-44" if name in ("rear", "internal") else name)+".lens").resolve()
             view = scene(lens, width, gain)
             if args.iris:
                 stop = "bladeCurvature = 0.8\n    "
-                if name == "internal":
+                if name in ("internal", "garden-44i"):
                     stop += "stopZMM = 5.54\n    "
                 view = view.replace("stopDiameterMM =", stop+"stopDiameterMM =")
                 assert "bladeCurvature" in view

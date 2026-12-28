@@ -750,6 +750,52 @@ void testInternalStop()
 	}
 }
 
+// A point on the film defines a reverse bundle on the plane of focus.
+// Measure its geometric radius independently of pixel phase or target size.
+void testGardenBundle()
+{
+	constexpr scalar focus = 10.1883757292;
+	TripletLens::Settings settings;
+	settings.stopZ = 5.54;
+	settings.rotation = 12;
+	settings.bladeCurvature = .8;
+	settings.lensFile = std::string(VXR_SOURCE_DIR) + "/data/lenses/garden-44.lens";
+	settings.sensorWidth = 46.226135742;
+	const TripletLens original(settings, focus);
+	settings.lensFile = std::string(VXR_SOURCE_DIR) + "/data/lenses/garden-44i.lens";
+	settings.sensorWidth = 46.219306558;
+	const TripletLens tuned(settings, focus);
+	auto radius = [](const TripletLens &lens, scalar fx, scalar fy) {
+		const scalar z = focus * lens.mmPerUnit();
+		const scalar scale = 3840* lens.fieldScale() / (z*lens.sensorWidth());
+		CompensatedSum sum, x, y, rr;
+		constexpr unsigned count = 32768;
+		for (unsigned i = 0; i < count; ++i)
+		{
+			const auto ray = lens.trace(-fx*lens.fieldScale(), -fy*lens.fieldScale(),
+				std::fmod((i+.5)*.61803398874989485, 1.), (i+.5)/count);
+			if (!ray.weight) continue;
+			const auto hit = ray.origin + ray.direction*((z-ray.origin.z())/ray.direction.z());
+			const scalar dx = (hit.x()-fx*z)*scale, dy = (hit.y()-fy*z)*scale;
+			sum.add(ray.weight);
+			x.add(dx*ray.weight);
+			y.add(dy*ray.weight);
+			rr.add((dx*dx+dy*dy)*ray.weight);
+		}
+		const scalar w = sum.value();
+		return std::sqrt(rr.value()/w-(x.value()*x.value()+y.value()*y.value())/(w*w));
+	};
+	for (const auto &field : {v3s(0,0,0), v3s(.195,0,0), v3s(.39,0,0), v3s(.46,.25,0)})
+	{
+		const scalar a = radius(original, field.x(), field.y());
+		const scalar b = radius(tuned, field.x(), field.y());
+		std::cout << "  Reverse bundle (" << field.x() << ", " << field.y() << ") RMS px "
+				  << a << " -> " << b << '\n';
+		if (!(b < (field.x() == 0 ? .05 : a)))
+			fail("Garden 44i internal iris focus or field correction");
+	}
+}
+
 void testThickSinglet()
 {
 	TripletLens::Settings settings;
@@ -2048,6 +2094,7 @@ int ShaderUnitTest::run()
 	testTriplet();
 	testThickSinglet();
 	testInternalStop();
+	testGardenBundle();
 	testGgxAlbedo();
 	testCurvature();
 	testMeshCurvature();

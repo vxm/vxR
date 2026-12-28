@@ -41,6 +41,11 @@ def main():
         "stopDiameterMM = 3\n", "stopDiameterMM = 3\n    stopZMM = 5.54\n")
     (folder / "garden-44-rear.vx").write_text(rear)
     (folder / "garden-44-iris.vx").write_text(iris)
+    # Retuned spherical faces and air gaps. Compensate the first-order
+    # magnification and the sensor-to-pupil mapping for the new prescription.
+    tuned = iris.replace("garden-44.lens", "garden-44i.lens").replace(
+        "46.226135742", "46.219306558").replace("420.949423477", "523.571688091")
+    (folder / "garden-44i.vx").write_text(tuned)
 
     # Gain is sensor distance squared divided by curved pupil area
     # and the product of all six axial Fresnel transmission factors.

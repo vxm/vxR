@@ -67,6 +67,18 @@ The [constant radiance test](source/ShaderUnitTest.cpp) uses 131,072 determinist
 
 The largest relative flux difference at these positions is 0.134%. These finite numerical comparisons also show real falloff toward the corner. The test repeats with straight blades, a circular stop and a second focus distance. Acceptance alone does not measure speed, variance or physical transmission.
 
+**4K internal iris study.** Moving the 3 mm curved stop inside the original four-element design increased off-axis blur. [Garden 44i](data/lenses/garden-44i.lens) uses different radii and spacings at the same glass indices. The five targets occupy the same plane as the earlier focus study. All three shots use full-pixel sampling, 2,048 samples per pixel in the target strip, seven blades with curvature 0.8 and first-order compensation for exposure and framing.
+
+| Configuration | Left | Mid-left | Centre | Mid-right | Right |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Garden 44 rear | 0.857 | 0.720 | 0.707 | 0.721 | 0.853 |
+| Garden 44 internal | 0.953 | 0.772 | 0.707 | 0.766 | 0.940 |
+| Garden 44i internal | 0.781 | 0.714 | 0.707 | 0.715 | 0.782 |
+
+Mean outer RMS radius fell 17.4% from the original internal iris and 8.6% from the rear stop. The outer centroids moved about four pixels inward. These values include pixel phase, finite source size and Monte Carlo uncertainty. Central integrated luminance differed by up to 3.4% relative to the rear stop.
+
+An independent reverse-ray check traces 32,768 samples from each film point and measures the weighted RMS footprint on the focus plane in equivalent pixels. This removes the target size and sensor pixel phase. For the two internal-iris designs the footprint at field slopes (0.39, 0) fell from 0.654 to 0.405 pixels and at (0.46, 0.25) from 1.919 to 0.135 pixels. The axial values were 0.00606 and 0.00609 pixels. These are geometric optics predictions before diffraction.
+
 **Still to do**
 
 1. Compare a centred doublet and a measured photographic lens. Check pupil positions, focal length, focus distance and field of view against independent measurements.

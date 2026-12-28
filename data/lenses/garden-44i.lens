@@ -1,0 +1,11 @@
+# Garden 44i. Four spherical elements for a stop at Z = 5.54 mm.
+# Original geometric RGB design. Dimensions in mm, ordered film to subject.
+# Vertex Z       Signed radius    Index after face     Clear diameter
+  0.000000000     12.100753888     1.80                 11.60
+  1.448128979     31.287980809     1.00                 11.60
+  3.007205843    -33.432066919     1.69                 12.70
+  3.958356028     14.987713117     1.00                 12.70
+  6.037547867   -127.998939297     1.80                 18.00
+  8.434846065    -19.476566752     1.00                 18.00
+ 10.448918028     23.938685500     1.52                 20.60
+ 15.998810582     29.722701440     1.00                 20.60
