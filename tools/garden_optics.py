@@ -19,6 +19,17 @@ def main():
     box = small.replace('type = "vxCamera"\n', 'type = "vxCamera"\n    pixelFilter = "box"\n')
     (folder / "triplet-2mm-box.vx").write_text(box)
 
+    # Hold paraxial framing and axial throughput at the Garden focus.
+    # The four-element system transmits less light at the same stop.
+    def four(view, gain):
+        return (view.replace('lensModel = "triplet"', 'lensModel = "spherical"\n'
+                              '    lensFile = "../../data/lenses/garden-44.lens"')
+                .replace("sensorWidthMM = 46.22", "sensorWidthMM = 46.226135742")
+                .replace(f"sensorGain = {gain[0]}", f"sensorGain = {gain[1]}"))
+
+    (folder / "garden-44.vx").write_text(four(scene, (423.35, 501.578591615)))
+    (folder / "garden-44-box.vx").write_text(four(box, (952.5375, 1128.551831133)))
+
     # Gain is sensor distance squared divided by curved pupil area
     # and the product of all six axial Fresnel transmission factors.
     pose = camera((-1.05, 2.27, -5.03), (-.10, .71, -.14), 2.58, .016, focus=4.63)

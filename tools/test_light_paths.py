@@ -83,6 +83,29 @@ with tempfile.TemporaryDirectory() as tmp:
     np.testing.assert_array_equal(boxed, run(root, box, "box_mt", workers=2, paths=False))
     legacy = curved.replace('type = "vxCamera"', 'type = "vxCamera"\n    pixelFilter = "legacy"')
     np.testing.assert_array_equal(rounded, run(root, legacy, "legacy", workers=1, paths=False))
+    # A file-backed physical lens must reproduce the original rays, even
+    # with curved blades, vignetting, pixel jitter and multiple workers.
+    lens = root / "objective.lens"
+    lens.write_text(Path("data/lenses/triplet.lens").read_text())
+    external = box.replace('lensModel = "triplet"', 'lensModel = "spherical"\n'
+                           '    lensFile = "objective.lens"')
+    np.testing.assert_array_equal(boxed, run(root, external, "external", workers=2, paths=False))
+    lens.write_text(Path("data/lenses/garden-44.lens").read_text())
+    garden, _ = run(root, external, "four", workers=1)
+    assert garden.any() and np.count_nonzero(garden != boxed) > 100
+    np.testing.assert_array_equal(garden, run(root, external, "four_mt", workers=2, paths=False))
+    # Plano-convex element with a planar exit and a rear air gap.
+    lens.write_text("1 27 1.53 14\n4 0 1 14\n")
+    assert run(root, external, "plano", paths=False).any()
+    for invalid in ("", "0 20 1.5 14\n", "0 20 1.5 14\n3 -20 1.5 14\n",
+                    "0 6 1.5 14\n3 -20 1 14\n", "0 20 1.5 14\n1 -20 1 14\n",
+                    "0 -20 1.5 14\n4 -20 1 14\n", "0 20 1.5 14 extra\n4 -20 1 14\n",
+                    "0 20 nan 14\n4 -20 1 14\n"):
+        lens.write_text(invalid)
+        result = subprocess.run([BIN, "-r", "-scene", root/"four.vx", "--threads", "1", "--quiet",
+                                 "--res", "8x8", "--samples", "1", "--out", root/"invalid.png"],
+                                capture_output=True, text=True)
+        assert result.returncode == 1 and "objective.lens" in result.stdout+result.stderr
     circular = optical.replace("apertureBlades = 7", "apertureBlades = 0")
     np.testing.assert_array_equal(run(root, circular, "circle", paths=False),
                                   run(root, curved.replace("bladeCurvature = 0.8", "bladeCurvature = 1"),

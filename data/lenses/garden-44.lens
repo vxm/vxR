@@ -1,0 +1,11 @@
+# Garden 44.54 mm, four air-spaced elements. Original RGB design for vxR.
+# Distances in mm. Z increases from the rear stop towards the subject.
+# Vertex Z       Signed radius    Index after face     Clear diameter
+ 0.000000000     19.668689668     1.80                 11.60
+ 2.651366554    -47.519908806     1.00                 11.60
+ 3.822119840    -17.711763566     1.69                 12.70
+ 4.582118389     23.126212339     1.00                 12.70
+ 7.502940678    -22.371534283     1.80                 18.00
+ 9.631067809    -13.411181981     1.00                 18.00
+12.954532852     55.691784610     1.52                 20.60
+13.794414288     79.404139789     1.00                 20.60

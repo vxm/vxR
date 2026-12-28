@@ -436,9 +436,19 @@ void Scene::buildCameras()
 		}
 		if (const auto *model = node->attribute("lensModel"))
 		{
-			if (model->valueType != ValueType::kString || model->asString() != "triplet")
+			if (model->valueType != ValueType::kString ||
+				(model->asString() != "triplet" && model->asString() != "spherical"))
 				throw std::invalid_argument("Unknown camera lensModel");
 			TripletLens::Settings lens;
+			if (model->asString() == "spherical")
+			{
+				const auto *file = node->attribute("lensFile");
+				if (!file || file->valueType != ValueType::kString || file->asString().empty())
+					throw std::invalid_argument("Spherical camera requires a lensFile");
+				lens.lensFile = FileUtils::resolve(file->asString());
+			}
+			else if (node->attribute("lensFile"))
+				throw std::invalid_argument("Use lensModel \"spherical\" with a lensFile");
 			auto read = [&](const char *key, scalar fallback) {
 				const auto *a = node->attribute(key);
 				if (!a) return fallback;
@@ -458,6 +468,8 @@ void Scene::buildCameras()
 			lens.blades = static_cast<unsigned>(blades);
 			m_camera->setTriplet(lens);
 		}
+		else if (node->attribute("lensFile"))
+			throw std::invalid_argument("Missing lensModel for lensFile");
 		node->bind(m_camera);
 	}
 }

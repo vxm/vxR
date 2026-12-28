@@ -170,6 +170,7 @@ Status::code RenderProcess::execute()
 	std::atomic<std::size_t> next{0};
 	auto work = [&](unsigned worker) {
 		Sampler sampler(m_samples);
+		auto lastReport = std::chrono::steady_clock::now();
 		for (;;)
 		{
 			const auto index = next.fetch_add(span, std::memory_order_relaxed);
@@ -179,6 +180,16 @@ Status::code RenderProcess::execute()
 			const auto length = std::min(span, count - begin);
 			renderSpan(begin, begin + length, *camera, sampler);
 			m_completedPixels.fetch_add(length, std::memory_order_relaxed);
+			// A one-worker render runs inline, without the future wait loop.
+			if (workers == 1)
+			{
+				const auto now = std::chrono::steady_clock::now();
+				if (now-lastReport >= std::chrono::seconds(1))
+				{
+					std::cout << "\t\tRender progress " << progress() << "%\n" << std::flush;
+					lastReport = now;
+				}
+			}
 		}
 		if (PerfStats::enabled())
 			PerfStats::flushThread(worker);

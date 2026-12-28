@@ -808,6 +808,9 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 
 	if (checkpoint)
 	{
+		for (const auto &camera : sceneParser->getNodesByType("vxCamera"))
+			if (const auto *file = camera->attribute("lensFile"); file && file->valueType == ValueType::kString)
+				checkpoint->assetDependency(FileUtils::resolve(file->asString()), "lens");
 		bool textured = false;
 		for (const auto &shader : sceneParser->getNodesByType("vxShader"))
 			for (const auto &[key,value] : shader->attributes())

@@ -10,16 +10,17 @@ import numpy as np
 from check_mesh_emission import node
 
 
-def lights():
-    # Five 64-sided disks face +Y at 1,700 mm from the rear vertex.
+def lights(distance=20, spacing=3.2, radius=.036):
+    # Five 64-sided disks face +Y. Camera Y is 6 in both lens tests.
     vertices, faces = [], []
     count = 64
-    for x in (-6.4, -3.2, 0, 3.2, 6.4):
+    y = 6-distance
+    for x in (-2*spacing, -spacing, 0, spacing, 2*spacing):
         first = len(vertices)
-        vertices.append(f"{x} -14 0")
+        vertices.append(f"{x} {y} 0")
         for i in range(count):
             a = math.tau*i/count
-            vertices.append(f"{x+.036*math.cos(a)} -14 {.036*math.sin(a)}")
+            vertices.append(f"{x+radius*math.cos(a)} {y} {radius*math.sin(a)}")
             faces.append(f"3 {first} {first+1+(i+1)%count} {first+1+i}")
     return "\n".join(["ply", "format ascii 1.0", f"element vertex {len(vertices)}",
                       "property double x", "property double y", "property double z",
@@ -44,15 +45,16 @@ def scene(curvature):
                          transform="[1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1]")
 
 
-def measure(stem, samples):
+def measure(stem, samples, half_height=128):
     stats = json.loads(stem.with_suffix(".json").read_text())
     assert stats["checks"]["all_ok"] and not stats["build"]["fast_math"]
-    assert stats["config"]["detail"] == dict(x=0, y=952, width=3840, height=256, samples=samples)
+    lo, hi = 1080-half_height, 1080+half_height
+    assert stats["config"]["detail"] == dict(x=0, y=lo, width=3840, height=hi-lo, samples=samples)
     image = np.load(stem.with_suffix(".npy"), mmap_mode="r")
     assert image.dtype == np.float64 and image.shape == (2160, 3840, 3)
     # Check that the higher-sample strip covers every light.
-    assert not image[:952].any() and not image[1208:].any()
-    strip = image[952:1208] @ [.2126, .7152, .0722]
+    assert not image[:lo].any() and not image[hi:].any()
+    strip = image[lo:hi] @ [.2126, .7152, .0722]
     assert np.isfinite(strip).all() and strip.min() == 0
     values = []
     for start in range(0, 3840, 768):
@@ -66,7 +68,8 @@ def measure(stem, samples):
         radius = np.hypot(x-cx, y-cy)
         order = radius.argsort()
         r80 = radius[order[np.searchsorted(np.cumsum(weight[order]), .8*energy)]]
-        values.append(dict(x=start+cx, y=952+cy, sum_y=energy, diameter80_px=2*r80))
+        rms = math.sqrt((radius**2)@weight/energy)
+        values.append(dict(x=start+cx, y=lo+cy, sum_y=energy, diameter80_px=2*r80, rms_radius_px=rms))
     return values
 
 

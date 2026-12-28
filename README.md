@@ -454,6 +454,31 @@ python3 -B tools/garden_optics.py
 ./build/vxR -r -scene images/garden_paths/portrait-quartz.vx --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --out garden_paths/quartz-portrait-4k.png --stats-out images/garden_paths/quartz-portrait-4k.json
 ~~~
 
+### Spherical lens files
+
+Set `lensModel = "spherical"` and `lensFile = "objective.lens"` on a camera to trace a user-supplied prescription. The path is relative to the scene. The [original triplet](data/lenses/triplet.lens) is equivalent to `lensModel = "triplet"`. [Garden 44](data/lenses/garden-44.lens) adds a fourth element to reduce the spread of off-axis rays. Both are original designs with constant RGB indices. Neither is a measured commercial lens.
+
+The file lists one surface per line in order from film to subject. Blank lines and comments starting with `#` are allowed. Four space-separated numbers describe each surface.
+
+| Column | Meaning |
+| --- | --- |
+| Vertex Z | Absolute position along the optical axis in millimetres, starting at or beyond the rear stop at zero |
+| Signed radius | Millimetres, positive for a centre toward the subject, negative toward the sensor, zero for a plane |
+| Refractive index | Medium immediately after the surface, starting in air and returning to 1 at the end |
+| Clear diameter | Full usable diameter of the surface in millimetres |
+
+Vertices must advance and adjacent surfaces must stay apart over their common aperture. A curved face must have an absolute radius larger than its clear semidiameter. Keep the first surface ahead of the stop, allowing contact at the vertex. The renderer checks focus and rejects rays that miss an opening or undergo total internal reflection. A queued render depends on the contents of its lens file.
+
+Compare each four-element view in the [viewer](scenes/garden/paths.html) with its matching triplet. Both 3 mm images use legacy pixel sampling. The 2 mm pair use the [box filter](#pixel-sampling). Each comparison holds the 7-blade rear stop, focus, camera pose, light, materials and 192-sample budget fixed. The four-element camera uses a 46.2261 mm gate to match paraxial framing. The gain compensates for the difference in sensor distance and normal-incidence transmission. That transmission falls from 68.94% to 56.91% with the additional interfaces and higher indices. Compare off-axis falloff at matched central exposure. The model omits coatings.
+
+~~~sh
+python3 -B tools/garden_optics.py
+./build/vxR --queue queues/garden_optics.queue --res 3840x2160 --samples 192 --seed 271828 --threads 1 --accel bvh --split-glass --light-paths --resume
+python3 -B tools/test_lens.py
+~~~
+
+The [focus test](tools/test_lens.py) images five luminous disks at the Garden focus distance. Both lenses use the same 3 mm aperture and full-pixel sampling. The 0.34 mm disks are finite, so their size and pixel integration both contribute to the measured spread. `images/optics/focus.json` records centroid, luminance sum, RMS radius and diameter enclosing 80% of the light. Recheck the original raw files with `--measure-only`.
+
 ### Aperture calibration
 
 Each curved blade follows a circular arc between consecutive vertices. Samples stretch radially from a uniform polygon onto this opening. Their area weights include the square of the local stretch. Rounding the blades increases the opening at fixed vertex diameter. Keep the gain constant to measure that difference.

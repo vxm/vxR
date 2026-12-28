@@ -3,30 +3,75 @@
 #include "MathUtils.h"
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <locale>
+#include <sstream>
 #include <stdexcept>
 
 namespace vxCore
 {
-namespace
+std::vector<TripletLens::Surface> TripletLens::readSurfaces(const std::string &file)
 {
-// Positive radius means the centre is towards the subject. Each row gives
-// the axial vertex, curvature and index of the medium after transmission.
-struct Surface { scalar z, curvature, index; };
-constexpr Surface prescription[] = {
-	{0, 1/14.02, 1.55}, {3, 1/368.45, 1}, {5, -1/34.56, 1.79},
-	{6.3, 1/20.57, 1}, {8.3, 1/80.39, 1.60}, {11.3, -1/17.74, 1}
-};
-constexpr scalar clearRadius = 7.8;
+	if (file.empty())
+		return {{0, 1/14.02, 1.55, 7.8}, {3, 1/368.45, 1, 7.8}, {5, -1/34.56, 1.79, 7.8},
+				{6.3, 1/20.57, 1, 7.8}, {8.3, 1/80.39, 1.60, 7.8}, {11.3, -1/17.74, 1, 7.8}};
+
+	std::ifstream in(file);
+	if (!in) throw std::invalid_argument("Cannot open lens file " + file);
+	std::vector<Surface> surfaces;
+	std::string line;
+	unsigned number = 0;
+	auto invalid = [&](const char *reason) {
+		throw std::invalid_argument(file + ":" + std::to_string(number) + ": " + reason);
+	};
+	// Sag relative to the vertex, avoiding cancellation for near-flat faces.
+	const auto sag = [](const Surface &s, scalar radius) {
+		const scalar x = s.curvature*radius;
+		return x*radius/(1+std::sqrt(1-x*x));
+	};
+	while (std::getline(in, line))
+	{
+		++number;
+		std::istringstream row(line.substr(0, line.find('#')));
+		row.imbue(std::locale::classic());
+		if ((row >> std::ws).eof()) continue;
+		scalar z, radius, index, diameter;
+		if (!(row >> z >> radius >> index >> diameter) || !(row >> std::ws).eof())
+			invalid("expected vertex Z, signed radius, index after surface and clear diameter");
+		if (!(std::isfinite(z) && z >= 0 && std::isfinite(radius) && std::isfinite(index) &&
+			  index >= 1 && std::isfinite(diameter) && diameter > 0 &&
+			  (radius == 0 || std::abs(radius) > diameter/2)))
+			invalid("invalid spherical surface");
+		const Surface next{z, radius == 0 ? 0 : 1/radius, index, diameter/2};
+		if (surfaces.empty())
+		{
+			if (z+sag(next,next.clearRadius) < 0) invalid("surface crosses the rear stop");
+		}
+		else
+		{
+			// Two coaxial spherical caps have a monotonic separation over
+			// their common pupil. Check the axis and outermost shared radius.
+			const auto &prev = surfaces.back();
+			const scalar r = std::min(prev.clearRadius, next.clearRadius);
+			if (!(z > prev.z && z+sag(next,r) > prev.z+sag(prev,r)))
+				invalid("lens surfaces touch or intersect");
+		}
+		surfaces.push_back(next);
+	}
+	if (in.bad() || surfaces.size() < 2 || surfaces.back().index != 1)
+		invalid("expected at least two surfaces ending in air");
+	return surfaces;
 }
 
-TripletLens::TripletLens(const Settings &s, scalar focusDistance) : m_settings(s)
+TripletLens::TripletLens(const Settings &s, scalar focusDistance) :
+	m_settings(s), m_surfaces(readSurfaces(s.lensFile))
 {
 	auto positive = [](scalar x) { return std::isfinite(x) && x > 0; };
 	if (!positive(s.mmPerUnit) || !positive(s.sensorWidth) || !positive(s.stopDiameter) ||
-		s.stopDiameter > 2*clearRadius || !positive(s.exposure) || !std::isfinite(s.rotation) ||
+		s.stopDiameter > 2*m_surfaces.front().clearRadius || !positive(s.exposure) || !std::isfinite(s.rotation) ||
 		!(s.bladeCurvature >= 0 && s.bladeCurvature <= 1) ||
 		(s.blades && (s.blades < 3 || s.blades > 64)))
-		throw std::invalid_argument("Invalid triplet dimensions, aperture or exposure");
+		throw std::invalid_argument("Invalid lens dimensions, aperture or exposure");
 	if (s.bladeCurvature == 1) m_settings.blades = 0;
 	const auto blades = m_settings.blades;
 	const scalar r = s.stopDiameter/2;
@@ -50,7 +95,7 @@ void TripletLens::refocus(scalar focusDistance)
 	// not depend on pupil position, i.e. A + B/sensorDistance = 0.
 	const scalar focus = focusDistance*m_settings.mmPerUnit;
 	scalar a = 1, b = 0, c = 0, d = 1, n = 1, z = 0;
-	for (const auto &s : prescription)
+	for (const auto &s : m_surfaces)
 	{
 		const scalar shift = (s.z-z)/n;
 		a += shift*c;
@@ -64,8 +109,9 @@ void TripletLens::refocus(scalar focusDistance)
 	a += (focus-z)*c;
 	b += (focus-z)*d;
 	const scalar distance = -b/a;
-	if (!(focus > z && a < 0 && distance > 0 && std::isfinite(distance)))
-		throw std::invalid_argument("Triplet cannot focus at this distance");
+	if (!(focus > z && a < 0 && c < 0 && distance > 0 && std::isfinite(distance) &&
+		  std::isfinite(-1/c) && std::isfinite(-focus/a)))
+		throw std::invalid_argument("Lens cannot focus at this distance");
 	m_distance = distance;
 	m_efl = -1/c;
 	m_fieldScale = -focus/a;
@@ -101,7 +147,7 @@ TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, sca
 	const scalar cos2 = dir.z()*dir.z();
 	scalar weight = m_settings.exposure*stop.inversePdf*cos2*cos2/(m_distance*m_distance);
 	scalar n = 1;
-	for (const auto &s : prescription)
+	for (const auto &s : m_surfaces)
 	{
 		const auto q = p-v3s(0,0,s.z);
 		const scalar k = s.curvature;
@@ -113,7 +159,7 @@ TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, sca
 		const scalar t = c/(b+std::sqrt(det));
 		if (!(t >= 0)) return {};
 		p = p+dir*t;
-		if (p.x()*p.x()+p.y()*p.y() > clearRadius*clearRadius) return {};
+		if (p.x()*p.x()+p.y()*p.y() > s.clearRadius*s.clearRadius) return {};
 		const auto normal = (v3s::constZ-(p-v3s(0,0,s.z))*k).unit();
 		const scalar ci = std::min(1., normal.dot(dir)), eta = n/s.index;
 		if (!(ci > 0)) return {};

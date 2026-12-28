@@ -1,0 +1,8 @@
+# Original vxR 44.56 mm triplet. Each row is read from film to subject.
+# Vertex Z (mm)   Signed radius (mm)    Index after face    Clear diameter (mm)
+ 0.0                14.02               1.55                15.6
+ 3.0               368.45               1.00                15.6
+ 5.0               -34.56               1.79                15.6
+ 6.3                20.57               1.00                15.6
+ 8.3                80.39               1.60                15.6
+11.3               -17.74               1.00                15.6

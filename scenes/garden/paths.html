@@ -20,7 +20,7 @@ small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;g
 @media(max-width:650px){body{padding:.75rem}select{max-width:78vw}section{gap:.45rem}}
 </style>
 <header><h1>Inside the Garden crystal</h1><small>vxR &nbsp; / &nbsp; 3840 × 2160</small></header>
-<p>One Pretoria Gardens sky. Drag across the image to compare. Choose the sand studies to compare the thin lens and two triplet apertures.</p>
+<p>One Pretoria Gardens sky. Drag across the image to compare. For the lens study, pair the triplet with the four-element lens at the same stop.</p>
 <header>
  <label>Left <select id="a"></select></label>
  <label>View <select id="view">
@@ -40,12 +40,12 @@ small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;g
 <footer><nav id="filesA"></nav><nav id="filesB"></nav></footer>
 <p>Combined and Separated use identical 192-sample raw images. The crystal study uses 512 samples per pixel across the Garden and 4,096 in the crystal window. The independent 2,048-sample reference is unfiltered and still contains noise.</p>
 <section>
- <label>RGB64 layers <select id="source"><option value="1">Separated</option><option value="2" disabled>Crystal study</option><option value="4" disabled>Sand · thin lens</option><option value="5" disabled>Sand · triplet 3 mm</option><option value="6" disabled>Sand · triplet 2 mm</option><option value="7" disabled>Sand · 2 mm box</option></select></label>
+ <label>RGB64 layers <select id="source"></select></label>
  <select id="layer" aria-label="Light path"></select><a download id="save">Download NPY</a>
  <a hidden id="metrics" href="../../images/garden_paths/metrics.json">Measurements</a>
 </section>
 <p>The engraving pass isolates light reflected by microscopic gaps. The reconstructed array includes filtering. The triplet changes projection slightly at the edges. The 2 mm stop uses 2.25 times the 3 mm sensor gain to compensate for the smaller opening.</p>
-<p>The two 2 mm views differ only in sensor sampling. Box integrates the full pixel, moving its sampling centre slightly. Look at the grains, stepped tiger edges and bright sites in the glass.</p>
+<p>The two 2 mm triplet views differ only in sensor sampling. Box integrates the full pixel, moving its sampling centre slightly. Compare the two 3 mm lenses for edge detail on the tiger and raven. The four-element lens compensates for its lower transmission with higher gain.</p>
 <details id="portrait" hidden>
  <summary>Quartz portrait · closer camera, seven curved blades</summary>
  <p>This is a separate composition with a 4.3 mm stop.</p>
@@ -62,7 +62,9 @@ const frames=[
  ['Sand · thin lens · 192',dir+'sand-4k'],
  ['Sand · triplet 3 mm · 192',dir+'triplet-4k'],
  ['Sand · triplet 2 mm · 192',dir+'triplet-2mm-4k'],
- ['Sand · 2 mm box · 192',dir+'triplet-2mm-box-4k']
+ ['Sand · triplet 2 mm box · 192',dir+'triplet-2mm-box-4k'],
+ ['Sand · four elements 3 mm · 192',dir+'garden-44-4k'],
+ ['Sand · four elements 2 mm box · 192',dir+'garden-44-box-4k']
 ];
 const windows={glass:[2500,1300,1160],face:[2440,1204,460],base:[2500,1420,595],
  native:[2500,1290,0],frame:[1920,1080,3840],tiger:[766,1550,1430],wax:[1940,960,1600],
@@ -99,6 +101,11 @@ el('onlyA').onclick=()=>split(100);el('onlyB').onclick=()=>split(0);el('half').o
 el('view').onchange=resize;window.addEventListener('resize',resize);
 const sides=[['a','left','filesA',0],['b','right','filesB',1]];
 const ready=new Set();
+frames.forEach(([label],i)=>{
+ if(i===0||i===3)return; // These two controls do not have layers.
+ const option=new Option(label,String(i));el('source').add(option);option.disabled=true;
+});
+el('source').value='1';
 for(const [id,im,links] of sides){
  frames.forEach(([label])=>{
   const option=new Option(label+' · pending');option.disabled=true;el(id).add(option);
@@ -119,7 +126,7 @@ async function checkFrames(){
    const option=el(id).options[i];option.disabled=false;option.text=label;
   }
  }));
- const available=[...ready.keys()].sort();
+ const available=[...ready.keys()].sort((a,b)=>a-b);
  for(const [id,img,links,index] of sides){
   if(el(img).hasAttribute('src')||!available.length)continue;
   el(id).selectedIndex=ready.has(index)?index:available[index%available.length];

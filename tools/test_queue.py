@@ -84,6 +84,22 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
     (state / "1.job").write_text("incomplete")
     assert run(*resume, "--seed", "43").count("Skipping completed") == 1
 
+    # A prescription change invalidates just its camera, even with an
+    # unchanged scene file and the same command line.
+    optical = root / "optical.vx"
+    optical.write_text(Path("scenes/fog_area.vx").read_text().replace(
+        'type = "vxCamera"', 'type = "vxCamera"\n    lensModel = "spherical"\n'
+        '    lensFile = "camera.lens"'))
+    lens = root / "camera.lens"
+    lens.write_text(Path("data/lenses/triplet.lens").read_text())
+    queue.write_text(first + f'\n"{optical}" --out "{root}/lens.png"\n')
+    run(*resume)
+    assert run(*resume).count("Skipping completed") == 2
+    original_lens = (root / "lens.npy").read_bytes()
+    lens.write_text(Path("data/lenses/garden-44.lens").read_text())
+    assert run(*resume).count("Skipping completed") == 1
+    assert original_lens != (root / "lens.npy").read_bytes()
+
     scene = root / "move.vx"
     scene.write_text(Path("scenes/ab_spheres.vx").read_text().replace(
         "end = 1.0", "end = 3\n    dollyStart = 0\n    dollyEnd = 0.2"))

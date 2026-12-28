@@ -1,11 +1,13 @@
 #pragma once
 
 #include "Vector.h"
+#include <string>
+#include <vector>
 
 namespace vxCore
 {
-// One fixed, air-spaced prescription, traced from film towards the subject.
-// Local coordinates are millimetres. The rear vertex and stop are at z = 0.
+// Spherical optics traced from film towards subject, with a built-in triplet.
+// Local coordinates are millimetres. The sampling stop is at z = 0.
 class TripletLens
 {
 public:
@@ -18,6 +20,7 @@ public:
 		scalar rotation = 0; // degrees
 		scalar bladeCurvature = 0; // circumradius / blade arc radius
 		scalar exposure = 423.35; // fixed sensor gain, independent of the stop
+		std::string lensFile; // empty selects the original triplet
 	};
 	struct StopSample
 	{
@@ -40,7 +43,10 @@ public:
 	scalar fieldScale() const { return m_fieldScale; }
 
 private:
+	struct Surface { scalar z, curvature, index, clearRadius; };
+	static std::vector<Surface> readSurfaces(const std::string &file);
 	Settings m_settings;
+	std::vector<Surface> m_surfaces;
 	scalar m_distance = 0, m_efl = 0, m_fieldScale = 0;
 	scalar m_area = 0, m_rotation = 0, m_sin2 = 0, m_arcOffset = 0;
 };

@@ -10,10 +10,10 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, checks on volume fields, maps and textured meshes | Mid-image recovery and tracking every external dependency, including HDRIs |
+| Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, checks on lens prescriptions, volume fields, maps and textured meshes | Mid-image recovery and tracking every external dependency, including HDRIs |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
-| Camera and transforms | Camera and mesh matrices, thin lens, [spherical triplet with straight or curved blades and barrel clipping](README.md#dry-quartz-and-a-physical-triplet), resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, [measured lens prescriptions, internal stops, dispersion and distorted reprojection](#physical-lenses-first) |
+| Camera and transforms | Camera and mesh matrices, thin lens, [spherical prescriptions](README.md#spherical-lens-files), curved aperture blades, barrel clipping, resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, [measured lens calibration, internal stops, dispersion and distorted reprojection](#physical-lenses-first) |
 | [Quartz sand](#dry-sand-and-quartz) | Seeded surface grains on the sculpted bunny, angular dielectric glints, tint, roughness and relief | Resolve grains at silhouettes, transport inside and between grains, filter distant sparkle and test it in motion |
 | [Geology](#geological-material-formation) | Stretched three-dimensional veins in a scattering solid, smooth dielectric gemstones and instanced amber | Fracture growth, mineral phases, inclusions, nested boundaries and held-out material histories |
 | Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation, [stratified mesh sampling and luminous solids](README.md#incandescent-garden), physical rectangular area lights, incandescent temperature, working spot lights | Full-resolution sky distribution, instanced emitters and direct mesh lighting in fog |
@@ -44,9 +44,20 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 **Aperture calibration.** The [five-light test](README.md#aperture-calibration) holds diameter and gain fixed. Two unfiltered 4K exposures used 2,048 samples per pixel around the lights. Changing the five blades from straight to curvature 0.8 increased geometric area by 24.50% and integrated linear luminance of the central highlight by 24.18%. Its 80% energy diameter grew from 96.94 to 108.54 pixels. The two outer highlights grew from about 102 to 114 pixels. The sources were finite disks. This checks the sampled opening and radiometric response of the model. Calibration against a physical lens remains open.
 
+**Interchangeable optics.** [Prescription files](README.md#spherical-lens-files) supply vertex positions, signed radii, indices and clear diameters. The ray tracer handles plane and spherical faces, including cemented interfaces. Tests check byte-equivalent raw pixels for the built-in and file-backed triplet, a plano-convex control, invalid prescriptions and queue invalidation. The [four-element design](data/lenses/garden-44.lens) was fitted by tracing bundles to two planes, with penalties for spread, field distortion, changes in magnification and insufficient clearance. It trades light transmission for better correction away from the centre.
+
+**4K focus measurement.** The [five disks](tools/test_lens.py) are 0.34 mm across at a distance of 866 mm, in the Garden focus plane. The same seven-blade 3 mm stop and full-pixel integration were used for both lenses. The cameras compensate for changes in paraxial magnification and central irradiance. The table gives RMS radii in pixels from a 2,048-sample strip across the five targets, without denoising.
+
+| Lens | Left | Mid-left | Centre | Mid-right | Right | Axial transmission before gain |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Triplet | 2.250 | 1.082 | 0.724 | 1.091 | 2.277 | 68.94% |
+| Garden 44 | 0.847 | 0.718 | 0.707 | 0.717 | 0.845 | 56.91% |
+
+The outer pair, about 80% of the way to the horizontal edges, had a 62.6% smaller mean RMS radius. Their centroids shifted inward by about five pixels. This measures geometric blur including the finite target and sensor pixels. It does not establish sharpness at every depth, physical diffraction limits or a photographic lens match.
+
 **Still to do**
 
-1. Generalize the prescription in millimetres to user-supplied radii, spacings, clear diameters, internal stops and glass indices. Compare a centred doublet and a measured photographic lens. Check pupil positions, focal length, focus distance and field of view against independent measurements.
+1. Move the sampling stop inside a prescription. Compare a centred doublet and a measured photographic lens. Check pupil positions, focal length, focus distance and field of view against independent measurements.
 2. Bound the visible pupil for internal stops, preserving the probability density and flux of an unrestricted reference. Compare a uniform sky at fixed gain across f-numbers. Separate sensor cosine falloff, optical vignetting and barrel clipping. Measure the error from the paraxial texture footprint at the edge of the field.
 3. Extend the [five-light aperture test](README.md#aperture-calibration) to corners, several focus distances, front and rear defocus and a focus sweep. Record blur diameter, lost energy, highlight shape, distortion and focus shift from spherical aberration. Repeat on the clock rim, engraved rabbit and out-of-focus bronze. Check a focus pull for changes in framing.
 4. Support reprojection through the distorted lens before enabling temporal denoising with this camera. Validate sharp and defocused targets independently. Keep the thin lens as a control.
