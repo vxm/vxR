@@ -10,6 +10,13 @@
 
 namespace vxCore
 {
+scalar TripletLens::Surface::sag(scalar radius) const
+{
+	// Height relative to the vertex, avoiding cancellation for near-flat faces.
+	const scalar x = curvature*radius;
+	return x*radius/(1+std::sqrt(1-x*x));
+}
+
 std::vector<TripletLens::Surface> TripletLens::readSurfaces(const std::string &file)
 {
 	if (file.empty())
@@ -23,11 +30,6 @@ std::vector<TripletLens::Surface> TripletLens::readSurfaces(const std::string &f
 	unsigned number = 0;
 	auto invalid = [&](const char *reason) {
 		throw std::invalid_argument(file + ":" + std::to_string(number) + ": " + reason);
-	};
-	// Sag relative to the vertex, avoiding cancellation for near-flat faces.
-	const auto sag = [](const Surface &s, scalar radius) {
-		const scalar x = s.curvature*radius;
-		return x*radius/(1+std::sqrt(1-x*x));
 	};
 	while (std::getline(in, line))
 	{
@@ -45,7 +47,7 @@ std::vector<TripletLens::Surface> TripletLens::readSurfaces(const std::string &f
 		const Surface next{z, radius == 0 ? 0 : 1/radius, index, diameter/2};
 		if (surfaces.empty())
 		{
-			if (z+sag(next,next.clearRadius) < 0) invalid("surface crosses the rear stop");
+			if (z+next.sag(next.clearRadius) < 0) invalid("surface crosses the rear stop");
 		}
 		else
 		{
@@ -53,7 +55,7 @@ std::vector<TripletLens::Surface> TripletLens::readSurfaces(const std::string &f
 			// their common pupil. Check the axis and outermost shared radius.
 			const auto &prev = surfaces.back();
 			const scalar r = std::min(prev.clearRadius, next.clearRadius);
-			if (!(z > prev.z && z+sag(next,r) > prev.z+sag(prev,r)))
+			if (!(z > prev.z && z+next.sag(r) > prev.z+prev.sag(r)))
 				invalid("lens surfaces touch or intersect");
 		}
 		surfaces.push_back(next);
@@ -68,18 +70,37 @@ TripletLens::TripletLens(const Settings &s, scalar focusDistance) :
 {
 	auto positive = [](scalar x) { return std::isfinite(x) && x > 0; };
 	if (!positive(s.mmPerUnit) || !positive(s.sensorWidth) || !positive(s.stopDiameter) ||
-		s.stopDiameter > 2*m_surfaces.front().clearRadius || !positive(s.exposure) || !std::isfinite(s.rotation) ||
+		(s.stopZ == 0 && s.stopDiameter > 2*m_surfaces.front().clearRadius) ||
+		!positive(s.exposure) || !std::isfinite(s.rotation) ||
 		!(s.bladeCurvature >= 0 && s.bladeCurvature <= 1) ||
 		(s.blades && (s.blades < 3 || s.blades > 64)))
 		throw std::invalid_argument("Invalid lens dimensions, aperture or exposure");
+	if (s.stopZ != 0)
+	{
+		// Include the full clear caps. A blade cannot intrude into the glass
+		// even if the on-axis spacing of the two vertices looks sufficient.
+		for (size_t i = 1; i < m_surfaces.size(); ++i)
+		{
+			const auto &left = m_surfaces[i-1], &right = m_surfaces[i];
+			if (left.index == 1 && left.z + std::max(0., left.sag(left.clearRadius)) < s.stopZ &&
+				s.stopZ < right.z + std::min(0., right.sag(right.clearRadius)))
+				m_irisAfter = i;
+		}
+		if (!m_irisAfter) throw std::invalid_argument("stopZMM must lie in an unobstructed air gap");
+		const auto &rear = m_surfaces.front();
+		m_rearMaxZ = rear.z + std::max(0., rear.sag(rear.clearRadius));
+	}
+	else if (s.fullPupil)
+		throw std::invalid_argument("Full pupil sampling requires an internal stop");
 	if (s.bladeCurvature == 1) m_settings.blades = 0;
 	const auto blades = m_settings.blades;
 	const scalar r = s.stopDiameter/2;
 	m_area = r*r*(blades ? blades*.5*std::sin(2*MU::PI/blades) : MU::PI);
 	m_rotation = std::remainder(s.rotation, 360.) * MU::PI / 180;
-	if (blades && s.bladeCurvature > 0)
+	if (blades)
 	{
 		const scalar k = s.bladeCurvature, h = MU::PI/blades, c = std::cos(h);
+		m_cosHalfBlade = c;
 		m_sin2 = std::sin(h)*std::sin(h);
 		// Each arc passes through the two blade vertices, with radius r/k.
 		// Rationalize its centre offset to retain precision near k = 1.
@@ -95,8 +116,15 @@ void TripletLens::refocus(scalar focusDistance)
 	// not depend on pupil position, i.e. A + B/sensorDistance = 0.
 	const scalar focus = focusDistance*m_settings.mmPerUnit;
 	scalar a = 1, b = 0, c = 0, d = 1, n = 1, z = 0;
+	scalar irisA = 0, irisB = 0;
 	for (const auto &s : m_surfaces)
 	{
+		if (m_irisAfter && &s == &m_surfaces[m_irisAfter])
+		{
+			const scalar air = m_settings.stopZ - z;
+			irisA = a + air*c;
+			irisB = b + air*d;
+		}
 		const scalar shift = (s.z-z)/n;
 		a += shift*c;
 		b += shift*d;
@@ -115,6 +143,13 @@ void TripletLens::refocus(scalar focusDistance)
 	m_distance = distance;
 	m_efl = -1/c;
 	m_fieldScale = -focus/a;
+	if (m_irisAfter)
+	{
+		// h_iris = A h_rear + B (h_rear - h_film)/distance.
+		const scalar factor = irisA + irisB/distance;
+		m_pupilScale = factor == 0 ? 0 : 1/std::abs(factor);
+		m_pupilShift = factor == 0 ? 0 : (irisB/distance)/factor;
+	}
 }
 
 TripletLens::StopSample TripletLens::sampleStop(scalar u, scalar v) const
@@ -138,9 +173,50 @@ TripletLens::StopSample TripletLens::sampleStop(scalar u, scalar v) const
 	return {chord*scale, m_area*scale*scale};
 }
 
+bool TripletLens::insideStop(const v3s &p) const
+{
+	const scalar r = m_settings.stopDiameter/2;
+	const scalar r2 = p.x()*p.x() + p.y()*p.y();
+	if (!(r2 <= r*r)) return false;
+	if (!m_settings.blades || r2 <= r*r*m_cosHalfBlade*m_cosHalfBlade) return true;
+	// The nearest blade normal gives the tightest constraint. The same
+	// circle as sampleStop, written without division by the curvature.
+	const scalar step = 2*MU::PI/m_settings.blades;
+	const scalar angle = std::atan2(p.y(), p.x()) - m_rotation - .5*step;
+	const scalar projection = std::sqrt(r2)*std::cos(std::remainder(angle, step));
+	return m_settings.bladeCurvature*(r2-r*r) +
+		   2*m_arcOffset*r*(projection/m_cosHalfBlade-r) <= 0;
+}
+
+TripletLens::StopSample TripletLens::samplePupil(scalar x, scalar y, scalar u, scalar v) const
+{
+	// Every valid point on the first face projects to the rear plane as a
+	// convex combination of that point and the film position. Enclose all
+	// projections, including those outside the paraxial pupil due to sag.
+	const scalar rear = m_surfaces.front().clearRadius;
+	const scalar full = rear + std::max(0., std::hypot(x,y)-rear)*m_rearMaxZ/(m_distance+m_rearMaxZ);
+	const scalar guide = .56*m_settings.stopDiameter*m_pupilScale;
+	const v3s centre(x*m_pupilShift, y*m_pupilShift, 0);
+	// Mix a padded first-order disk with an unrestricted sample. The padding
+	// affects only variance. Evaluate the density of BOTH disks wherever
+	// they overlap. Blocked rays stay in the average with zero weight.
+	const scalar mix = !m_settings.fullPupil && guide > 0 && guide < full &&
+		std::isfinite(centre.x()) && std::isfinite(centre.y()) ? .9 : 0;
+	const bool guided = u < mix;
+	const scalar angle = 2*MU::PI*(guided ? u/mix : (u-mix)/(1-mix));
+	const scalar radius = std::sqrt(v)*(guided ? guide : full);
+	const v3s offset(radius*std::cos(angle), radius*std::sin(angle), 0);
+	const auto p = guided ? centre+offset : offset;
+	if (p.dot(p) > full*full) return {p, 0};
+	scalar pdf = (1-mix)/(full*full);
+	if (mix && (p-centre).dot(p-centre) <= guide*guide) pdf += mix/(guide*guide);
+	return {p, MU::PI/pdf};
+}
+
 TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, scalar v) const
 {
-	const auto stop = sampleStop(u, v);
+	const auto stop = m_irisAfter ? samplePupil(filmX, filmY, u, v) : sampleStop(u, v);
+	if (!stop.inversePdf) return {};
 	auto p = stop.point;
 	auto dir = (p-v3s(filmX,filmY,-m_distance)).unit();
 	// Projected solid angle of the sampled pupil times the sensor cosine.
@@ -149,6 +225,12 @@ TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, sca
 	scalar n = 1;
 	for (const auto &s : m_surfaces)
 	{
+		if (m_irisAfter && &s == &m_surfaces[m_irisAfter])
+		{
+			if (!(dir.z() > 0)) return {};
+			const auto hit = p + dir*((m_settings.stopZ-p.z())/dir.z());
+			if (!insideStop(hit)) return {};
+		}
 		const auto q = p-v3s(0,0,s.z);
 		const scalar k = s.curvature;
 		// k |q+t d|^2 = 2 (q.z + t d.z). The incident-facing root

@@ -34,17 +34,28 @@ def main():
     parser.add_argument("--exe", type=Path, default=Path("build/vxR"))
     parser.add_argument("--out", type=Path, default=Path("images/optics"))
     parser.add_argument("--measure-only", action="store_true")
+    parser.add_argument("--iris", action="store_true", help="Compare curved rear and internal stops on Garden 44")
     args = parser.parse_args()
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=True)
     if not args.measure_only:
         (root/"targets.ply").write_text(lights(FOCUS, FOCUS*.195, .002))
     results = {}
-    for name, width, gain in (("triplet", 46.22, 423.35), ("garden-44", 46.226135742, 501.578591615)):
+    runs = (("triplet", 46.22, 423.35), ("garden-44", 46.226135742, 501.578591615))
+    if args.iris:
+        runs = (("rear", 46.226135742, 449.544381898), ("internal", 46.226135742, 420.949423477))
+    for name, width, gain in runs:
         stem = root / (name+"-focus-4k")
         if not args.measure_only:
-            lens = Path("data/lenses", name+".lens").resolve()
-            stem.with_suffix(".vx").write_text(scene(lens, width, gain))
+            lens = Path("data/lenses", ("garden-44" if args.iris else name)+".lens").resolve()
+            view = scene(lens, width, gain)
+            if args.iris:
+                stop = "bladeCurvature = 0.8\n    "
+                if name == "internal":
+                    stop += "stopZMM = 5.54\n    "
+                view = view.replace("stopDiameterMM =", stop+"stopDiameterMM =")
+                assert "bladeCurvature" in view
+            stem.with_suffix(".vx").write_text(view)
             subprocess.run([args.exe, "-r", "-scene", stem.with_suffix(".vx"),
                             "--threads", "1", "--res", "3840x2160", "--seed", "271828",
                             "--samples", "4", "--detail", "0,1064,3840,32,2048",
@@ -52,7 +63,10 @@ def main():
                             "--stats-out", stem.with_suffix(".json")], check=True)
         results[name] = measure(stem, 2048, 16)
         print(name, "RMS radii in pixels", [round(p["rms_radius_px"], 3) for p in results[name]])
-    (root/"focus.json").write_text(json.dumps(results, indent=2, allow_nan=False)+"\n")
+    (root/("iris.json" if args.iris else "focus.json")).write_text(json.dumps(results, indent=2, allow_nan=False)+"\n")
+    if args.iris:
+        assert abs(results["internal"][2]["sum_y"]/results["rear"][2]["sum_y"]-1) < .05
+        return
     for a, b in zip(results["triplet"], results["garden-44"]):
         assert b["rms_radius_px"] < a["rms_radius_px"]
         assert abs(b["sum_y"]/a["sum_y"]-1) < .1

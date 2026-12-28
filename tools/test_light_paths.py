@@ -94,6 +94,15 @@ with tempfile.TemporaryDirectory() as tmp:
     garden, _ = run(root, external, "four", workers=1)
     assert garden.any() and np.count_nonzero(garden != boxed) > 100
     np.testing.assert_array_equal(garden, run(root, external, "four_mt", workers=2, paths=False))
+    inside = external.replace("stopDiameterMM = 5", "stopDiameterMM = 3\n    stopZMM = 5.54")
+    pupil, _ = run(root, inside, "iris", workers=1)
+    assert pupil.any() and np.count_nonzero(pupil != garden) > 100
+    np.testing.assert_array_equal(pupil, run(root, inside, "iris_mt", workers=2, paths=False))
+    full = inside.replace("stopZMM = 5.54", 'stopZMM = 5.54\n    pupilSampling = "full"')
+    assert run(root, full, "full_pupil", workers=1, paths=False).any()
+    def blocked(name):
+        return json.loads((root / f"{name}.json").read_text())["counters"]["lens_blocked"]
+    assert 0 < blocked("iris") < blocked("full_pupil")
     # Plano-convex element with a planar exit and a rear air gap.
     lens.write_text("1 27 1.53 14\n4 0 1 14\n")
     assert run(root, external, "plano", paths=False).any()

@@ -694,6 +694,62 @@ void testGgx()
 	checkSampling(GgxBrdf(brushed, base, n, v));
 }
 
+void testInternalStop()
+{
+	TripletLens::Settings settings;
+	settings.lensFile = std::string(VXR_SOURCE_DIR) + "/data/lenses/garden-44.lens";
+	settings.stopZ = 5.54;
+	settings.exposure = 420.949423477;
+	settings.rotation = 12;
+	settings.bladeCurvature = .8;
+	constexpr scalar focus = 10.1883757292;
+	// The narrow physical gap is between the fourth and fifth faces.
+	// Reject stops inside glass, intersecting a cap or outside the lens.
+	for (scalar z : {-1., 1., 5.46, 5.62, 14.})
+	{
+		auto bad = settings;
+		bad.stopZ = z;
+		try { TripletLens invalid(bad, focus); fail("invalid internal stop accepted"); }
+		catch (const std::invalid_argument &) {}
+	}
+	// Use a deterministic equal-area spiral for a constant radiance field.
+	// Sum *all* trials. An acceptance-normalized result would brighten the edges.
+	auto measure = [](const TripletLens &lens, scalar x, scalar y) {
+		constexpr unsigned count = 131072;
+		CompensatedSum flux;
+		unsigned passed = 0;
+		for (unsigned i = 0; i < count; ++i)
+		{
+			const auto s = lens.trace(x, y, std::fmod((i+.5)*.61803398874989485, 1.), (i+.5)/count);
+			flux.add(s.weight);
+			passed += s.weight > 0;
+		}
+		return std::make_pair(flux.value()/count, scalar(passed)/count);
+	};
+	for (scalar curvature : {0., .8, 1.})
+	{
+		settings.bladeCurvature = curvature;
+		settings.fullPupil = false;
+		TripletLens guided(settings, focus);
+		settings.fullPupil = true;
+		TripletLens full(settings, focus);
+		for (const auto &film : {v3s::zero, v3s(17, -7, 0), v3s(23, 13, 0)})
+		{
+			const auto [flux, passed] = measure(guided, film.x(), film.y());
+			const auto [reference, rate] = measure(full, film.x(), film.y());
+			if (!(reference > 0 && std::abs(flux/reference-1) < .008 && passed > 4*rate))
+				fail("internal stop sampling changed flux or failed to improve acceptance");
+			if (curvature == .8)
+				std::cout << "  Garden 44 iris (" << film.x() << ", " << film.y() << ") guided "
+						  << flux << " full " << reference << " passing " << passed << " / " << rate << '\n';
+		}
+		guided.refocus(5.);
+		full.refocus(5.);
+		const auto a = measure(guided, -18, 4), b = measure(full, -18, 4);
+		if (!(std::abs(a.first/b.first-1) < .008)) fail("internal pupil after refocusing");
+	}
+}
+
 void testThickSinglet()
 {
 	TripletLens::Settings settings;
@@ -1991,6 +2047,7 @@ int ShaderUnitTest::run()
 	testDrySand();
 	testTriplet();
 	testThickSinglet();
+	testInternalStop();
 	testGgxAlbedo();
 	testCurvature();
 	testMeshCurvature();

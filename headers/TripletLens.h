@@ -7,7 +7,7 @@
 namespace vxCore
 {
 // Spherical optics traced from film towards subject, with a built-in triplet.
-// Local coordinates are millimetres. The sampling stop is at z = 0.
+// Local coordinates are millimetres. Sample the rear plane at z = 0.
 class TripletLens
 {
 public:
@@ -21,6 +21,8 @@ public:
 		scalar bladeCurvature = 0; // circumradius / blade arc radius
 		scalar exposure = 423.35; // fixed sensor gain, independent of the stop
 		std::string lensFile; // empty selects the original triplet
+		scalar stopZ = 0; // zero for the rear stop, otherwise in an air gap
+		bool fullPupil = false; // uniform reference for an internal iris
 	};
 	struct StopSample
 	{
@@ -43,11 +45,19 @@ public:
 	scalar fieldScale() const { return m_fieldScale; }
 
 private:
-	struct Surface { scalar z, curvature, index, clearRadius; };
+	struct Surface
+	{
+		scalar z, curvature, index, clearRadius;
+		scalar sag(scalar radius) const;
+	};
+	StopSample samplePupil(scalar filmX, scalar filmY, scalar u, scalar v) const;
+	bool insideStop(const v3s &point) const;
 	static std::vector<Surface> readSurfaces(const std::string &file);
 	Settings m_settings;
 	std::vector<Surface> m_surfaces;
 	scalar m_distance = 0, m_efl = 0, m_fieldScale = 0;
 	scalar m_area = 0, m_rotation = 0, m_sin2 = 0, m_arcOffset = 0;
+	size_t m_irisAfter = 0;
+	scalar m_pupilScale = 0, m_pupilShift = 0, m_rearMaxZ = 0, m_cosHalfBlade = 0;
 };
 }

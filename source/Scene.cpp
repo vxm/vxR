@@ -459,6 +459,14 @@ void Scene::buildCameras()
 			lens.mmPerUnit = read("lensMmPerUnit", lens.mmPerUnit);
 			lens.sensorWidth = read("sensorWidthMM", lens.sensorWidth);
 			lens.stopDiameter = read("stopDiameterMM", lens.stopDiameter);
+			lens.stopZ = read("stopZMM", 0);
+			if (const auto *sampling = node->attribute("pupilSampling"))
+			{
+				if (sampling->valueType != ValueType::kString ||
+					(sampling->asString() != "guided" && sampling->asString() != "full"))
+					throw std::invalid_argument("Expected pupilSampling guided or full");
+				lens.fullPupil = sampling->asString() == "full";
+			}
 			lens.rotation = read("bladeRotation", lens.rotation);
 			lens.bladeCurvature = read("bladeCurvature", lens.bladeCurvature);
 			lens.exposure = read("sensorGain", lens.exposure);
@@ -468,8 +476,8 @@ void Scene::buildCameras()
 			lens.blades = static_cast<unsigned>(blades);
 			m_camera->setTriplet(lens);
 		}
-		else if (node->attribute("lensFile"))
-			throw std::invalid_argument("Missing lensModel for lensFile");
+		else if (node->attribute("lensFile") || node->attribute("stopZMM") || node->attribute("pupilSampling"))
+			throw std::invalid_argument("Missing lensModel for physical camera settings");
 		node->bind(m_camera);
 	}
 }
