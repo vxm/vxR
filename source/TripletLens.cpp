@@ -24,11 +24,22 @@ TripletLens::TripletLens(const Settings &s, scalar focusDistance) : m_settings(s
 	auto positive = [](scalar x) { return std::isfinite(x) && x > 0; };
 	if (!positive(s.mmPerUnit) || !positive(s.sensorWidth) || !positive(s.stopDiameter) ||
 		s.stopDiameter > 2*clearRadius || !positive(s.exposure) || !std::isfinite(s.rotation) ||
+		!(s.bladeCurvature >= 0 && s.bladeCurvature <= 1) ||
 		(s.blades && (s.blades < 3 || s.blades > 64)))
 		throw std::invalid_argument("Invalid triplet dimensions, aperture or exposure");
+	if (s.bladeCurvature == 1) m_settings.blades = 0;
+	const auto blades = m_settings.blades;
 	const scalar r = s.stopDiameter/2;
-	m_area = r*r*(s.blades ? s.blades*.5*std::sin(2*MU::PI/s.blades) : MU::PI);
+	m_area = r*r*(blades ? blades*.5*std::sin(2*MU::PI/blades) : MU::PI);
 	m_rotation = std::remainder(s.rotation, 360.) * MU::PI / 180;
+	if (blades && s.bladeCurvature > 0)
+	{
+		const scalar k = s.bladeCurvature, h = MU::PI/blades, c = std::cos(h);
+		m_sin2 = std::sin(h)*std::sin(h);
+		// Each arc passes through the two blade vertices, with radius r/k.
+		// Rationalize its centre offset to retain precision near k = 1.
+		m_arcOffset = c*(1-k)*(1+k)/(std::sqrt(1-k*k*m_sin2)+k*c);
+	}
 	refocus(focusDistance);
 }
 
@@ -60,24 +71,35 @@ void TripletLens::refocus(scalar focusDistance)
 	m_fieldScale = -focus/a;
 }
 
-TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, scalar v) const
+TripletLens::StopSample TripletLens::sampleStop(scalar u, scalar v) const
 {
 	const unsigned blades = m_settings.blades;
 	const scalar radius = .5*m_settings.stopDiameter*std::sqrt(v);
 	const auto rim = [radius](scalar a) { return v3s(radius*std::cos(a), radius*std::sin(a), 0); };
-	v3s p;
-	if (blades)
-	{
-		// Equal-area triangles. Reuse the residual of the blade draw.
-		const scalar i = std::floor(u*blades), t = u*blades-i;
-		const scalar step = 2*MU::PI/blades, a = m_rotation+i*step;
-		p = rim(a)*(1-t) + rim(a+step)*t;
-	}
-	else p = rim(2*MU::PI*u);
+	if (!blades) return {rim(2*MU::PI*u), m_area};
+	// Equal-area triangles. Reuse the residual of the blade draw.
+	const scalar i = std::floor(u*blades), t = u*blades-i;
+	const scalar step = 2*MU::PI/blades, a = m_rotation+i*step;
+	const auto chord = rim(a)*(1-t) + rim(a+step)*t;
+	const scalar k = m_settings.bladeCurvature;
+	if (k == 0) return {chord, m_area};
+	// Stretch the chord out to the circular edge along the same azimuth.
+	// The positive root of k*b*s² + 2*d*s = k+2*d is well-conditioned
+	// in this form even for nearly straight blades. A radial scaling by
+	// s(angle) has area Jacobian s², including for off-axis samples.
+	const scalar b = 1-4*t*(1-t)*m_sin2, d = m_arcOffset;
+	const scalar scale = (k+2*d)/(d+std::sqrt(d*d+k*b*(k+2*d)));
+	return {chord*scale, m_area*scale*scale};
+}
+
+TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, scalar v) const
+{
+	const auto stop = sampleStop(u, v);
+	auto p = stop.point;
 	auto dir = (p-v3s(filmX,filmY,-m_distance)).unit();
 	// Projected solid angle of the sampled pupil times the sensor cosine.
 	const scalar cos2 = dir.z()*dir.z();
-	scalar weight = m_settings.exposure*m_area*cos2*cos2/(m_distance*m_distance);
+	scalar weight = m_settings.exposure*stop.inversePdf*cos2*cos2/(m_distance*m_distance);
 	scalar n = 1;
 	for (const auto &s : prescription)
 	{

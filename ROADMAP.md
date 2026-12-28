@@ -13,7 +13,9 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, checks on volume fields, maps and textured meshes | Mid-image recovery and tracking every external dependency, including HDRIs |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
-| Camera and transforms | Camera and mesh matrices, thin lens, [spherical triplet with aperture blades and barrel clipping](README.md#dry-quartz-and-a-physical-triplet), resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, measured lens calibration, dispersion and distorted reprojection |
+| Camera and transforms | Camera and mesh matrices, thin lens, [spherical triplet with straight or curved blades and barrel clipping](README.md#dry-quartz-and-a-physical-triplet), resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, [measured lens prescriptions, internal stops, dispersion and distorted reprojection](#physical-lenses-first) |
+| [Quartz sand](#dry-sand-and-quartz) | Seeded surface grains on the sculpted bunny, angular dielectric glints, tint, roughness and relief | Resolve grains at silhouettes, transport inside and between grains, filter distant sparkle and test it in motion |
+| [Geology](#geological-material-formation) | Stretched three-dimensional veins in a scattering solid, smooth dielectric gemstones and instanced amber | Fracture growth, mineral phases, inclusions, nested boundaries and held-out material histories |
 | Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation, [stratified mesh sampling and luminous solids](README.md#incandescent-garden), physical rectangular area lights, incandescent temperature, working spot lights | Full-resolution sky distribution, instanced emitters and direct mesh lighting in fog |
 | GGX | Visible normals, anisotropy, optional multiple scattering, measured copper, bronze and gold Fresnel | Standalone rough glass, mesh UV tangents and anisotropic multiple-scattering compensation |
 | Surface and mesh detail | Procedural roughness, bump, albedo, curvature wear, smooth normals, rounded grid shells, studs and cylinders | Vertex colors, displacement, subdivision, mesh bevels and contact shading |
@@ -32,18 +34,45 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 ## Next Garden studies
 
+**Priority.** Finish measuring the engraved bunny and keep the physical camera first among new optical features. Use the same Garden, one Pretoria Gardens HDR sky, the fixed leaf occluders and a saved camera for each comparison. Change one variable per pair. Keep a separate calibration scene when a known source, geometry or spectrum is needed.
+
+**Evidence to keep.** Save the scene, camera, seed, actual sample counts, build, worker count, timings, raw RGB64 arrays and 4K views at a common exposure. Label diagnostic crops and any exposure compensation. Judge the whole composition and the native pixels. Benchmark speed with isolated runs. Continue long renders at low priority on a limited worker budget while the workstation is in use. Include filtering in that budget.
+
 ### Physical lenses first
 
-The [first working prototype](README.md#dry-quartz-and-a-physical-triplet) uses a fixed air-spaced triplet. Tests check axial transmission through six surfaces, focus, stop area, clipping, off-axis attenuation, sample weights and a non-zero difference between marginal and paraxial focus. Keep the thin lens for a control. Compare the engraved crystal, clock rim and out-of-focus bronze at 4K.
+**Working prototype.** The [air-spaced triplet](README.md#dry-quartz-and-a-physical-triplet) has a fixed 44.56 mm effective focal length. Rays cross six spherical faces with Snell refraction and Fresnel losses. The rear stop supports a circle, straight blades or circular arcs. Tests cover focus, aperture area and sampling weights, clipping, off-axis attenuation and spherical aberration. The [4K sand views](scenes/garden/paths.html) compare a thin lens and two seven-blade stops. At 192 samples per pixel, reducing the stop from 3 to 2 mm and increasing gain by 2.25× changed mean linear EXR luminance from 0.10614 to 0.10627. More of the stepped tiger and gold raven came into focus. Neither stop clipped rays in this shot. Keep the wider-field clipping test.
+
+**Still to do**
 
 1. Generalize the prescription in millimetres to user-supplied radii, spacings, clear diameters, internal stops and glass indices. Compare a centred doublet and a measured photographic lens. Check pupil positions, focal length, focus distance and field of view against independent measurements.
-2. Add efficient pupil bounds for internal stops. Check constant illumination, exposure versus f-number and radial falloff. Measure the error from the current paraxial texture footprint at the edge of the field.
-3. Extend the straight aperture blades with adjustable curvature. Compare defocused point lights at the centre, mid-field and corners. Record blur diameter, clipping, distortion, optical vignetting and the shift in focus with aperture caused by spherical aberration.
-4. Once wavelength transport is available, use dispersive glass prescriptions to measure axial and lateral colour at several wavelengths. Aim for subtle chromatic aberration from the optics. Test a non-dispersive control and a slow dolly for unstable highlights. Keep the cheap thin lens selectable.
+2. Bound the visible pupil for internal stops, preserving the probability density and flux of an unrestricted reference. Compare a uniform sky at fixed gain across f-numbers. Separate sensor cosine falloff, optical vignetting and barrel clipping. Measure the error from the paraxial texture footprint at the edge of the field.
+3. Extend the [five-light aperture test](README.md#aperture-calibration) to corners, several focus distances, front and rear defocus and a focus sweep. Record blur diameter, lost energy, highlight shape, distortion and focus shift from spherical aberration. Repeat on the clock rim, engraved rabbit and out-of-focus bronze. Check a focus pull for changes in framing.
+4. Support reprojection through the distorted lens before enabling temporal denoising with this camera. Validate sharp and defocused targets independently. Keep the thin lens as a control.
+5. Once wavelength transport is available, measure axial and lateral colour with dispersive glass prescriptions. Compare a non-dispersive control and a slow dolly for unstable highlights. Evaluate coatings, internal reflections, ghosts and diffraction separately against calibration images. The current triplet omits these effects.
+
+### Light paths and the engraved bunny
+
+**Implemented.** [Seven additive camera-side layers](README.md#garden-light-paths) preserve the raw estimator. They separate diffuse, specular, transmission, engraving, subsurface, emission and volume contributions. The 4K combined and separated runs at 192 samples per pixel produced identical raw arrays. The maximum per-channel difference between the raw layer sum and the master was 2.27 × 10⁻¹³. These checks establish reconstruction before filtering. The filtered image still needs a separate quality comparison.
+
+- **Measure reconstruction.** Compare those two 192-sample filters to the unfiltered 2,048-sample run with an independent seed. Score the 512-sample Garden with its 672 × 672 window at 4,096 samples separately. That window has twice the reference budget. Use the [fixed regions](tools/compare_light_paths.py) for the eye and muzzle, ear, body, base, glass and entire frame. Report linear error, exposure error and how much of squared error comes from the brightest outliers. Repeat with additional seeds before changing defaults.
+- **Keep the engraving distinct from noise.** Inspect outer sky reflections, light transmitted through the sphere and reflections at internal gaps individually. Measure which bright sites persist under repeat sampling. Test separate depth, normal and surface identity guides along reflected and refracted paths. The current layers share first-hit guides. Check that isolated glints survive without spreading bright noise into adjacent pixels.
+- **Improve sampling.** Compare fixed windows with a separately sampled pilot that locates rare glints and difficult glass paths automatically. Keep pilot decisions independent of the final estimate. Check for bias against unclamped references and count the pilot cost. Track time and peak memory alongside error.
+- **Validate motion.** Compare a locked camera with the [Garden dolly](#garden-dolly-and-temporal-stability), especially frames 0088–0089. Track reflected and refracted features, reject newly visible surfaces and measure trails. Fixed-pixel frame changes include camera motion and genuine highlight movement. Only the locked-camera control isolates sampling variation in a static scene.
+- **Calibrate the engraving.** Follow the [microfracture study](#glass-microfractures) with measured site size, spacing and orientation, a controlled moving light and a known glass sample. Check the planar floor and the eye and muzzle masks from several angles. Test automatic feature selection on a second scan. Investigate depth-dependent beam focusing through the curved host and refracted direct light from small sources.
+
+### Dry sand and quartz
+
+**Implemented.** The [dry sand bunny](scenes/garden_glass/quartz-sand.vx) replaces wax on the large sculpture. The little rabbit inside the sphere remains an engraving. Grain colour, surface normals and roughness share an object-space field. Sparkle comes from the light and dielectric Fresnel. The silhouette is still the smooth mesh.
+
+1. Compare wax, rough diffuse sand and the current quartz mixture with the same lens. Include a close 4K view of the muzzle and a grazing view of the rim. Check grain size in physical units, shadow contrast and whether sun glints follow individual grains under a moving light.
+2. Build a reference patch from explicitly shaped grains with a range of sizes and orientations. Trace masking, shadows, refraction, absorption and multiple scattering inside and between clear quartz and worn opaque grains. Compare brightness, colour and directional response to the surface approximation. Check energy under uniform illumination.
+3. Resolve silhouette grains nearby. At a distance, filter the distribution of facet normals over the pixel footprint. Compare against supersampled geometry at several distances and during a slow dolly. Preserve aggregate highlight energy as individual glints become too small to resolve. Test whether a learned distribution improves on an analytic one using the [same held-out lights](#neural-shaders).
 
 ### Caustics through meshes and multiple interfaces
 
-Extend the sphere manifold solver to finite triangle faces. Start with a parallel slab and a prism, then solve entry and exit chains through closed meshes. Validate face boundaries, occlusion, total internal reflection, path-space Jacobians and MIS against high-sample independent runs. Compare amber on pale marble and amethyst over a neutral receiver. Measure the location, colour and integrated energy of the focused light across seeds. Include the cost of failed solves.
+The existing solver handles a sphere. The [Garden Relief result](README.md#sphere-manifold-sampling) improved global error while slightly increasing error at the glass base. Keep the method optional. Repeat the isolated sphere and diffuse receiver across seeds before generalizing.
+
+Extend the solver to finite triangle faces. Start with a parallel slab and prism, then solve entry and exit chains through closed meshes and instances. Progress to multiple refracting solids, nested interfaces and mixed reflection and transmission. Validate face boundaries, occlusion, total internal reflection, path-space Jacobians and MIS against independent high-sample runs. Compare golden light through amber onto pale marble and violet patterns beneath amethyst. Measure the position, colour and integrated energy of each caustic across seeds. Include failed solves and wall time. Test RGB absorption first, then repeat with [spectral transport](#wavelength-dependent-transport) to isolate dispersion.
 
 ### Wavelength-dependent transport
 
@@ -51,7 +80,9 @@ The current measured conductor tables feed RGB shading. Extend the [spectral wor
 
 ### Geological material formation
 
-The [dry quartz shader](README.md#dry-quartz-and-a-physical-triplet) fixes granular colour, normals and gloss to a surface. The next step is to grow branching fractures through an object-space volume with a fixed seed and growth history. Nucleate crystals at fracture boundaries, place trapped inclusions and impurities, and assign optical properties to each mineral phase. Test the same cut through blue stone, pink veins and transparent quartz. Track grain size, vein continuity and attenuation with depth. Compare a procedural history with the material, environment and history embeddings on a held-out cut under different skies.
+The [marble study](README.md#rose-quartz-and-amber) varies density, absorption and scattering colour in stretched veins. Grow branching fractures through an object-space volume with a fixed seed and history. Nucleate crystals along fracture boundaries, trap inclusions and impurities, and give each mineral phase its own absorption, scattering and refractive index. Resolve nested boundaries and verify path lengths through a known layered cut before trying irregular seams.
+
+Compare the same cut through pale blue stone, translucent pink seams and clear quartz. Track grain size, vein continuity and attenuation with thickness. Compare procedural growth with separate [material, environment and history embeddings](#embedding-experiments) on a held-out cut under new skies. Keep the lighting calculation in the renderer.
 
 ## Render Wrangler
 
@@ -60,6 +91,8 @@ The [initial implementation](https://github.com/vxm/vxR/commit/9dcdea75b887d2dd3
 [Persistent resume](README.md#resuming-a-render-queue) records completed jobs and individual dolly frames. An unsuccessful retry that encounters an existing EXR preserves the previous checkpoint. Stateful animations replay as a unit and keep separate numbered outputs for each frame. The [queue tests](tools/test_queue.py) interrupt a live process, check for altered or missing files and verify that completed outputs survive unchanged.
 
 **Open recovery test.** An interruption at 93.5% of Garden frame 0088 required restarting the frame. For long renders, evaluate saving completed pixel ranges with their binary64 values, denoising guides and render settings. Compare a resumed frame with an uninterrupted run at a different worker count. Measure checkpoint time, storage and byte agreement before enabling this by default.
+
+Include the seven layers, variance estimates and detail window in the resume test. Detect changes to HDRIs and other external dependencies. Explore changing a live worker budget without restarting a long exposure. Compare the raw result with a fixed worker count and check that concurrent jobs respect a shared CPU budget.
 
 ## Garden dolly and temporal stability
 
@@ -224,6 +257,8 @@ Landed with item 1: a sun-disk shadow ray (pdf `1/Ω`, radiance `sunIrradiance/�
 
 The standalone display path already applies a filmic luminance curve and sRGB encoding. Add exposure in stops and selectable, documented view transforms. Compare a highlight ramp and saturated metals with the same linear master in Blender. Apply the view transform once.
 
+For the Garden showcase, document an HDR viewing path from the same scene-linear master. Record exposure, scene white, target peak luminance, gamut conversion, highlight roll-off, transfer curve and colour tags alongside each export. Compare the glass glints and amber on a phone and in the editing timeline. Preserve the RGB64 master when making SDR and HDR previews.
+
 ### 5. Denoise with guide buffers
 
 OIDN uses first-hit albedo and world normals, with optional subsurface guides. The [Garden dolly study](#garden-dolly-and-temporal-stability) tests the additional temporal pass. A higher-sample reference for the fastest poses remains open. Use it to measure any loss of detail in defocused areas, where a single ray through the center of the pupil can see a different surface from some aperture samples.
@@ -233,7 +268,7 @@ OIDN uses first-hit albedo and world normals, with optional subsurface guides. T
 - **Mesh detail.** Add tangent-space normal maps, subdivision for smooth silhouettes and topology-aware bevels for hard edges on imported PLY meshes.
 - **Material variation.** Add vertex color as albedo and filter procedural detail smaller than a pixel.
 - **Ground detail.** Pair procedural roughness with subtle color variation and contact shading.
-- **Camera.** The renderer includes optional circular aperture sampling and a planar focus target with `thinLens = 1`. Validate blur diameter against a focus chart and consider optical vignetting and measured lens profiles.
+- **Camera.** Keep the planar thin lens as a control for the [triplet measurements and next optical work](#physical-lenses-first).
 - **Shadow rays with a real tMax to the light** — sharper contact, fewer lights leaking through.
 - **Adaptive sampling.** [Highlight detection](README.md#comparing-sampling-methods) reduced raw RGB RMSE from 0.48315 to 0.39674 in the 4K Garden Court test. Fixed sampling scored 0.39439. Three pixels accounted for about 72% of the revised sampler's squared error. Repeat across seeds before changing the default.
 

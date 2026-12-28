@@ -73,6 +73,14 @@ with tempfile.TemporaryDirectory() as tmp:
     optics = json.loads((root / "optical.json").read_text())
     assert 0 < optics["counters"]["lens_blocked"] < optics["counters"]["ray_primary"]
     np.testing.assert_array_equal(focused, run(root, optical, "optical_mt", workers=3, paths=False))
+    curved = optical.replace("apertureBlades = 7", "apertureBlades = 7\n    bladeCurvature = 0.8")
+    rounded, _ = run(root, curved, "curved", workers=1)
+    assert np.count_nonzero(focused != rounded) > 100
+    np.testing.assert_array_equal(rounded, run(root, curved, "curved_mt", workers=2, paths=False))
+    circular = optical.replace("apertureBlades = 7", "apertureBlades = 0")
+    np.testing.assert_array_equal(run(root, circular, "circle", paths=False),
+                                  run(root, curved.replace("bladeCurvature = 0.8", "bladeCurvature = 1"),
+                                      "rounded_circle", paths=False))
     for rough in (0, 1):
         wax = fog[:fog.index('node\n{\nname = "ground"')] + fog[fog.index('node\n{\nname = "ball"'):]
         wax = wax.replace("ior = 1.5", f"ior = 1.5\n    subsurfaceMeanFreePath = 0.05\n"

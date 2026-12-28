@@ -36,6 +36,7 @@
 #include "MeshInstance.h"
 
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -730,6 +731,61 @@ void testTriplet()
 	settings.blades = 4;
 	const auto square = TripletLens(settings, focus).trace(0, 0, 0, 0);
 	if (std::abs(square.weight*MU::PI-half.weight*2) > 1e-14) fail("polygonal stop area");
+
+	// Integrate a single blade sector. The extra area per blade is the
+	// area of a circular segment, independent of the sampling map.
+	settings.rotation = 19;
+	const scalar radius = settings.stopDiameter/2;
+	for (const unsigned blades : {3u, 5u, 7u, 64u})
+	{
+		settings.blades = blades;
+		const scalar h = MU::PI/blades;
+		for (const scalar k : {.1, .8, .999999})
+		{
+			settings.bladeCurvature = k;
+			const TripletLens curved(settings, focus);
+			const scalar angle = std::asin(k*std::sin(h));
+			const scalar area = blades*radius*radius*(std::sin(2*h)/2+
+				(angle-std::sin(2*angle)/2)/(k*k));
+			const scalar arcRadius = radius/k;
+			const scalar offset = arcRadius*std::cos(angle)-radius*std::cos(h);
+			const scalar azimuth = h + settings.rotation*MU::PI/180;
+			const v3s arcCentre(-offset*std::cos(azimuth), -offset*std::sin(azimuth), 0);
+			CompensatedSum integral;
+			constexpr int samples = 8192;
+			for (int i = 0; i < samples; ++i)
+			{
+				const scalar u = (i+.5)/(samples*blades);
+				const auto edge = curved.sampleStop(u, 1);
+				if (std::abs((edge.point-arcCentre).length()-arcRadius) > 1e-12 ||
+					edge.point.length() > radius+1e-12 || !(edge.inversePdf > 0))
+				{
+					fail("triplet rounded blade boundary");
+					break;
+				}
+				integral.add(edge.inversePdf);
+			}
+			if (std::abs(integral.value()/samples/area-1) > 3e-8)
+				fail("triplet rounded blade area");
+			const auto mid = curved.sampleStop(.5/blades, .25);
+			const auto ray = curved.trace(0, 0, .5/blades, 0);
+			if (std::abs(ray.weight/half.weight-mid.inversePdf/(MU::PI*radius*radius)) > 1e-12)
+				fail("triplet weighted exposure of a curved blade");
+		}
+	}
+	settings.bladeCurvature = 1;
+	const auto round = TripletLens(settings, focus).trace(0, 0, .23, .81);
+	settings.blades = 0;
+	settings.bladeCurvature = 0;
+	const auto circle = TripletLens(settings, focus).trace(0, 0, .23, .81);
+	if (round.weight != circle.weight || round.direction != circle.direction)
+		fail("triplet fully rounded blades should reproduce the disk");
+	for (const scalar bad : {-.001, 1.001})
+	{
+		settings.bladeCurvature = bad;
+		try { TripletLens invalid(settings, focus); fail("invalid blade curvature accepted"); }
+		catch (const std::invalid_argument &) {}
+	}
 }
 
 void testDrySand()

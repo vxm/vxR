@@ -16,7 +16,13 @@ public:
 		scalar stopDiameter = 3; // circumdiameter
 		unsigned blades = 7; // 0 for a circle
 		scalar rotation = 0; // degrees
+		scalar bladeCurvature = 0; // circumradius / blade arc radius
 		scalar exposure = 423.35; // fixed sensor gain, independent of the stop
+	};
+	struct StopSample
+	{
+		v3s point;
+		scalar inversePdf; // area in mm² per unit square of random inputs
 	};
 	struct Sample
 	{
@@ -25,6 +31,7 @@ public:
 	};
 	TripletLens(const Settings &settings, scalar focusDistance);
 	void refocus(scalar focusDistance);
+	StopSample sampleStop(scalar u, scalar v) const;
 	Sample trace(scalar filmX, scalar filmY, scalar u, scalar v) const;
 	scalar sensorDistance() const { return m_distance; }
 	scalar effectiveFocalLength() const { return m_efl; }
@@ -35,6 +42,6 @@ public:
 private:
 	Settings m_settings;
 	scalar m_distance = 0, m_efl = 0, m_fieldScale = 0;
-	scalar m_area = 0, m_rotation = 0;
+	scalar m_area = 0, m_rotation = 0, m_sin2 = 0, m_arcOffset = 0;
 };
 }

@@ -443,6 +443,7 @@ void Scene::buildCameras()
 			lens.sensorWidth = read("sensorWidthMM", lens.sensorWidth);
 			lens.stopDiameter = read("stopDiameterMM", lens.stopDiameter);
 			lens.rotation = read("bladeRotation", lens.rotation);
+			lens.bladeCurvature = read("bladeCurvature", lens.bladeCurvature);
 			lens.exposure = read("sensorGain", lens.exposure);
 			const auto blades = read("apertureBlades", lens.blades);
 			if (!(blades >= 0 && blades <= 64 && std::floor(blades) == blades))

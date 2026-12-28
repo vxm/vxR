@@ -393,10 +393,10 @@ For the closer tiger placement, run `python3 -B tools/garden_quartz.py --tiger-f
 ~~~sh
 mkdir -p images/garden_glass images/garden_paths
 scene=scenes/garden_glass/quartz-forward-1.05.vx
-./build/vxR -r -scene "$scene" --res 3840x2160 --samples 192 --seed 271828 --threads 14 --accel bvh --split-glass --out garden_glass/quartz-forward-1.05-4k.png --stats-out images/garden_glass/quartz-forward-1.05-4k.json
-./build/vxR -r -scene "$scene" --res 3840x2160 --samples 192 --seed 271828 --threads 14 --accel bvh --split-glass --light-paths --out garden_paths/paths-192-4k.png --stats-out images/garden_paths/paths-192-4k.json
-./build/vxR -r -scene "$scene" --res 3840x2160 --samples 2048 --seed 314159 --threads 16 --accel bvh --split-glass --no-denoise --out garden_paths/reference-2048-4k.png --stats-out images/garden_paths/reference-2048-4k.json
-./build/vxR -r -scene "$scene" --res 3840x2160 --samples 512 --seed 271828 --threads 14 --accel bvh --split-glass --light-paths --detail 2176,960,672,672,4096 --out garden_paths/garden-crystal-4k.png --stats-out images/garden_paths/garden-crystal-4k.json
+./build/vxR -r -scene "$scene" --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --out garden_glass/quartz-forward-1.05-4k.png --stats-out images/garden_glass/quartz-forward-1.05-4k.json
+./build/vxR -r -scene "$scene" --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --out garden_paths/paths-192-4k.png --stats-out images/garden_paths/paths-192-4k.json
+./build/vxR -r -scene "$scene" --res 3840x2160 --samples 2048 --seed 314159 --threads 2 --accel bvh --split-glass --no-denoise --out garden_paths/reference-2048-4k.png --stats-out images/garden_paths/reference-2048-4k.json
+./build/vxR -r -scene "$scene" --res 3840x2160 --samples 512 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --detail 2176,960,672,672,4096 --out garden_paths/garden-crystal-4k.png --stats-out images/garden_paths/garden-crystal-4k.json
 python3 -B tools/compare_light_paths.py --hero images/garden_paths/garden-crystal-4k
 ~~~
 
@@ -424,7 +424,7 @@ Run `python3 -B tools/test_light_paths.py build/vxR` for small synthetic control
 
 ~~~sh
 mkdir -p images/garden_paths
-./build/vxR --queue queues/garden_sand.queue --res 3840x2160 --samples 192 --seed 271828 --threads 3 --accel bvh --split-glass --light-paths
+./build/vxR --queue queues/garden_sand.queue --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths
 ~~~
 
 The [sand sculpture](scenes/garden_glass/quartz-sand.vx) uses a dielectric GGX material. Positive `sandGrainSize` sets the spacing of cells in object coordinates. `sandQuartzFraction` controls the fraction of pale, angular grains, `sandRelief` controls normal tilt and seam contrast, and `sandSeed` fixes the packing. Both fractions range from 0 to 1. The Garden uses 0.00041, 0.42, 0.43 and 319 respectively. Its mesh transform scales the spacing by about 12.47.
@@ -438,11 +438,31 @@ The [triplet scene](scenes/garden_glass/quartz-triplet.vx) selects `lensModel = 
 | `lensMmPerUnit` | 85 | Millimetres per scene unit, including focus distance from the rear vertex |
 | `sensorWidthMM` | 46.22 | Physical gate width chosen to match the original central framing |
 | `stopDiameterMM` | 3 | Diameter of the circle through the aperture vertices |
-| `apertureBlades` | 7 | Regular polygon with 3–64 sides, or 0 for a circular stop |
+| `apertureBlades` | 7 | 3–64 blades, or 0 for a circular stop |
+| `bladeCurvature` | 0 | Circumradius divided by blade arc radius. 0 gives straight edges, 1 a circular opening. |
 | `bladeRotation` | 12 | Rotation in degrees |
 | `sensorGain` | 423.35 | Fixed gain chosen for approximately unit on-axis response at the Garden focus |
 
 Focus moves the film plane using the paraxial matrix. Individual samples follow Snell refraction and Fresnel transmission through six spherical faces. The sensor integrates projected solid angle with a cosine-to-the-fourth factor. A ray stopped by the barrel or total internal reflection contributes zero and stays in the sample count. Stats report `lens_blocked`. At fixed gain, halving the diameter quarters the on-axis pupil weight. The common RGB path omits dispersion, diffraction, coatings and ghost reflections. UV footprints use a paraxial approximation. Temporal reprojection currently needs an undistorted camera.
+
+To reproduce the smaller stop in the viewer, keep the seven blades straight and multiply gain by (3/2)². The asset paths below account for the generated scene's directory.
+
+~~~sh
+mkdir -p images/garden_paths
+sed -e 's/stopDiameterMM = 3$/stopDiameterMM = 2/' \
+    -e 's/sensorGain = 423\.35$/sensorGain = 952.5375/' \
+    -e 's|filePath = "\([^/"]*\.ply\)"|filePath = "../../scenes/garden_glass/\1"|' \
+    scenes/garden_glass/quartz-triplet.vx > images/garden_paths/triplet-2mm.vx
+./build/vxR -r -scene images/garden_paths/triplet-2mm.vx --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --out garden_paths/triplet-2mm-4k.png --stats-out images/garden_paths/triplet-2mm-4k.json
+~~~
+
+### Aperture calibration
+
+Each curved blade follows a circular arc between consecutive vertices. Samples stretch radially from a uniform polygon onto this opening. Their area weights include the square of the local stretch. Rounding the blades increases the opening at fixed vertex diameter. Keep the gain constant to measure that difference.
+
+Run `python3 -B tools/test_bokeh.py` for two sequential, unfiltered 4K exposures using two workers. Five identical luminous disks, 6.12 mm across, sit 1,700 mm from the rear vertex. Focus is at 221 mm. The five-blade stop has a 5.6 mm vertex diameter. The second exposure increases blade curvature from 0 to 0.8. These finite disks give slightly broader highlights than point sources.
+
+The [test](tools/test_bokeh.py) takes 2,048 samples per pixel across the strip containing the lights and four elsewhere. It checks for spill beyond that strip and measures integrated linear luminance, centroid and the diameter containing 80% of the light in the raw RGB64 frames. `images/optics/bokeh.json` records the results. Use `--measure-only` to check existing renders. The area ratio is a geometric control. Angle-dependent transmission and aberrations can also change the energy recorded on the sensor.
 
 ### Spotlight units and colour
 

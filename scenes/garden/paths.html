@@ -20,7 +20,7 @@ small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;g
 @media(max-width:650px){body{padding:.75rem}select{max-width:78vw}section{gap:.45rem}}
 </style>
 <header><h1>Inside the Garden crystal</h1><small>vxR &nbsp; / &nbsp; 3840 × 2160</small></header>
-<p>One Pretoria Gardens sky. Drag across the image to compare. Choose the two sand studies to isolate the lens change.</p>
+<p>One Pretoria Gardens sky. Drag across the image to compare. Choose the sand studies to compare the thin lens and two triplet apertures.</p>
 <header>
  <label>Left <select id="a"></select></label>
  <label>View <select id="view">
@@ -38,13 +38,13 @@ small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;g
 <section><button id="onlyA">Left only</button><input id="mix" type="range" min="0" max="100" value="50" aria-label="Left image percentage"><button id="onlyB">Right only</button><button id="half">Split</button></section>
 <p id="status" role="status"></p>
 <footer><nav id="filesA"></nav><nav id="filesB"></nav></footer>
-<p>The two 192-sample views use the same camera rays. The crystal study uses 512 samples per pixel across the Garden and 4,096 in the crystal window. The independent 2,048-sample reference is unfiltered and still contains noise.</p>
+<p>Combined and Separated use identical 192-sample raw images. The crystal study uses 512 samples per pixel across the Garden and 4,096 in the crystal window. The independent 2,048-sample reference is unfiltered and still contains noise.</p>
 <section>
- <label>RGB64 layers <select id="source"><option value="1">192 samples</option><option value="2" disabled>Crystal study</option><option value="4" disabled>Sand</option><option value="5" disabled>Sand · triplet</option></select></label>
+ <label>RGB64 layers <select id="source"><option value="1">Separated</option><option value="2" disabled>Crystal study</option><option value="4" disabled>Sand · thin lens</option><option value="5" disabled>Sand · triplet 3 mm</option><option value="6" disabled>Sand · triplet 2 mm</option></select></label>
  <select id="layer" aria-label="Light path"></select><a download id="save">Download NPY</a>
  <a hidden id="metrics" href="../../images/garden_paths/metrics.json">Measurements</a>
 </section>
-<p>The engraving pass isolates light reflected by microscopic gaps. The reconstructed array includes filtering. The triplet uses a different optical projection. Small shifts at the edges are expected.</p>
+<p>The engraving pass isolates light reflected by microscopic gaps. The reconstructed array includes filtering. The triplet changes projection slightly at the edges. The 2 mm stop uses 2.25 times the 3 mm sensor gain to compensate for the smaller opening.</p>
 <script>
 const el=id=>document.getElementById(id), stage=el('stage'), dir='../../images/garden_paths/';
 const frames=[
@@ -53,7 +53,8 @@ const frames=[
  ['Crystal · 512 / 4,096',dir+'garden-crystal-4k'],
  ['Raw reference · 2,048',dir+'reference-2048-4k'],
  ['Sand · thin lens · 192',dir+'sand-4k'],
- ['Sand · triplet · 192',dir+'triplet-4k']
+ ['Sand · triplet 3 mm · 192',dir+'triplet-4k'],
+ ['Sand · triplet 2 mm · 192',dir+'triplet-2mm-4k']
 ];
 const windows={glass:[2500,1300,1160],face:[2440,1204,460],base:[2500,1420,595],
  native:[2500,1290,0],frame:[1920,1080,3840],tiger:[766,1550,1430],wax:[1940,960,1600],
