@@ -1,13 +1,14 @@
-"""Generate matched 2 mm Garden studies and a close quartz portrait from one triplet scene."""
+"""Generate matched Garden lens studies and a close quartz portrait from one triplet scene."""
 import re
 
 from garden_tiger import ROOT, camera, set_camera
+from garden_open import open_court
 
 
 def main():
     folder = ROOT / "images/garden_paths"
     folder.mkdir(parents=True, exist_ok=True)
-    scene = (ROOT / "scenes/garden_glass/quartz-triplet.vx").read_text()
+    scene = open_court((ROOT / "scenes/garden_glass/quartz-triplet.vx").read_text())
     # Both folders have the same depth. Only bare mesh filenames move.
     scene = re.sub(r'filePath = "([^/"]+\.ply)"', r'filePath = "../../scenes/garden_glass/\1"', scene)
     for setting in ("stopDiameterMM = 3\n", "sensorGain = 423.35\n"):
@@ -29,6 +30,17 @@ def main():
 
     (folder / "garden-44.vx").write_text(four(scene, (423.35, 501.578591615)))
     (folder / "garden-44-box.vx").write_text(four(box, (952.5375, 1128.551831133)))
+
+    # Match centre exposure in first order. Curved pupil area changes the
+    # rear gain. Moving it between elements 2 and 3 adds a factor of
+    # (A+B/d)^2 = 0.9676731085770258² at the existing Garden focus.
+    curved = scene.replace('type = "vxCamera"\n',
+                           'type = "vxCamera"\n    pixelFilter = "box"\n    bladeCurvature = 0.8\n')
+    rear = four(curved, (423.35, 449.544381898))
+    iris = four(curved, (423.35, 420.949423477)).replace(
+        "stopDiameterMM = 3\n", "stopDiameterMM = 3\n    stopZMM = 5.54\n")
+    (folder / "garden-44-rear.vx").write_text(rear)
+    (folder / "garden-44-iris.vx").write_text(iris)
 
     # Gain is sensor distance squared divided by curved pupil area
     # and the product of all six axial Fresnel transmission factors.

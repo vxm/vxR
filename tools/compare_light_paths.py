@@ -27,7 +27,7 @@ WINDOWS = {
     "wax": (1704, 820, 440, 350),
     "amber": (1630, 1770, 420, 244),
 }
-OUT = Path("images/garden_paths")
+OUT = Path("images/garden_paths/open")
 
 
 def read(stem, suffix):
@@ -95,7 +95,7 @@ def score(candidate, reference):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", type=Path, default=Path("images/garden_glass/quartz-forward-1.05-4k"))
+    parser.add_argument("--baseline", type=Path, default=OUT / "combined-192-4k")
     parser.add_argument("--paths", type=Path, default=OUT / "paths-192-4k")
     parser.add_argument("--reference", type=Path, default=OUT / "reference-2048-4k")
     parser.add_argument("--hero", type=Path, help="Optional 4K result with extra crystal samples")
@@ -106,6 +106,8 @@ def main():
         runs["hero"] = args.hero
     info = {k: stats(p) for k, p in runs.items()}
     configs = {k: v["config"] for k, v in info.items()}
+    if len({run["scene"]["fnv1a64"] for run in info.values()}) != 1:
+        raise ValueError("The Garden composition changed between runs")
     for key in ("pixel_samples", "seed", "accel", "caustics", "manifold"):
         if configs["baseline"][key] != configs["paths"][key]:
             raise ValueError(f"Different {key} in the matched pair")

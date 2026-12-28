@@ -1,3 +1,5 @@
-# Two 4K views. Only the camera optics change between jobs.
-scenes/garden_glass/quartz-sand.vx --out garden_paths/sand-4k.png --stats-out images/garden_paths/sand-4k.json
-scenes/garden_glass/quartz-triplet.vx --out garden_paths/triplet-4k.png --stats-out images/garden_paths/triplet-4k.json
+# Generate camera variants with python3 -B tools/garden_optics.py first.
+scenes/garden_glass/quartz-triplet.vx --out garden_paths/open/triplet-4k.png --stats-out images/garden_paths/open/triplet-4k.json --checkpoint images/garden_paths/open/triplet-4k.vxcp
+images/garden_paths/triplet-2mm-box.vx --out garden_paths/open/triplet-2mm-box-4k.png --stats-out images/garden_paths/open/triplet-2mm-box-4k.json --checkpoint images/garden_paths/open/triplet-2mm-box-4k.vxcp
+images/garden_paths/triplet-2mm.vx --out garden_paths/open/triplet-2mm-4k.png --stats-out images/garden_paths/open/triplet-2mm-4k.json --checkpoint images/garden_paths/open/triplet-2mm-4k.vxcp
+scenes/garden_glass/quartz-sand.vx --out garden_paths/open/sand-4k.png --stats-out images/garden_paths/open/sand-4k.json --checkpoint images/garden_paths/open/sand-4k.vxcp

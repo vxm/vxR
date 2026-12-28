@@ -5,6 +5,7 @@ import re
 
 import numpy as np
 
+from garden_open import open_court
 from garden_crystal import OUT, replace_node
 from garden_tiger import camera, sculpture, set_camera
 from instance_garden import IDENTITY, node
@@ -124,7 +125,7 @@ def quartz(tiger_forward=0.0):
         if any(hypot(px-a, pz-b) < r+float(matrix[5]) for a,b,r in seats):
             return ""
         return m[0]
-    return re.sub(r'\nnode\n\{\nname = "river\d+"\n[^}]*\}\n', keep, scene)
+    return open_court(re.sub(r'\nnode\n\{\nname = "river\d+"\n[^}]*\}\n', keep, scene))
 
 
 if __name__ == "__main__":

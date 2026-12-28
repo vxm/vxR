@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>vxR · Inside the Garden crystal</title>
+<title>vxR · Open Garden</title>
 <style>
 *{box-sizing:border-box}
 body{margin:auto;max-width:1400px;padding:1.4rem;background:#0b1418;color:#f3f3e9;font:15px/1.5 system-ui}
@@ -19,19 +19,19 @@ main i{background:#ffda96;position:absolute;left:var(--cut);width:1px;top:0;bott
 small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;gap:.5rem}
 @media(max-width:650px){body{padding:.75rem}select{max-width:78vw}section{gap:.45rem}}
 </style>
-<header><h1>Inside the Garden crystal</h1><small>vxR &nbsp; / &nbsp; 3840 × 2160</small></header>
-<p>One Pretoria Gardens sky. Drag across the image to compare. For the lens study, pair the triplet with the four-element lens at the same stop.</p>
+<header><h1>Open Garden</h1><small>vxR &nbsp; / &nbsp; 3840 × 2160</small></header>
+<p>One Pretoria Gardens sky. Drag across the image to compare. Look at the tiger and raven near the edge of the frame to judge lens sharpness.</p>
 <header>
  <label>Left <select id="a"></select></label>
  <label>View <select id="view">
+  <option value="frame" selected>Full Garden</option><option value="tiger">Tiger and raven</option>
   <option value="glass">Crystal</option><option value="face">Eye and muzzle</option>
   <option value="base">Engraved base</option><option value="native">Crystal at 1:1</option>
-  <option value="frame">Full Garden</option><option value="tiger">Tiger and raven</option>
   <option value="wax">Sculpted bunny</option><option value="grains">Grains</option><option value="amber">Amber</option>
  </select></label>
  <label>Right <select id="b"></select></label>
 </header>
-<main id="stage">
+<main id="stage" hidden>
  <div><img id="right" alt="Right image" draggable="false"></div>
  <div id="before"><img id="left" alt="Left image" draggable="false"></div><i></i>
 </main>
@@ -42,20 +42,20 @@ small{color:#f9c570;letter-spacing:.12em}label{display:flex;align-items:center;g
 <section>
  <label>RGB64 layers <select id="source"></select></label>
  <select id="layer" aria-label="Light path"></select><a download id="save">Download NPY</a>
- <a hidden id="metrics" href="../../images/garden_paths/metrics.json">Measurements</a>
+ <a hidden id="metrics" href="../../images/garden_paths/open/metrics.json">Measurements</a>
 </section>
 <p>The engraving pass isolates light reflected by microscopic gaps. The reconstructed array includes filtering. The triplet changes projection slightly at the edges. The 2 mm stop uses 2.25 times the 3 mm sensor gain to compensate for the smaller opening.</p>
-<p>The two 2 mm triplet views differ only in sensor sampling. Box integrates the full pixel, moving its sampling centre slightly. Compare the two 3 mm lenses for edge detail on the tiger and raven. The four-element lens compensates for its lower transmission with higher gain.</p>
+<p>The 2 mm triplet views differ only in sensor sampling. Box integrates the full pixel. Garden 44 uses four elements with gain adjusted for transmission. Its rear and internal stop studies both use a 3 mm opening, curved blades and full-pixel sampling.</p>
 <details id="portrait" hidden>
  <summary>Quartz portrait · closer camera, seven curved blades</summary>
  <p>This is a separate composition with a 4.3 mm stop.</p>
- <a href="../../images/garden_paths/quartz-portrait-4k.png"><img loading="lazy" alt="Close view of the sand bunny" style="width:100%" id="portraitImage"></a>
- <nav><a href="../../images/garden_paths/quartz-portrait-4k.exr">Portrait EXR</a><a href="../../images/garden_paths/quartz-portrait-4k.npy">Raw RGB64</a></nav>
+ <a href="../../images/garden_paths/open/quartz-portrait-4k.png"><img loading="lazy" alt="Close view of the sand bunny" style="width:100%" id="portraitImage"></a>
+ <nav><a href="../../images/garden_paths/open/quartz-portrait-4k.exr">Portrait EXR</a><a href="../../images/garden_paths/open/quartz-portrait-4k.npy">Raw RGB64</a></nav>
 </details>
 <script>
-const el=id=>document.getElementById(id), stage=el('stage'), dir='../../images/garden_paths/';
+const el=id=>document.getElementById(id), stage=el('stage'), dir='../../images/garden_paths/open/';
 const frames=[
- ['Combined · 192','../../images/garden_glass/quartz-forward-1.05-4k'],
+ ['Combined · 192',dir+'combined-192-4k'],
  ['Separated · 192',dir+'paths-192-4k'],
  ['Crystal · 512 / 4,096',dir+'garden-crystal-4k'],
  ['Raw reference · 2,048',dir+'reference-2048-4k'],
@@ -63,8 +63,10 @@ const frames=[
  ['Sand · triplet 3 mm · 192',dir+'triplet-4k'],
  ['Sand · triplet 2 mm · 192',dir+'triplet-2mm-4k'],
  ['Sand · triplet 2 mm box · 192',dir+'triplet-2mm-box-4k'],
- ['Sand · four elements 3 mm · 192',dir+'garden-44-4k'],
- ['Sand · four elements 2 mm box · 192',dir+'garden-44-box-4k']
+ ['Garden 44 · 3 mm · 192',dir+'garden-44-4k'],
+ ['Garden 44 · 2 mm box · 192',dir+'garden-44-box-4k'],
+ ['Garden 44 · rear stop · 192',dir+'garden-44-rear-4k'],
+ ['Garden 44 · internal stop · 192',dir+'garden-44-iris-4k']
 ];
 const windows={glass:[2500,1300,1160],face:[2440,1204,460],base:[2500,1420,595],
  native:[2500,1290,0],frame:[1920,1080,3840],tiger:[766,1550,1430],wax:[1940,960,1600],
@@ -99,8 +101,9 @@ stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))move(e)};
 el('mix').oninput=()=>split(el('mix').value);
 el('onlyA').onclick=()=>split(100);el('onlyB').onclick=()=>split(0);el('half').onclick=()=>split(50);
 el('view').onchange=resize;window.addEventListener('resize',resize);
-const sides=[['a','left','filesA',0],['b','right','filesB',1]];
+const sides=[['a','left','filesA'],['b','right','filesB']];
 const ready=new Set();
+let paired=false;
 frames.forEach(([label],i)=>{
  if(i===0||i===3)return; // These two controls do not have layers.
  const option=new Option(label,String(i));el('source').add(option);option.disabled=true;
@@ -126,11 +129,20 @@ async function checkFrames(){
    const option=el(id).options[i];option.disabled=false;option.text=label;
   }
  }));
- const available=[...ready.keys()].sort((a,b)=>a-b);
- for(const [id,img,links,index] of sides){
-  if(el(img).hasAttribute('src')||!available.length)continue;
-  el(id).selectedIndex=ready.has(index)?index:available[index%available.length];
-  change(id,img,links);
+ const available=[...ready].sort((a,b)=>a-b);
+ if(!paired&&available.length){
+  stage.hidden=false;
+  // Use the 3 mm triplet and Garden 44 when ready. Keep checking until
+  // two distinct images are available, then leave both selectors alone.
+  const left=ready.has(5)?5:(available.find(i=>i!==8)??8);
+  const right=ready.has(8)?8:(available.find(i=>i!==left)??left);
+  for(const [i,[id,img,links]] of sides.entries()){
+   const choice=i===0?left:right;
+   if(el(img).hasAttribute('src')&&el(id).selectedIndex===choice)continue;
+   el(id).selectedIndex=choice;
+   change(id,img,links);
+  }
+  paired=available.length>1;
  }
  for(const option of el('source').options)option.disabled=!ready.has(Number(option.value));
  if(el('source').selectedOptions[0]?.disabled)

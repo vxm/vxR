@@ -1,0 +1,4 @@
+# Matched controls and a separately budgeted crystal detail window.
+scenes/garden_glass/quartz-forward-1.05.vx --samples 192 --out garden_paths/open/combined-192-4k.png --stats-out images/garden_paths/open/combined-192-4k.json --checkpoint images/garden_paths/open/combined-192-4k.vxcp
+scenes/garden_glass/quartz-forward-1.05.vx --samples 192 --light-paths --out garden_paths/open/paths-192-4k.png --stats-out images/garden_paths/open/paths-192-4k.json --checkpoint images/garden_paths/open/paths-192-4k.vxcp
+scenes/garden_glass/quartz-forward-1.05.vx --samples 512 --light-paths --detail 2176,960,672,672,4096 --out garden_paths/open/garden-crystal-4k.png --stats-out images/garden_paths/open/garden-crystal-4k.json --checkpoint images/garden_paths/open/garden-crystal-4k.vxcp

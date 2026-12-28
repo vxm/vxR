@@ -401,16 +401,15 @@ For the closer tiger placement, run `python3 -B tools/garden_quartz.py --tiger-f
 
 ### Garden light paths
 
-[Compare the crystal at 4K](scenes/garden/paths.html). The four views use the [same Garden](scenes/garden_glass/quartz-forward-1.05.vx) and Pretoria Gardens HDR sky. The viewer reads local outputs from `images/`. Keep the camera, sky, exposure and sample seed fixed for the first two runs. The third uses an independent seed and no filter. The last spends more camera rays on the crystal.
+[Compare the crystal at 4K](scenes/garden/paths.html). The [Open Garden](scenes/garden_glass/quartz-forward-1.05.vx) keeps a single carved 224³ tiger grid and its inset raven. The remaining platforms, screen grids and foreground urn are gone. A solid onyx support carries the rear sculpture. The lowered fence ends behind the bronze head. The [generator](tools/garden_open.py) keeps the same layout across the quartz, sand and physical camera views.
+
+The viewer reads local outputs from `images/garden_paths/open/`. Earlier studies have a different composition and live outside this folder. The [queue](queues/garden_paths.queue) runs the two 192-sample controls and the 512-sample view with 4,096 samples in a 672 × 672 crystal window. All three share a camera, sky, exposure and seed. The unfiltered 2,048-sample reference uses a separate seed. Keep the same executable to resume a partial frame.
 
 ~~~sh
-mkdir -p images/garden_glass images/garden_paths
-scene=scenes/garden_glass/quartz-forward-1.05.vx
-./build/vxR -r -scene "$scene" --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --out garden_glass/quartz-forward-1.05-4k.png --stats-out images/garden_glass/quartz-forward-1.05-4k.json
-./build/vxR -r -scene "$scene" --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --out garden_paths/paths-192-4k.png --stats-out images/garden_paths/paths-192-4k.json
-./build/vxR -r -scene "$scene" --res 3840x2160 --samples 2048 --seed 314159 --threads 2 --accel bvh --split-glass --no-denoise --out garden_paths/reference-2048-4k.png --stats-out images/garden_paths/reference-2048-4k.json
-./build/vxR -r -scene "$scene" --res 3840x2160 --samples 512 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --detail 2176,960,672,672,4096 --out garden_paths/garden-crystal-4k.png --stats-out images/garden_paths/garden-crystal-4k.json
-python3 -B tools/compare_light_paths.py --hero images/garden_paths/garden-crystal-4k
+mkdir -p images/garden_paths/open
+./build/vxR --queue queues/garden_paths.queue --res 3840x2160 --seed 271828 --threads 2 --accel bvh --split-glass --resume
+./build/vxR -r -scene scenes/garden_glass/quartz-forward-1.05.vx --res 3840x2160 --samples 2048 --seed 314159 --threads 2 --accel bvh --split-glass --no-denoise --out garden_paths/open/reference-2048-4k.png --stats-out images/garden_paths/open/reference-2048-4k.json --checkpoint images/garden_paths/open/reference-2048-4k.vxcp
+python3 -B tools/compare_light_paths.py --hero images/garden_paths/open/garden-crystal-4k
 ~~~
 
 For a still named `shot.png`, `shot.npy` remains the original unfiltered estimator. Each `shot.<layer>.npy` stores one additive contribution to it. Each file is scene-linear RGB64, about 190 MiB at 4K. A sample can contribute to multiple layers. The split uses the evaluated terms of the BRDF with their existing mixture weights, even when only one lobe supplied the ray. Secondary lighting stays with the event that the camera sees.
@@ -436,8 +435,8 @@ Run `python3 -B tools/test_light_paths.py build/vxR` for small synthetic control
 [Compare the Garden studies](scenes/garden/paths.html). Switch from **Separated** to **Sand · thin lens** for the material change, then from **Sand · thin lens** to **Sand · triplet** for the optics. The [queue](queues/garden_sand.queue) runs the sand scenes sequentially. CPU denoising uses the render thread budget too.
 
 ~~~sh
-mkdir -p images/garden_paths
-./build/vxR --queue queues/garden_sand.queue --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths
+python3 -B tools/garden_optics.py
+./build/vxR --queue queues/garden_sand.queue --resume --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths
 ~~~
 
 The [sand sculpture](scenes/garden_glass/quartz-sand.vx) uses a dielectric GGX material. Positive `sandGrainSize` sets the spacing of cells in object coordinates. `sandQuartzFraction` controls the fraction of pale, angular grains, `sandRelief` controls normal tilt and seam contrast, and `sandSeed` fixes the packing. Both fractions range from 0 to 1. The Garden uses 0.00041, 0.42, 0.43 and 319 respectively. Its mesh transform scales the spacing by about 12.47.
@@ -482,7 +481,7 @@ The file lists one surface per line in order from film to subject. Blank lines a
 
 Vertices must advance and adjacent surfaces must stay apart over their common aperture. A curved face must have an absolute radius larger than its clear semidiameter. Keep the first surface ahead of the stop, allowing contact at the vertex. The renderer checks focus and rejects rays that miss an opening or undergo total internal reflection. A queued render depends on the contents of its lens file.
 
-Compare each four-element view in the [viewer](scenes/garden/paths.html) with its matching triplet. Both 3 mm images use legacy pixel sampling. The 2 mm pair use the [box filter](#pixel-sampling). Each comparison holds the 7-blade rear stop, focus, camera pose, light, materials and 192-sample budget fixed. The four-element camera uses a 46.2261 mm gate to match paraxial framing. The gain compensates for the difference in sensor distance and normal-incidence transmission. That transmission falls from 68.94% to 56.91% with the additional interfaces and higher indices. Compare off-axis falloff at matched central exposure. The model omits coatings.
+Compare each four-element view in the [viewer](scenes/garden/paths.html) with its matching triplet. The straight-bladed 3 mm pair uses legacy pixel sampling. The 2 mm pair use the [box filter](#pixel-sampling). Each comparison holds the 7-blade rear stop, focus, camera pose, light, materials and 192-sample budget fixed. The four-element camera uses a 46.2261 mm gate to match paraxial framing. The gain compensates for the difference in sensor distance and normal-incidence transmission. That transmission falls from 68.94% to 56.91% with the additional interfaces and higher indices. Compare off-axis falloff at matched central exposure. The model omits coatings.
 
 ~~~sh
 python3 -B tools/garden_optics.py
@@ -491,6 +490,20 @@ python3 -B tools/test_lens.py
 ~~~
 
 The [focus test](tools/test_lens.py) images five luminous disks at the Garden focus distance. Both lenses use the same 3 mm aperture and full-pixel sampling. The 0.34 mm disks are finite, so their size and pixel integration both contribute to the measured spread. `images/optics/focus.json` records centroid, luminance sum, RMS radius and diameter enclosing 80% of the light. Recheck the original raw files with `--measure-only`.
+
+### Internal iris
+
+`stopZMM` on a physical camera moves the iris into an air gap measured from the rear sampling plane. The default zero preserves the original rear stop. A positive position must clear the full extent of the adjacent spherical faces. Garden 44 has room at 5.54 mm, between the second and third elements. The zero-thickness blades clip the actual refracted ray at this plane. Diameter, rotation, blade count and curvature still describe the physical opening.
+
+`pupilSampling = "guided"` combines a disk estimated from first-order optics with an unrestricted sample of the projected rear surface. Both densities enter the weight where the disks overlap. A missed opening contributes zero. `pupilSampling = "full"` selects the slower uniform control for internal stops. Refocusing updates the disk position and radius. Neither proposal changes the physical stop.
+
+The [iris queue](queues/garden_iris.queue) compares seven curved blades at 3 mm with full-pixel integration. Gain changes from 449.5444 to 420.9494 to match predicted axial exposure as the pupil magnification changes. Use the same gain in both cameras to study the physical exposure change.
+
+~~~sh
+python3 -B tools/garden_optics.py
+./build/vxR --queue queues/garden_iris.queue --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --resume
+python3 -B tools/test_lens.py --iris --out images/optics/iris
+~~~
 
 ### Aperture calibration
 

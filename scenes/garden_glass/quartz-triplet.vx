@@ -542,24 +542,6 @@ active = "true"
 
 node
 {
-name = "harbour"
-type = "vxGrid"
-active = "false"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.02 0.01 0.41 1]
-    size = 1.42
-    resolution = 10
-    fill = "cave"
-    roomMin = -10 -0.274 -10
-    roomMax = 10 15 10
-    mouthRadius = 0
-    skylightRadius = 0
-    color = 3 17 34
-    shader = "paint"
-    bevelRadius = 0.02201
-}
-
-node
-{
 name = "echo_base"
 type = "vxCylinder"
 active = "true"
@@ -594,24 +576,6 @@ active = "true"
     color = 250 249 246
     shader = "veined_marble"
     smoothAngle = 58
-}
-
-node
-{
-name = "terrace"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.332 0.0025 0.762 1]
-    size = 1.405
-    resolution = 23
-    fill = "cave"
-    roomMin = -10 -0.0891304348 -10
-    roomMax = 10 15 10
-    mouthRadius = 0
-    skylightRadius = 0
-    color = 30 4 3
-    shader = "paint"
-    bevelRadius = 0.0094684783
 }
 
 node
@@ -755,35 +719,6 @@ active = "true"
 
 node
 {
-name = "almanac"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.592 -0.224 -0.924 1]
-    size = 0.952
-    resolution = 15
-    fill = "cave"
-    roomMin = -10 -0.5730666667 -10
-    roomMax = 10 15 10
-    mouthRadius = 0
-    skylightRadius = 0
-    color = 81 19 6
-    shader = "cinnabar"
-    bevelRadius = 0.0098373333
-}
-
-node
-{
-name = "evening_star"
-type = "vxSphere"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.592 -0.231 -0.924 1]
-    radius = 0.249
-    color = 237 166 64
-    shader = "sun"
-}
-
-node
-{
 name = "seed_ring"
 type = "vxCylinder"
 active = "true"
@@ -804,20 +739,6 @@ active = "true"
     radius = 0.454
     color = 253 242 225
     shader = "moonstone"
-}
-
-node
-{
-name = "dust"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 2.508 -0.288 -0.904 1]
-    size = 0.824
-    resolution = 32
-    color = 52 68 58
-    shader = "alloy"
-    bevelRadius = 0.0037
-    studs = 1
 }
 
 node
@@ -879,24 +800,6 @@ active = "true"
 
 node
 {
-name = "miniature"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.592 -0.231 -0.924 1]
-    size = 0.767
-    resolution = 19
-    fill = "sphere"
-    noiseScale = 0.107
-    noiseCarve = 0.556
-    noiseAdd = 1
-    studs = 0
-    bevelRadius = 0.006
-    color = 13 78 83
-    shader = "jade"
-}
-
-node
-{
 name = "paint"
 type = "vxShader"
 active = "true"
@@ -906,56 +809,6 @@ active = "true"
     ior = 1.5
     bumpStrength = 0.012
     bumpScale = 0.022
-}
-
-node
-{
-name = "wing2"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 3.79 2.3 -0.21 1]
-    size = 6
-    resolution = 51
-    fill = "mesh"
-    color = 3 17 34
-    shader = "paint"
-    bevelRadius = 0.013
-    studs = 0
-}
-
-node
-{
-name = "wing2_source"
-type = "vxGridGeometry"
-active = "true"
-    grid = "wing2"
-    transform = [0 0 -5.766 0 0 5.766 0 0 5.766 0 0 0 3.79 2.3 -0.21 1]
-    filePath = "../../scenes/lattice.ply"
-}
-
-node
-{
-name = "wing0"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.79 2.3 -0.21 1]
-    size = 6
-    resolution = 51
-    fill = "mesh"
-    color = 247 2 1
-    shader = "scarlet"
-    bevelRadius = 0.013
-    studs = 0
-}
-
-node
-{
-name = "wing0_source"
-type = "vxGridGeometry"
-active = "true"
-    grid = "wing0"
-    transform = [0 0 -5.766 0 0 5.766 0 0 5.766 0 0 0 -3.79 2.3 -0.21 1]
-    filePath = "../../scenes/lattice.ply"
 }
 
 node
@@ -1048,448 +901,6 @@ active = "true"
 
 node
 {
-name = "tile000"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.318 -1.996 1]
-    size = 0.764
-    resolution = 60
-    fill = "cave"
-    roomMin = -10 -0.48777777777777775 -10
-    roomMax = 10 15 10
-    mouthRadius = 0
-    skylightRadius = 0
-    color = 9 18 24
-    shader = "paint"
-    bevelRadius = 0.001528
-    studs = 1
-    fillColumns = 1
-}
-
-node
-{
-name = "tile000_relief"
-type = "vxGridGeometry"
-active = "true"
-    grid = "tile000"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.49117333 -1.996 1]
-    filePath = "../../scenes/garden/relief5.ply"
-}
-
-node
-{
-name = "tile001"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.318 -2.76 1]
-    size = 0.764
-    resolution = 72
-    fill = "cave"
-    roomMin = -10 -0.47716666666666663 -10
-    roomMax = 10 15 10
-    mouthRadius = 0
-    skylightRadius = 0
-    color = 3 35 48
-    shader = "paint"
-    bevelRadius = 0.0012733333333333333
-    studs = 1
-    fillColumns = 1
-}
-
-node
-{
-name = "tile001_relief"
-type = "vxGridGeometry"
-active = "true"
-    grid = "tile001"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -3.318 -0.48353333 -2.76 1]
-    filePath = "../../scenes/garden/relief8.ply"
-}
-
-node
-{
-name = "tile010"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.318 -1.996 1]
-    size = 0.764
-    resolution = 60
-    fill = "cave"
-    roomMin = -10 -0.5908571428571427 -10
-    roomMax = 10 15 10
-    mouthRadius = 0
-    skylightRadius = 0
-    color = 3 35 48
-    shader = "paint"
-    bevelRadius = 0.001528
-    studs = 1
-    fillColumns = 1
-}
-
-node
-{
-name = "tile010_relief"
-type = "vxGridGeometry"
-active = "true"
-    grid = "tile010"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.59304000 -1.996 1]
-    filePath = "../../scenes/garden/relief5.ply"
-}
-
-node
-{
-name = "tile011"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.554 -0.318 -2.76 1]
-    size = 0.764
-    resolution = 24
-    fill = "cave"
-    roomMin = -10 -0.606 -10
-    roomMax = 10 15 10
-    mouthRadius = 0
-    skylightRadius = 0
-    color = 29 23 17
-    shader = "paint"
-    bevelRadius = 0.004138333333333333
-    studs = 1
-    grounded = 1
-}
-
-node
-{
-name = "tile011_section0"
-type = "vxFractal"
-active = "true"
-    grid = "tile011"
-    axis = "y"
-    center = -2.5540000 -0.3940000 -2.7150000
-    width = 0.94
-    depth = 0.456
-    roll = 49
-    iterations = 82
-    bands = 3
-    orbitRelief = 0.32
-    trapRadius = 0.92
-    noiseRelief = 0.12
-    terraces = 6
-    growth = 1
-    operation = "add"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile011_section1"
-type = "vxFractal"
-active = "false"
-    grid = "tile011"
-    axis = "y"
-    center = -2.3680000 -0.4930000 -2.8770000
-    width = 0.54
-    depth = 0.258
-    roll = 129
-    iterations = 82
-    bands = 3
-    orbitRelief = 0.72
-    trapRadius = 0.55
-    noiseRelief = 0.72
-    terraces = 28
-    growth = 1
-    operation = "add"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile011_section2"
-type = "vxFractal"
-active = "false"
-    grid = "tile011"
-    axis = "y"
-    center = -2.7330000 -0.4556000 -2.9270000
-    width = 0.398
-    depth = 0.3328
-    roll = -64
-    iterations = 82
-    bands = 3
-    orbitRelief = 0.72
-    trapRadius = 1.22
-    noiseRelief = 0.72
-    terraces = 28
-    growth = 1
-    operation = "add"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile011_section3"
-type = "vxFractal"
-active = "false"
-    grid = "tile011"
-    axis = "y"
-    center = -2.5290000 -0.5326000 -2.9860000
-    width = 0.37
-    depth = 0.17880000000000001
-    roll = 196
-    iterations = 82
-    bands = 3
-    orbitRelief = 0.72
-    trapRadius = 0.82
-    noiseRelief = 0.72
-    terraces = 28
-    growth = 1
-    operation = "add"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile011_section4"
-type = "vxFractal"
-active = "true"
-    grid = "tile011"
-    axis = "z"
-    center = -2.5340000 -0.4476000 -2.9000000
-    width = 0.23320000000000002
-    depth = 0.59
-    roll = 14.7
-    iterations = 82
-    bands = 5
-    orbitRelief = 0.26
-    trapRadius = 0.08
-    noiseRelief = 0
-    terraces = 28
-    growth = -1
-    operation = "subtract"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile011_section5"
-type = "vxFractal"
-active = "true"
-    grid = "tile011"
-    axis = "x"
-    center = -2.6140000 -0.3244000 -2.7270000
-    width = 0.1716
-    depth = 0.65
-    roll = 27
-    iterations = 82
-    bands = 4
-    orbitRelief = 0.33
-    trapRadius = 0.24
-    noiseRelief = 0
-    terraces = 28
-    growth = -1
-    operation = "subtract"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile021"
-type = "vxGrid"
-active = "true"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -1.79 -0.318 -2.76 1]
-    size = 0.764
-    resolution = 18
-    fill = "cave"
-    roomMin = -10 -0.606 -10
-    roomMax = 10 15 10
-    mouthRadius = 0
-    skylightRadius = 0
-    color = 62 39 19
-    shader = "paint"
-    bevelRadius = 0.005517777777777778
-    studs = 1
-    grounded = 1
-}
-
-node
-{
-name = "tile021_section0"
-type = "vxFractal"
-active = "true"
-    grid = "tile021"
-    axis = "y"
-    center = -1.7900000 -0.4540000 -2.7150000
-    width = 0.94
-    depth = 0.336
-    roll = -28
-    iterations = 82
-    bands = 3
-    orbitRelief = 0.32
-    trapRadius = 0.92
-    noiseRelief = 0.12
-    terraces = 6
-    growth = 1
-    operation = "add"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile021_section1"
-type = "vxFractal"
-active = "false"
-    grid = "tile021"
-    axis = "y"
-    center = -1.9760000 -0.5260000 -2.8770000
-    width = 0.54
-    depth = 0.192
-    roll = 52
-    iterations = 82
-    bands = 3
-    orbitRelief = 0.72
-    trapRadius = 0.55
-    noiseRelief = 0.72
-    terraces = 28
-    growth = 1
-    operation = "add"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile021_section2"
-type = "vxFractal"
-active = "false"
-    grid = "tile021"
-    axis = "y"
-    center = -1.6110000 -0.4988000 -2.9270000
-    width = 0.398
-    depth = 0.2464
-    roll = -141
-    iterations = 82
-    bands = 3
-    orbitRelief = 0.72
-    trapRadius = 1.22
-    noiseRelief = 0.72
-    terraces = 28
-    growth = 1
-    operation = "add"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile021_section3"
-type = "vxFractal"
-active = "false"
-    grid = "tile021"
-    axis = "y"
-    center = -1.7650000 -0.5548000 -2.9860000
-    width = 0.37
-    depth = 0.13440000000000002
-    roll = 119
-    iterations = 82
-    bands = 3
-    orbitRelief = 0.72
-    trapRadius = 0.82
-    noiseRelief = 0.72
-    terraces = 28
-    growth = 1
-    operation = "add"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile021_section4"
-type = "vxFractal"
-active = "true"
-    grid = "tile021"
-    axis = "z"
-    center = -1.8100000 -0.4908000 -2.9000000
-    width = 0.1696
-    depth = 0.59
-    roll = -8.4
-    iterations = 82
-    bands = 5
-    orbitRelief = 0.26
-    trapRadius = 0.08
-    noiseRelief = 0
-    terraces = 28
-    growth = -1
-    operation = "subtract"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "tile021_section5"
-type = "vxFractal"
-active = "true"
-    grid = "tile021"
-    axis = "x"
-    center = -1.7300000 -0.4012000 -2.7270000
-    width = 0.12480000000000001
-    depth = 0.65
-    roll = -50
-    iterations = 82
-    bands = 4
-    orbitRelief = 0.33
-    trapRadius = 0.24
-    noiseRelief = 0
-    terraces = 28
-    growth = -1
-    operation = "subtract"
-    layerPalette = "6 6 5 5 5 10 10 12 12 15 15"
-}
-
-node
-{
-name = "vessel_copper"
-type = "vxGeometry"
-active = "true"
-    filePath = "../../scenes/verdigris/urncopper.ply"
-    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
-    color = 19 11 5
-    shader = "jade"
-    smoothAngle = 48
-}
-
-node
-{
-name = "vessel_gold"
-type = "vxGeometry"
-active = "true"
-    filePath = "../../scenes/verdigris/urngold.ply"
-    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
-    color = 221 165 55
-    shader = "sun"
-    smoothAngle = 48
-}
-
-node
-{
-name = "vessel_oxide"
-type = "vxGeometry"
-active = "true"
-    filePath = "../../scenes/verdigris/urnoxide.ply"
-    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
-    color = 5 6 6
-    shader = "onyx"
-    smoothAngle = 48
-}
-
-node
-{
-name = "vessel_patina"
-type = "vxGeometry"
-active = "true"
-    filePath = "../../scenes/verdigris/urnpatina.ply"
-    transform = [0.787 0 0 0 0 0.787 0 0 0 0 0.787 0 -0.99 -0.7 -7.05 1]
-    color = 34 19 7
-    shader = "jade"
-    smoothAngle = 48
-}
-
-node
-{
 name = "old_white"
 type = "vxShader"
 active = "true"
@@ -1522,7 +933,7 @@ name = "pickets0"
 type = "vxGeometry"
 active = "true"
     filePath = "../../scenes/garden/pickets0.ply"
-    transform = [1 0 0 0 0 8 0 0 0 0 1 0 0 -1.93 0 1]
+    transform = [1 0 0 0 0 8 0 0 0 0 1 0 1.48 -2.32 0 1]
     color = 196 182 141
     shader = "old_white"
 }
@@ -1533,7 +944,7 @@ name = "pickets1"
 type = "vxGeometry"
 active = "true"
     filePath = "../../scenes/garden/pickets1.ply"
-    transform = [1 0 0 0 0 8 0 0 0 0 1 0 0 -1.93 0 1]
+    transform = [1 0 0 0 0 8 0 0 0 0 1 0 1.48 -2.32 0 1]
     color = 181 164 122
     shader = "old_white"
 }
@@ -1544,7 +955,7 @@ name = "pickets2"
 type = "vxGeometry"
 active = "true"
     filePath = "../../scenes/garden/pickets2.ply"
-    transform = [1 0 0 0 0 8 0 0 0 0 1 0 0 -1.93 0 1]
+    transform = [1 0 0 0 0 8 0 0 0 0 1 0 1.48 -2.32 0 1]
     color = 205 191 152
     shader = "old_white"
 }
@@ -1555,7 +966,7 @@ name = "rails"
 type = "vxGeometry"
 active = "true"
     filePath = "../../scenes/garden/rails.ply"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 -1.93 0 1]
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.48 -2.32 0 1]
     color = 153 137 94
     shader = "old_white"
 }
@@ -1566,7 +977,7 @@ name = "pins"
 type = "vxGeometry"
 active = "true"
     filePath = "../../scenes/garden/pins.ply"
-    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 -1.93 0 1]
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 1.48 -2.32 0 1]
     color = 51 28 14
     shader = "alloy"
 }
@@ -250027,4 +249438,17 @@ type = "vxInstance"
 active = "true"
     source = "resin_pebble"
     transform = [0.08108555941892619 0 -0.3814775642861842 0 0 0.39 0 0 0.3814775642861842 0 0.08108555941892619 0 0.707300764402834 -0.42699939000000003 -3.1167908206277506 1]
+}
+
+node
+{
+name = "terrace_onyx"
+type = "vxCylinder"
+active = "true"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 -2.332 -0.3890673913 0.762 1]
+    radius = 0.668
+    height = 0.6218652174
+    color = 12 15 14
+    shader = "onyx"
+    bevelRadius = 0.015
 }

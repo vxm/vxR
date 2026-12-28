@@ -1,0 +1,3 @@
+# Seven curved blades, 3 mm diameter, shared camera and full-pixel integration.
+images/garden_paths/garden-44-rear.vx --out garden_paths/open/garden-44-rear-4k.png --stats-out images/garden_paths/open/garden-44-rear-4k.json --checkpoint images/garden_paths/open/garden-44-rear-4k.vxcp
+images/garden_paths/garden-44-iris.vx --out garden_paths/open/garden-44-iris-4k.png --stats-out images/garden_paths/open/garden-44-iris-4k.json --checkpoint images/garden_paths/open/garden-44-iris-4k.vxcp

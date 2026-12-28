@@ -1,4 +1,4 @@
-# Run python3 -B tools/garden_optics.py first. The two controls are the
-# original 3 mm triplet and the 2 mm triplet with full-pixel sampling.
-images/garden_paths/garden-44.vx --out garden_paths/garden-44-4k.png --stats-out images/garden_paths/garden-44-4k.json --checkpoint images/garden_paths/garden-44-4k.vxcp
-images/garden_paths/garden-44-box.vx --out garden_paths/garden-44-box-4k.png --stats-out images/garden_paths/garden-44-box-4k.json --checkpoint images/garden_paths/garden-44-box-4k.vxcp
+# Generate camera variants with python3 -B tools/garden_optics.py first.
+images/garden_paths/garden-44.vx --out garden_paths/open/garden-44-4k.png --stats-out images/garden_paths/open/garden-44-4k.json --checkpoint images/garden_paths/open/garden-44-4k.vxcp
+images/garden_paths/garden-44-box.vx --out garden_paths/open/garden-44-box-4k.png --stats-out images/garden_paths/open/garden-44-box-4k.json --checkpoint images/garden_paths/open/garden-44-box-4k.vxcp
+images/garden_paths/portrait-quartz.vx --out garden_paths/open/quartz-portrait-4k.png --stats-out images/garden_paths/open/quartz-portrait-4k.json --checkpoint images/garden_paths/open/quartz-portrait-4k.vxcp
