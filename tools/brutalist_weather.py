@@ -35,7 +35,7 @@ def sand():
     base.write_ground(base.OUT / 'wind.vxh', heights, 1/32)
 
 
-def concrete_maps():
+def concrete_maps(directory=None, plugs=True):
     # Same 9.6 x 4.8 m formwork module as the original. Recesses, washed
     # streaks and exposed aggregate share one mask for pigment and roughness.
     rng = np.random.default_rng(803)
@@ -56,10 +56,12 @@ def concrete_maps():
     tone = (208 + 6*coarse + 7*patches + 9*grit + 5*noise(280, 10)
             + rng.normal(0, 6, (4,4))[(y/1.2).astype(int), (x/2.4).astype(int)]
             - 10*wash - 16*run - 42*pits - 96*(rng.random(x.shape) < .024+.09*pits)
-            - 67*np.exp(-(joint/.010)**2) - 10*rim - 99*(plug < .027) - 23*(plug < .018))
+            - 67*np.exp(-(joint/.010)**2) - 10*rim)
+    if plugs:
+        tone = tone - 99*(plug < .027) - 23*(plug < .018)
     rough = np.clip(.735 + .15*pits + .054*rim + .03*grit - .036*run, .48, .97)
     for name, values in [('scoured', tone), ('scoured-rough', 255*rough)]:
-        with (base.OUT / (name+'.ppm')).open('wb') as out:
+        with ((directory or base.OUT) / (name+'.ppm')).open('wb') as out:
             out.write(f'P6\n{w} {h}\n255\n'.encode('ascii'))
             out.write(np.repeat(np.clip(values, 12, 252).astype(np.uint8), 3).tobytes())
 

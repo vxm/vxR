@@ -378,6 +378,14 @@ Use the [same executable](#resuming-an-interrupted-still) to resume. The EXR and
 
 The chipped stair noses and pier corners are geometry. Concrete staining and aggregate use paired albedo and roughness maps. The sand bed has 31.25 mm sample spacing, with smaller irregularities supplied by the shader. The [generator](tools/brutalist_weather.py) rebuilds this variant from the original Gusts scene and geometry routines. Run `python3 -B tools/brutalist_weather.py` with NumPy only when regenerating the included assets.
 
+For a separate [contact study](tools/brutalist_contact.py), keep the same sky, camera and copper shader. Replace painted tie marks on the main wall and beams with tapered recesses and let three small sand deposits overlap the main bed on steps 4, 5 and 7. The generator writes a separate scene under `images/brutalist/contact/` and leaves the 4K scene and checkpoint unchanged.
+
+```sh
+python3 -B tools/brutalist_contact.py
+./build/vxR -r -scene images/brutalist/contact/settled.vx --res 640x360 --samples 32 \
+  --accel bvh --seed 271828 --rng path --threads 1 --quiet --out brutalist/contact/settled.png
+```
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.

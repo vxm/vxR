@@ -132,8 +132,8 @@ class Concrete:
                               ((0,4,7,3), (2,1)), ((1,2,6,5), (2,1))]:
             self.face([points[i] for i in indices], axes)
 
-    def write(self, name, color):
-        with (OUT / (name + ".ply")).open("w") as f:
+    def write(self, name, color, directory=None):
+        with ((directory or OUT) / (name + ".ply")).open("w") as f:
             f.write(f"ply\nformat ascii 1.0\nelement vertex {len(self.vertices)}\n")
             f.write("property double x\nproperty double y\nproperty double z\nproperty double u\nproperty double v\n")
             f.write(f"element face {len(self.faces)}\nproperty list uchar uint vertex_indices\nend_header\n")
