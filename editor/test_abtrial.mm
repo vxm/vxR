@@ -85,6 +85,18 @@ void run() {
     reject([&]{ replay.verifyResults(); }, "Accepted missing results");
     results(replay);
     replay.verifyResults();
+    replay.saveMarks(replay.marks);
+    auto data=[NSData dataWithContentsOfFile:ns((trial.directory/"marks.json").string())];
+    NSDictionary *stats=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    // The first channel of B at (0,0) has a single nonzero high byte (0x3f).
+    // The corner marker's 9x9 footprint clips to 5x5.
+    double expected=.2126*(0x1p-15/25.);
+    check([stats[@"patches"] count]==3 && [stats[@"linearRGB64RMSE"] doubleValue]>0 &&
+          [stats[@"patches"][0][@"deltaY"] doubleValue]==expected &&
+          [stats[@"patches"][1][@"deltaY"] doubleValue]==0,"Incorrect raw patch report");
+    writeFile(trial.directory/"A.npy","replaced");
+    reject([&]{ replay.saveMarks(@[]); }, "Wrote a new report for changed masters");
+    results(replay);
     writeFile(trial.directory/"B.exr", "changed");
     reject([&]{ replay.verifyResults(); }, "Accepted modified output");
     for (auto leg : {"Binding","Repeat"}) {

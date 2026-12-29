@@ -22,6 +22,7 @@ struct ABTrial {
     void verifyInputs() const;
     void prepare();
     void verifyResults() const;
+    NSDictionary *times() const;
     NSString *png(const char *leg) const;
     Document variant(double value) const;
 };

@@ -55,7 +55,7 @@ NSString *selectionName(const ABTrial &trial) {
     ABCanvas *_canvas;
     NSButton *_run,*_apply,*_reveal,*_keep,*_open;
     NSSegmentedControl *_scope,*_mode;
-    NSTextField *_amount,*_prediction,*_status,*_readout,*_scopeLabel,*_warning,*_imageTitle;
+    NSTextField *_amount,*_prediction,*_status,*_readout,*_scopeLabel,*_warning,*_imageTitle,*_timings;
     NSScrollView *_users;
     NSSlider *_slider;
     BOOL _complete;
@@ -116,10 +116,12 @@ NSString *selectionName(const ABTrial &trial) {
     _scope.selectedSegment=_trial.local?0:1;
     [lhs addSubview:_scope];
     _scopeLabel=text(lhs,@"",NSMakeRect(20,224,263,21),11,true);
-    _users=[[NSScrollView alloc] initWithFrame:NSMakeRect(20,105,262,114)];
+    _users=[[NSScrollView alloc] initWithFrame:NSMakeRect(20,137,262,82)];
     _users.hasVerticalScroller=YES;
     _users.drawsBackground=NO;
     [lhs addSubview:_users];
+    _timings=text(lhs,@"",NSMakeRect(20,103,264,21),12,true);
+    _timings.toolTip=@"Elapsed seconds per renderer process, including scene loading and output.";
     _warning=text(lhs,@"",NSMakeRect(20,12,264,83),12);
     _warning.usesSingleLineMode=NO;
     _warning.lineBreakMode=NSLineBreakByWordWrapping;
@@ -227,9 +229,8 @@ NSString *selectionName(const ABTrial &trial) {
 - (void)controlTextDidChange:(NSNotification *)note {
     if (note.object==_amount) {
         try { _slider.doubleValue=[self roughness]; } catch (const std::exception &) {}
-    }
-    if (note.object==_amount) [self draftChanged];
-    else if (_complete) [self message:@"The prediction will be saved with the next run."];
+        [self draftChanged];
+    } else if (_complete) [self message:@"The prediction will be saved with the next run."];
 }
 - (BOOL)running { return _runner!=nil; }
 - (void)setBusy:(BOOL)busy {
@@ -240,6 +241,11 @@ NSString *selectionName(const ABTrial &trial) {
     _apply.enabled=_mode.enabled=!busy && _complete;
 }
 - (void)finishComparison {
+    try {
+        auto t=_trial.times();
+        if (t) _timings.stringValue=[NSString stringWithFormat:@"A   %.1f s          B   %.1f s",
+                                      [t[@"A"] doubleValue],[t[@"B"] doubleValue]];
+    } catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
     NSString *error=nil;
     if (![_canvas loadA:_trial.png("A") b:_trial.png("B") error:&error]) {
         [self issue:error]; return;
@@ -266,6 +272,7 @@ NSString *selectionName(const ABTrial &trial) {
         next->directory.clear();
     } catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
     _complete=NO;
+    _timings.stringValue=@"";
     _imageTitle.stringValue=@"RENDERING";
     [_canvas clear]; _mode.selectedSegment=0; _canvas.mode=0;
     ABRunner *worker=[ABRunner new];
@@ -289,12 +296,16 @@ NSString *selectionName(const ABTrial &trial) {
             self->_runner=nil;
             if (!next->directory.empty()) self->_trial=*next;
             [self setBusy:NO];
+            // The user can mark A while the repeat, binding and B are rendering.
+            if (!next->directory.empty() && ![self->_canvas.points isEqual:next->marks]) {
+                try { self->_trial.saveMarks(self->_canvas.points ?: @[]); }
+                catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
+            }
             if (failure) {
                 self->_imageTitle.stringValue=@"INCOMPLETE";
                 [self issue:failure];
                 return;
             }
-            [self marks:self->_canvas.points ?: @[]];
             [self finishComparison];
             [NSUserDefaults.standardUserDefaults setObject:ns((next->directory/"trial.json").string())
                                                      forKey:@"lastABTrial"];

@@ -7,6 +7,7 @@
 namespace studio {
 
 using ABRGB = std::array<double, 3>;
+inline double luminance(const ABRGB &c) { return .2126*c[0]+.7152*c[1]+.0722*c[2]; }
 
 // Scene-linear RGB64 from vxR's NPY masters, in top-to-bottom row order.
 struct ABPixels {

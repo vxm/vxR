@@ -80,11 +80,25 @@ NSDictionary *outputs(const ABTrial &trial) {
     return files;
 }
 
-void checkPair(const fs::path &dir,const std::string &leg,bool requireEqual) {
+ABPixels checkPair(const fs::path &dir,const std::string &leg,bool requireEqual) {
     auto p=ABPixels::load(dir/"A.npy",dir/(leg+".npy"));
     if (p.width!=640 || p.height!=360) throw std::runtime_error("Unexpected render dimensions.");
     if (requireEqual && !p.identical)
         throw std::runtime_error(leg+" control differs from A. Comparison stopped. Inspect the raw files.");
+    return p;
+}
+
+NSDictionary *measurements(const ABPixels &pixels,NSArray *points) {
+    auto patches=[NSMutableArray array];
+    auto rgb=[](ABRGB v){ return @[@(v[0]),@(v[1]),@(v[2])]; };
+    for (NSArray *p in points) {
+        size_t x=[p[0] unsignedIntegerValue],y=[p[1] unsignedIntegerValue];
+        auto a=pixels.meanA(x,y),b=pixels.meanB(x,y),delta=pixels.meanDelta(x,y);
+        [patches addObject:@{@"center":p,@"A":rgb(a),@"B":rgb(b),@"B-A":rgb(delta),
+                             @"Y_A":@(luminance(a)),@"Y_B":@(luminance(b)),@"deltaY":@(luminance(delta))}];
+    }
+    return @{@"points":points,@"radius":@4,@"patches":patches,@"linearRGB64RMSE":@(pixels.rmse),
+             @"maxAbsoluteDifference":@(pixels.maxAbs),@"identical":@(pixels.identical)};
 }
 } // namespace
 
@@ -132,7 +146,17 @@ void ABTrial::prepare() {
 
 void ABTrial::saveMarks(NSArray *points) {
     marks=checkedMarks(points);
-    if (!directory.empty()) writeJSON(directory/"marks.json",@{@"points":marks});
+    if (directory.empty()) return;
+    if (!fs::exists(directory/"results.json")) {
+        writeJSON(directory/"marks.json",@{@"points":marks});
+        return;
+    }
+    // Refuse to attach new measurements to a replaced master.
+    NSDictionary *files=readJSON(directory/"results.json")[@"files"];
+    for (const auto file:{"A.npy","B.npy"})
+        if (![files isKindOfClass:NSDictionary.class] || ![files[ns(file)] isEqual:digest(directory/file)])
+            throw std::runtime_error("A raw master changed. Markers were not saved.");
+    writeJSON(directory/"marks.json",measurements(checkPair(directory,"B",false),marks));
 }
 
 ABTrial ABTrial::open(const fs::path &recipe) {
@@ -175,6 +199,13 @@ void ABTrial::verifyResults() const {
     checkPair(directory,"Repeat",true);
     if (local) checkPair(directory,"Binding",true);
     checkPair(directory,"B",false);
+}
+
+NSDictionary *ABTrial::times() const {
+    NSDictionary *t=readJSON(directory/"results.json")[@"processSeconds"];
+    if (![t isKindOfClass:NSDictionary.class] || ![t[@"A"] isKindOfClass:NSNumber.class] ||
+        ![t[@"B"] isKindOfClass:NSNumber.class]) return nil;
+    return t;
 }
 
 NSString *ABTrial::png(const char *leg) const {
@@ -226,7 +257,8 @@ NSString *ABTrial::png(const char *leg) const {
         }
         times[ns(leg)]=@(NSProcessInfo.processInfo.systemUptime-start);
         if (task.terminationStatus!=0) throw std::runtime_error("Render failed. See "+leg+".log.");
-        if (leg!="A") checkPair(dir,leg,leg!="B");
+        if (leg=="B") writeJSON(dir/"marks.json",measurements(checkPair(dir,leg,false),trial.marks));
+        else if (leg!="A") checkPair(dir,leg,true);
     }
     trial.verifyInputs();
     writeJSON(dir/"results.json",@{@"files":outputs(trial),@"processSeconds":times});

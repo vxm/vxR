@@ -20,7 +20,6 @@ void caption(NSString *text, CGFloat x, CGFloat y, NSColor *ink, double align=0)
     NSSize s=[text sizeWithAttributes:attrs];
     [text drawAtPoint:NSMakePoint(round(x-align*s.width),round(y-s.height/2)) withAttributes:attrs];
 }
-double luminance(const ABRGB &c) { return .2126*c[0]+.7152*c[1]+.0722*c[2]; }
 NSImage *imageFrom(NSBitmapImageRep *rep) {
     auto image=[[NSImage alloc] initWithSize:NSMakeSize(rep.pixelsWide,rep.pixelsHigh)];
     [image addRepresentation:rep];
