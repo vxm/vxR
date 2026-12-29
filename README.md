@@ -397,6 +397,8 @@ mkdir -p images/brutalist
   --checkpoint images/brutalist/aged-4k.vxcp
 ```
 
+Once both renders finish, use the [4K slider](scenes/brutalist/compare.html#copper) for the whole scene or [inspect Venus](scenes/brutalist/compare.html#detail) in matching 864 × 1080 crops. The viewer displays the PNGs and links to each full scene-linear EXR and unfiltered RGB64 array.
+
 `copperPatina` ranges from 0 (default, unchanged) to 1 (strong weathering). Positive values require `conductor = "copper"` and a positive `albedoScale`. The scale, `albedoSeed` and `albedoOctaves` set the local pattern, with streaks along material Y. Use `curvatureStrength` on a mesh to favour buildup in recesses and retain highlights on protruding edges.
 
 Exposed metal retains measured copper Fresnel. As coverage increases, dark oxide and then blue-green verdigris replace part of the metallic area with a rougher dielectric. These pigments use approximate linear RGB values and share one effective GGX roughness with the metal. The control describes an appearance and has no calibration in years.

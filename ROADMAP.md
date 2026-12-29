@@ -155,6 +155,8 @@ Use the raw RGB64 arrays with weights (0.2126729, 0.7151522, 0.0721750). The thr
 
 **Copper patina.** [Aged Venus](README.md#aging-the-copper-venus) adds object-space oxide and verdigris coverage to measured copper, with curvature-dependent wear. The matched scenes differ only by `copperPatina`. [Regression tests](tools/test_copper_patina.py) check the zero setting, translation, repeatability across worker counts and invalid materials. Shader tests check reciprocity and the direction of wear. The pigments are approximate. Measured patina spectra, separate roughness lobes and a model of corrosion over time remain open.
 
+**Sun Court copper comparison.** Both [4K frames](scenes/brutalist/compare.html#detail) used 256 fixed samples per pixel, depth 10, seed 271828, two workers and the same Kloofendal HDR dome and physical lens. With the same patch coordinates as above multiplied by six, mean unfiltered scene-linear luminance changed from 0.12974 to 0.07539 on the face and from 0.12690 to 0.04063 below the ribs at `copperPatina = 0.625`. The shaded step changed from 0.02786 to 0.02681. The comparison shows the response at one view and exposure. It does not establish optical accuracy against a measured sample.
+
 **Open.** Test convergence at larger depths and across seeds. Compare the [broken crests](scenes/brutalist/gusts.vx) with measured ripple spacing in a real sheltered site. The current drift shapes use procedural waves with slope relaxation. A wind and sediment simulation and explicit scattering between grains remain separate research questions.
 
 ### Caustics through meshes and multiple interfaces

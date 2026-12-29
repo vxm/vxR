@@ -14,12 +14,17 @@ select { color:inherit; background:#272725; border:1px solid #77746c; padding:.4
 a { color:#efbc91; text-underline-offset:.2em }
 img { display:block; width:100% }
 main { position:relative; aspect-ratio:16/9; background:#090909; cursor:ew-resize; touch-action:pan-y; --left:50% }
-main img { position:absolute; inset:0 }
+main img, #before { position:absolute; inset:0 }
+main.detail { aspect-ratio:4/5; width:min(100%,58vh); overflow:hidden; margin:auto }
+/* Show 864 × 1080 source pixels beginning at (2040, 432). */
+main.detail img { width:auto; height:200%; left:calc(-100% * 2040 / 864); top:-40% }
 #before { clip-path:inset(0 calc(100% - var(--left)) 0 0) }
 main::after { content:""; position:absolute; top:0; bottom:0; left:var(--left); width:1px; background:#ffe2b4 }
 input { width:100%; margin:.9em 0; accent-color:#efbc91 }
+main.detail + input { display:block; width:min(100%,58vh); margin:.9em auto }
 nav { display:grid; grid-template-columns:repeat(3,1fr); gap:1em; margin:1.5em 0 }
 nav img { margin-bottom:.35em; aspect-ratio:16/9 }
+[hidden] { display:none }
 </style>
 <header>
   <div><small>vxR &nbsp; / &nbsp; GARDEN 44i</small><h1>Sun Court</h1></div>
@@ -28,44 +33,69 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
       <option value="direct">Direct light only</option>
       <option value="neutral">Neutral sand · depth 10</option>
       <option value="gusts">Broken ripples · depth 10</option>
+      <option value="copper">Aged copper · 4K</option>
+      <option value="detail">Aged copper · detail</option>
     </select>
   </label>
 </header>
-<p>One Kloofendal HDR sky · 640 × 360 · 64 samples per pixel</p>
+<p id="settings"></p>
 <main id="frame">
-  <img src="../../images/brutalist/court.png" alt="Half-buried copper Venus in sunlight with golden sand at depth 10">
-  <img id="before" src="../../images/brutalist/direct.png" alt="Direct light only">
+  <img id="right" alt="">
+  <div id="before"><img id="left" alt=""></div>
 </main>
 <input id="split" type="range" aria-label="Left image coverage" value="50">
 <div class="row">
-  <div><span id="label">Direct light only</span> · <a id="control" href="../../images/brutalist/direct.exr">EXR</a></div>
-  <div>Golden sand · depth 10 · <a href="../../images/brutalist/court.exr">EXR</a></div>
+  <div><span id="label"></span> · <a id="control">EXR</a> · <a id="left-raw">RGB64</a></div>
+  <div><span id="comparison"></span> · <a id="result">EXR</a> · <a id="right-raw">RGB64</a></div>
 </div>
 <p id="note"></p>
+<p id="missing" role="alert" hidden>Render both scenes using the <a href="../../README.md#height-fields-and-sun-court">Sun Court instructions</a> to compare them here.</p>
 <nav aria-label="Other viewpoints and sky rotations">
-  <a href="../../images/brutalist/passage.png"><img src="../../images/brutalist/passage.png" alt="">Passage</a>
-  <a href="../../images/brutalist/steps.png"><img src="../../images/brutalist/steps.png" alt="">Steps</a>
-  <a href="../../images/brutalist/atrium.png"><img src="../../images/brutalist/atrium.png" alt="">Atrium</a>
+  <a href="../../images/brutalist/passage.png"><img alt="">Passage</a>
+  <a href="../../images/brutalist/steps.png"><img alt="">Steps</a>
+  <a href="../../images/brutalist/atrium.png"><img alt="">Atrium</a>
 </nav>
 <footer>Venus de Milo · Jonathan Beck, Scan the World · CC BY-SA 4.0</footer>
 <script>
 const frame = document.querySelector('#frame');
 const split = document.querySelector('#split');
 const mode = document.querySelector('#mode');
-const before = document.querySelector('#before');
+const left = document.querySelector('#left');
+const right = document.querySelector('#right');
+const missing = document.querySelector('#missing');
+left.onerror = right.onerror = () => { missing.hidden = false; };
 const notes = {
   direct: 'Drag across the face and torso to see the light reflected by the hall and sand. Both views sample the sun and sky at the first surface.',
   neutral: 'Watch the band of light below the ribs. The neutral control changes the two sand pigments to greys of matching linear luminance. The quartz grains keep their colour.',
-  gusts: 'Follow the lower edge of the frame. Two crossing ripple patterns break up the foreground crests. The statue and the slope at its waist stay in place.'
+  gusts: 'Follow the lower edge of the frame. Two crossing ripple patterns break up the foreground crests. The statue and the slope at its waist stay in place.',
+  copper: 'Drag across Venus to compare the two finishes. The only scene change is copperPatina at 0.625. Choose detail for a closer look.',
+  detail: 'Both crops show the same 864 × 1080 pixels of the 4K frames. Follow the copper highlights on the face and the blue-green deposits along the folds.'
 };
-mode.onchange = () => {
-  const stem = '../../images/brutalist/' + mode.value;
-  before.src = stem + '.png';
-  before.alt = mode.selectedOptions[0].text;
-  document.querySelector('#label').textContent = before.alt;
+function display() {
+  const aged = mode.value === 'copper' || mode.value === 'detail';
+  const folder = '../../images/brutalist/';
+  const a = folder + (aged ? 'weathered-4k' : mode.value);
+  const b = folder + (aged ? 'aged-4k' : 'court');
+  missing.hidden = true;
+  frame.classList.toggle('detail', mode.value === 'detail');
+  document.querySelector('nav').hidden = aged;
+  if (!aged) for (const img of document.querySelectorAll('nav img')) img.src = img.parentElement.href;
+  left.src = a + '.png';
+  right.src = b + '.png';
+  left.alt = aged ? 'Original copper' : mode.selectedOptions[0].text;
+  right.alt = aged ? 'Aged copper' : 'Golden sand · depth 10';
+  document.querySelector('#settings').textContent = 'One Kloofendal HDR sky · ' +
+      (aged ? '3840 × 2160 · 256 samples per pixel' : '640 × 360 · 64 samples per pixel');
+  document.querySelector('#label').textContent = left.alt;
+  document.querySelector('#comparison').textContent = right.alt;
   document.querySelector('#note').textContent = notes[mode.value];
-  document.querySelector('#control').href = stem + '.exr';
-};
+  document.querySelector('#control').href = a + '.exr';
+  document.querySelector('#result').href = b + '.exr';
+  document.querySelector('#left-raw').href = a + '.npy';
+  document.querySelector('#right-raw').href = b + '.npy';
+  split.value = mode.value === 'copper' ? 64 : 50;
+  split.oninput();
+}
 split.oninput = () => frame.style.setProperty('--left', split.value + '%');
 function move(e) {
   const rect = frame.getBoundingClientRect();
@@ -75,7 +105,13 @@ function move(e) {
 frame.onpointerdown = e => { frame.setPointerCapture(e.pointerId); move(e); };
 frame.onpointermove = e => { if (frame.hasPointerCapture(e.pointerId)) move(e); };
 frame.ondragstart = () => false;
-mode.onchange();
-split.oninput();
+function selectFromHash() {
+  const key = location.hash.slice(1);
+  mode.value = Object.hasOwn(notes, key) ? key : 'direct';
+  display();
+}
+mode.onchange = () => { location.hash = mode.value; };
+window.onhashchange = selectFromHash;
+selectFromHash();
 </script>
 </html>
