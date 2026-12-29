@@ -9,6 +9,14 @@
 namespace vxCore
 {
 
+/// Linear RGB equivalents of measured mineral reflectances under D65.
+/// These describe the deposits separately from the conductor's n and k.
+struct PatinaReflectance
+{
+	Color cuprite, malachite;
+	static const PatinaReflectance &usgs();
+};
+
 /// Measured optical constants for a bare metal in air. Named profiles
 /// are immutable and shared by all shaders and render workers.
 class Conductor

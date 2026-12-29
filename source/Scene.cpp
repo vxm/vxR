@@ -1391,6 +1391,12 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 			readNumber(material.roughness);
 		else if (name == "metallic")
 			hasMetallic = readNumber(material.metallic);
+		else if (name == "patinaSpectrum")
+		{
+			if (value.valueType != ValueType::kString || value.asString() != "usgs")
+				throw std::invalid_argument(node.name() + ": patinaSpectrum must be \"usgs\"");
+			material.patinaSpectrum = &PatinaReflectance::usgs();
+		}
 		else if (name == "copperPatina")
 		{
 			// The conductor selects GGX. A zero control alone must leave a legacy shader alone.
@@ -1484,10 +1490,10 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 	material.albedoSeed = parseSeed(albedoSeed);
 	if (material.conductor && !hasMetallic)
 		material.metallic = 1;
-	if (material.copperPatina > 0 &&
+	if ((material.copperPatina > 0 || material.patinaSpectrum) &&
 		(material.conductor != Conductor::find("copper") || !(material.albedoScale > 0) ||
 		 !std::isfinite(material.albedoScale)))
-		throw std::invalid_argument(node.name() + ": copperPatina requires copper and a finite positive albedoScale");
+		throw std::invalid_argument(node.name() + ": copperPatina and patinaSpectrum require copper and a finite positive albedoScale");
 	if (material.hasSand() &&
 		(material.conductor || material.metallic != 0 || material.curvatureMetallic != 0 ||
 		 !std::isfinite(material.ior) || material.ior < 1))
@@ -1500,8 +1506,8 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 		throw std::invalid_argument(node.name() + ": subsurface requires a dielectric with IOR >= 1");
 	if (model == "ggx" || model == "GGX" || (model.empty() && hasParameters))
 		return material;
-	if (material.copperPatina > 0)
-		throw std::invalid_argument(node.name() + ": copperPatina requires the GGX model");
+	if (material.copperPatina > 0 || material.patinaSpectrum)
+		throw std::invalid_argument(node.name() + ": copperPatina and patinaSpectrum require the GGX model");
 	return std::nullopt;
 }
 

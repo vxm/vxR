@@ -10,6 +10,7 @@ namespace vxCore
 
 class Visible;
 class Conductor;
+struct PatinaReflectance;
 struct ProjectedLobes;
 
 struct GgxMaterial
@@ -65,6 +66,7 @@ struct GgxMaterial
 	std::uint32_t sandSeed = 0;
 	// Weathering amount on the remaining measured copper area, in [0,1].
 	scalar copperPatina = 0;
+	const PatinaReflectance *patinaSpectrum = nullptr;
 	bool hasSand() const { return sandGrainSize > 0; }
 	scalar mediumField(const v3s &point) const;
 
@@ -143,6 +145,7 @@ private:
 	scalar m_metal = 0;
 	v3s m_surfaceN, m_n, m_v;
 	Color m_albedo, m_f0, m_diffuse;
+	Color m_deposit{0, 0, 0, 0}; // Area-weighted reflectance outside the dielectric interface.
 	scalar m_nv = 0, m_alpha = 0, m_viewRoot = 0;
 	scalar m_diffuseA = 1, m_diffuseB = 0;
 	scalar m_specularProbability = 0;

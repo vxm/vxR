@@ -152,6 +152,10 @@ def main():
     for name, amount in [('age-54', .54), ('aged', .625), ('age-77', .77)]:
         finish = scene.replace(copper, f'{copper}\n    copperPatina = {amount}')
         (base.OUT / f'{name}.vx').write_text(finish)
+        if name == 'aged':
+            measured = finish.replace(f'copperPatina = {amount}',
+                                      f'copperPatina = {amount}\n    patinaSpectrum = "usgs"')
+            (base.OUT / 'measured.vx').write_text(measured)
 
 
 if __name__ == "__main__":

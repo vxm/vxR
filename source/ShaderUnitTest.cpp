@@ -21,6 +21,7 @@
 #include "AdaptiveSampling.h"
 #include "Ggx.h"
 #include "Light.h"
+#include "LightPaths.h"
 #include "MathUtils.h"
 #include "Matrix44.h"
 #include "Plane.h"
@@ -1167,6 +1168,61 @@ void testCopperPatina()
 	if (!polished || !oxidized) fail("Copper patina lost its material range");
 }
 
+void testMineralPatina()
+{
+	// Independent integration of the original USGS rows with decimal
+	// arithmetic, the CIE 2-degree observer, and D65 normalization.
+	const auto &profile = PatinaReflectance::usgs();
+	auto matches = [](const Color &a, const Color &b) {
+		return std::abs(a.r() - b.r()) < 2e-13 && std::abs(a.g() - b.g()) < 2e-13 &&
+			   std::abs(a.b() - b.b()) < 2e-13;
+	};
+	if (!matches(profile.cuprite, Color(.0414971839335398, .03779019741932335, .03657224222102017, 1)) ||
+		!matches(profile.malachite, Color(.15088159567585424, .25292135098162931, .18686229754887993, 1)))
+		fail("USGS patina reflectance differs from independent D65 integration");
+
+	GgxMaterial m{.96, 1, 1.5};
+	m.conductor = Conductor::find("copper");
+	m.multipleScattering = true;
+	m.copperPatina = 1;
+	m.patinaSpectrum = &profile;
+	const auto n = v3s::constY;
+	const v3s l(.8, .6, 0);
+	const Color base(.45);
+	bool full = false, partial = false;
+	for (int i = 0; i < 128; ++i)
+	{
+		const v3s p(.017*i, -.031*i, .71);
+		const GgxBrdf front(m, base, n, n, p), side(m, base, n, l, p);
+		ProjectedLobes lobes;
+		const auto a = front.evaluate(l, &lobes), b = side.evaluate(n);
+		if (!matches(a.projected / l.y(), b.projected) || !matches(front.albedo(), side.albedo()) ||
+			!matches(a.projected, lobes.diffuse + lobes.specular) || !(a.pdf > 0 && b.pdf > 0))
+			fail("Measured patina lost reciprocity, lobe separation or sampling support");
+		partial |= lobes.specular.r() > 0 && lobes.diffuse.r() > 0;
+		if (!matches(front.albedo(), profile.malachite)) continue;
+		full = true;
+		if (!matches(lobes.specular, Color(0)) ||
+			!matches(lobes.diffuse, profile.malachite * (l.y()/MU::PI)) ||
+			std::abs(a.pdf - l.y()/MU::PI) > 2e-14)
+			fail("Covered copper gained a second reflection or incorrect PDF");
+
+		// This roughness is above the weathering floor, so the original
+		// dielectric can be checked independently at the same width.
+		auto mixed = m;
+		mixed.metallic = .65;
+		const GgxBrdf blend(mixed, base, n, n, p);
+		auto d = m;
+		d.conductor = nullptr;
+		d.patinaSpectrum = nullptr;
+		d.copperPatina = d.metallic = 0;
+		const GgxBrdf substrate(d, base, n, n, p);
+		if (!matches(blend.evaluate(l).projected, a.projected * .65 + substrate.evaluate(l).projected * .35))
+			fail("Measured deposit changed the original dielectric area");
+	}
+	if (!full || !partial) fail("Measured patina test missed a coverage regime");
+}
+
 void testCurvature()
 {
 	const v3s n = v3s::constY;
@@ -2130,6 +2186,7 @@ int ShaderUnitTest::run()
 	testGardenBundle();
 	testGgxAlbedo();
 	testCopperPatina();
+	testMineralPatina();
 	testCurvature();
 	testMeshCurvature();
 	testSmoothNormals();

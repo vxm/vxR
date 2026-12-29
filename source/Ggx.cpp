@@ -253,11 +253,10 @@ scalar variation(v3s p, unsigned octaves, std::uint32_t seed, scalar strength)
 	return total > 0 ? strength * sum / total : 0;
 }
 
-// Model area coverage rather than adding colour to conductor Fresnel. The
-// oxide and verdigris pigments are linear RGB approximations. The three
-// fractions share one effective GGX width at each surface sample.
+// Both finishes share the same weathering field and effective GGX width.
+// The measured finish reserves the converted area for a separate response.
 void ageCopper(const GgxMaterial &material, const v3s &point, scalar curvature,
-			   Color &pigment, scalar &metal, scalar &roughness)
+			   Color &pigment, scalar &metal, scalar &roughness, Color &deposit)
 {
 	const v3s p = point / material.albedoScale;
 	const auto seed = material.albedoSeed;
@@ -276,17 +275,23 @@ void ageCopper(const GgxMaterial &material, const v3s &point, scalar curvature,
 	const scalar coverage = transition((exposure-.14)/.59);
 	if (!(coverage > 0)) return;
 	const scalar green = transition((exposure-.72)/.36);
-	const Color oxide = mixPigment(Color(.089, .032, .013, 1),
-									Color(.058, .234, .184, 1), green);
 	const scalar converted = metal * coverage;
 	metal -= converted;
+	const scalar width = .56 + .16*green + .075*speckle;
+	roughness += converted * std::max(0., width - roughness);
+	if (const auto *s = material.patinaSpectrum)
+	{
+		// Retain the measurement's absolute scale, including at full coverage.
+		deposit = mixPigment(s->cuprite, s->malachite, green) * converted;
+		return;
+	}
+	const Color oxide = mixPigment(Color(.089, .032, .013, 1),
+									Color(.058, .234, .184, 1), green);
 	// Preserve the authored dielectric fraction when the surface was
 	// already a mixture, including the deposits from the curvature mask.
 	const scalar dielectric = 1 - metal;
 	if (dielectric > 0)
 		pigment = mixPigment(pigment, oxide * (1 + .38*speckle), saturate(converted / dielectric));
-	const scalar width = .56 + .16*green + .075*speckle;
-	roughness += converted * std::max(0., width - roughness);
 }
 } // namespace
 
@@ -443,8 +448,10 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 		roughness = saturate(roughness - mask * std::clamp(material.curvatureRoughness, -1.0, 1.0));
 		metal = saturate(metal + mask * std::clamp(material.curvatureMetallic, -1.0, 1.0));
 	}
+	const scalar originalMetal = metal;
 	if (material.copperPatina > 0 && metal > 0)
-		ageCopper(material, materialPoint, curved ? curvatureMask : 0, m_albedo, metal, roughness);
+		ageCopper(material, materialPoint, curved ? curvatureMask : 0, m_albedo, metal, roughness, m_deposit);
+	const scalar baseArea = 1 - (material.patinaSpectrum ? originalMetal : metal);
 	m_alpha = std::max(scalar(0.001), roughness * roughness);
 	const scalar a2 = m_alpha * m_alpha;
 	if (material.anisotropy != 0)
@@ -479,13 +486,14 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	m_matched = ior == 1;
 	if (material.roughBoundary || material.hasSand())
 		m_ior = ior;
-	if (material.conductor && metal > 0)
+	const bool hasConductor = material.conductor && originalMetal > 0;
+	if (hasConductor)
 	{
-		m_conductor = material.conductor;
+		if (metal > 0) m_conductor = material.conductor;
 		m_metal = metal;
 		// Only the dielectric fraction uses Schlick and the local pigment.
-		m_f0 = Color(dielectric * (1 - metal));
-		m_f90 = m_matched ? 0 : 1 - metal;
+		m_f0 = Color(dielectric * baseArea);
+		m_f90 = m_matched ? 0 : baseArea;
 	}
 	else
 	{
@@ -497,7 +505,7 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	// out the view term here and apply the light term in evaluate().
 	const scalar grazing = schlickWeight(m_nv);
 	const scalar trans = 1 - dielectric;
-	m_diffuse = m_albedo * ((1 - metal) * trans * trans * (m_matched ? 1 : 1 - grazing));
+	m_diffuse = m_albedo * (baseArea * trans * trans * (m_matched ? 1 : 1 - grazing));
 	if (material.subsurfaceMeanFreePath > 0)
 		m_diffuse = Color::zero;
 	else if (material.diffuseSigma > 0 && metal < 1)
@@ -517,16 +525,15 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 			const auto dielectricF = Color(m_matched ? 0 : dielectric + trans / 21);
 			const auto metalF = m_conductor ? m_conductor->averageReflectance()
 										   : m_albedo * (20.0 / 21) + Color(1.0 / 21);
-			m_multiple = (multipleWeight(dielectricF, deficit) * (1 - metal) +
+			m_multiple = (multipleWeight(dielectricF, deficit) * baseArea +
 						  multipleWeight(metalF, deficit) * metal) *
 						 (table.at(m_alpha, m_nv) / (MU::PI * deficit));
 			m_compensate = true;
 		}
 	}
-	if (m_conductor)
+	if (hasConductor)
 	{
-		// Give the denoiser the same bare-metal reflectance as the shader.
-		m_albedo = m_albedo * (1 - metal) + m_conductor->normalReflectance() * metal;
+		m_albedo = m_albedo * baseArea + material.conductor->normalReflectance() * metal + m_deposit;
 		if (metal == 1)
 		{
 			m_specularProbability = 1;
@@ -538,7 +545,7 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	// evaluation. Keep support for the grazing tail even on a dark surface.
 	const scalar spec = m_conductor ? luminance(fresnel(m_nv))
 									: luminance(m_f0) * (1 - grazing) + m_f90 * grazing;
-	const scalar diff = luminance(m_diffuse);
+	const scalar diff = luminance(m_diffuse) + luminance(m_deposit);
 	if (m_f90 > 0 || m_conductor)
 		m_specularProbability = diff == 0 ? 1 : std::clamp(spec / (spec + diff), 0.1, 0.9);
 }
@@ -707,6 +714,11 @@ GgxBrdf::Evaluation GgxBrdf::evaluate(const v3s &light, ProjectedLobes *lobes) c
 		const scalar azimuth = std::max(scalar(0), m_v.dot(light) - m_nv*nl);
 		diffuse *= m_diffuseA + m_diffuseB * azimuth / std::max(m_nv, nl);
 	}
+
+	// Powder reflectance is a proxy for the deposit's total return. The
+	// spectrum supplies no angular data, so use a reciprocal Lambertian
+	// response with no extra Fresnel or multiple scattering on that area.
+	if (m_deposit.alpha() > 0) diffuse += m_deposit * (1 / MU::PI);
 
 	// Visible-normal density divided by the reflection Jacobian 4 V.H.
 	const scalar pdfSpec = distribution / (2 * (m_nv + m_viewRoot));

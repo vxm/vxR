@@ -8,6 +8,19 @@ The GGX `conductor` setting selects one of the three immutable profiles below. T
 
 [copper.inc](copper.inc) and [gold.inc](gold.inc) each retain the 16 original rows from 0.3679 to 0.8211 µm, including one point beyond each integration limit. The only unit change is multiplication of wavelength by 1000. The sample spacing is nonuniform.
 
+## Copper mineral deposits
+
+The optional `patinaSpectrum = "usgs"` setting uses two laboratory reflectance spectra from Clark, R.N., Swayze, G.A., Wise, R.A., Livo, E., Hoefen, T.M., Kokaly, R.F., and Sutley, S.J. (2003), [USGS Digital Spectral Library splib05a, Open-File Report 03-395](https://doi.org/10.3133/ofr03395). The USGS Beckman measurements are directional-conical absolute reflectance (AREF). These are mineral-rich specimens with other constituents. Neither is a measurement on the Venus or a pure synthetic film.
+
+| Mineral and sample description | Original data | Linear RGB under D65 |
+| --- | --- | --- |
+| [Cuprite HS127](https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/M/cuprite_hs127.html) | [HS127.3B, record 2296](https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/M/cuprite_hs127.2296.asc) | (0.04149718, 0.03779020, 0.03657224) |
+| [Malachite HS254](https://pubs.usgs.gov/of/2003/ofr-03-395/DESCRIPT/M/malachite_hs254.html) | [HS254.3B, record 4267](https://pubs.usgs.gov/of/2003/ofr-03-395/ASCII/M/malachite_hs254.4267.asc) | (0.15088160, 0.25292135, 0.18686230) |
+
+[patina.inc](patina.inc) joins the two files on wavelength. Skip the first 16 lines of each file, retain 0.378600 through 0.781000 µm inclusive and multiply wavelengths by 1000. The 189 rows retain the two reflectance fractions unchanged and omit the standard deviations. All retained rows contain measurements. The renderer interpolates each curve to the 1 nm observer grid, integrates it under D65 and divides each linear RGB channel by the perfect reflector for the same illuminant. This uses the same compensated sums and white normalization as the bare conductors.
+
+The shader treats each sample as a diffuse proxy for the entire return from its share of the surface. This assumes Lambertian scattering because the measurements do not specify the angular distribution. The existing procedural weathering field sets the relative areas of the two deposits. The remaining copper and original dielectric retain their GGX responses. These data provide neither complex refractive indices nor a time or thickness calibration. Transport remains RGB.
+
 ## Tin bronze
 
 [bronze.inc](bronze.inc) is an **approximate digitization** of the measured Cu90 Sn10 markers in figures 2 and 3 of [Robin et al., *Virtual Replication of the Idalion Tablet*, VAST 2010, p. 20](https://diglib.eg.org/server/api/core/bitstreams/d3fec3d4-c1de-48e4-8f26-3c645f47003e/content#page=4). The alloy contains 90% copper and 10% tin. The same figures also show a separate **computed** curve for the tablet's 2.4% tin alloy. That curve is excluded.

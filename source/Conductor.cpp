@@ -36,6 +36,26 @@ constexpr bool validSpectrum(const Conductor::Sample (&s)[N])
 
 static_assert(validSpectrum(copper) && validSpectrum(bronze) && validSpectrum(gold));
 
+struct MineralSample
+{
+	scalar nm, cuprite, malachite;
+};
+constexpr MineralSample minerals[] = {
+#include "../data/spectra/patina.inc"
+};
+static_assert([] {
+	scalar previous = 0;
+	for (const auto &s : minerals)
+	{
+		if (!finitePositive(s.nm) || s.nm <= previous ||
+			!(s.cuprite >= 0 && s.cuprite <= 1 && s.malachite >= 0 && s.malachite <= 1))
+			return false;
+		previous = s.nm;
+	}
+	return minerals[0].nm <= cieDaylight[0].nm &&
+		   previous >= cieDaylight[std::size(cieDaylight) - 1].nm;
+}());
+
 template <class Reflectance>
 Color underDaylight(Reflectance f)
 {
@@ -52,6 +72,28 @@ Color bounded(const Color &c)
 			std::clamp(c.b(), 0.0, 1.0), 1};
 }
 } // namespace
+
+const PatinaReflectance &PatinaReflectance::usgs()
+{
+	// Evaluate the two spectra once. Mixing their linear RGB projections
+	// is equivalent to mixing their spectra before the linear integral.
+	static const PatinaReflectance result = [] {
+		const auto white = underDaylight([](std::size_t) { return 1.0; });
+		auto integrate = [&](scalar MineralSample::*field) {
+			std::size_t j = 1;
+			return underDaylight([&](std::size_t i) {
+				const scalar nm = cieDaylight[i].nm;
+				while (minerals[j].nm < nm) ++j;
+				const auto &a = minerals[j-1], &b = minerals[j];
+				const scalar t = (nm - a.nm) / (b.nm - a.nm);
+				return (1 - t) * (a.*field) + t * (b.*field);
+			}) / white;
+		};
+		return PatinaReflectance{bounded(integrate(&MineralSample::cuprite)),
+								bounded(integrate(&MineralSample::malachite))};
+	}();
+	return result;
+}
 
 const Conductor *Conductor::find(std::string_view name)
 {

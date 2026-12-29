@@ -68,4 +68,19 @@ with tempfile.TemporaryDirectory(prefix="vxR patina ") as tmp:
     render("scale", .8, albedoScale=0, invalid=True)
     render("wrong_model", .8, brdf="legacy", invalid=True)
 
+    usgs = '"usgs"'
+    assert plain.read_bytes() == render("usgs_zero", 0, patinaSpectrum=usgs).read_bytes()
+    measured = render("usgs", .8, patinaSpectrum=usgs)
+    parallel = render("usgs_parallel", .8, workers=2, patinaSpectrum=usgs)
+    assert measured.read_bytes() == parallel.read_bytes()
+    for reference in (plain, aged):
+        assert max(abs(a-b) for a, b in zip(raw_pixels(measured), raw_pixels(reference))) > 1e-5
+
+    # A disabled amount must still validate the selected spectrum and its host.
+    render("unknown_spectrum", 0, patinaSpectrum='"unknown"', invalid=True)
+    render("numeric_spectrum", 0, patinaSpectrum=1, invalid=True)
+    render("usgs_gold", 0, metal="gold", patinaSpectrum=usgs, invalid=True)
+    render("usgs_dielectric", 0, metal=None, patinaSpectrum=usgs, invalid=True)
+    render("usgs_legacy", 0, brdf="legacy", patinaSpectrum=usgs, invalid=True)
+
 print("Copper patina tests passed")
