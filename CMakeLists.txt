@@ -90,6 +90,7 @@ set(VXR_SOURCES
 	source/UnitTest.cpp
 	source/TriRef.cpp
 	source/TriangleMesh.cpp
+	source/HeightField.cpp
 	source/Stopwatch.cpp
 	source/Status.cpp
 	source/StandardShader.cpp

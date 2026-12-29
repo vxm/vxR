@@ -16,6 +16,7 @@
 #include "Conductor.h"
 #include "FractureCloud.h"
 #include "FractureImporter.h"
+#include "HeightField.h"
 #include "Light.h"
 #include "MathUtils.h"
 #include "MeshInstance.h"
@@ -800,7 +801,9 @@ void Scene::buildGrids()
 	for (const auto &geo : m_geometries)
 	{
 		auto *mesh = dynamic_cast<TriangleMesh *>(geo.get());
-		if (!mesh || mesh->triangleCount() == 0 || !mesh->boundingBox())
+		// Seat imported props only. Generated terrain has its own datum and
+		// must not move when another part of the scene uses a voxel grid.
+		if (!mesh || mesh->constructionPath().empty() || mesh->triangleCount() == 0 || !mesh->boundingBox())
 		{
 			continue;
 		}
@@ -1198,6 +1201,16 @@ void Scene::buildGeometries(unsigned workers)
 										 scale ? node->getScalar("emissionCurvatureScale") : 0);
 		if (prototype) prototypes.emplace(node->name(), geo);
 		node->bind(geo);
+	}
+
+	for (const auto &node : m_nodeDB->getNodesByType("vxHeightField"))
+	{
+		auto mesh = buildHeightField(*node);
+		material(node, mesh);
+		m_accel->addVisible(mesh);
+		m_geometries.emplace_back(mesh);
+		m_triangleMeshes.emplace_back(mesh);
+		node->bind(mesh);
 	}
 
 	const auto instances = m_nodeDB->getNodesByType("vxInstance");

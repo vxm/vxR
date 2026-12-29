@@ -929,6 +929,10 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 				if (key == "densityFile" && value.valueType == ValueType::kString)
 					checkpoint->assetDependency(FileUtils::resolve(value.asString()), "density");
 
+		for (const auto &field : sceneParser->getNodesByType("vxHeightField"))
+			if (const auto *file = field->attribute("filePath"); file && file->valueType == ValueType::kString)
+				checkpoint->assetDependency(FileUtils::resolve(file->asString()), "height");
+
 		for (const auto &camera : sceneParser->getNodesByType("vxCamera"))
 			if (const auto *file = camera->attribute("lensFile"); file && file->valueType == ValueType::kString)
 				checkpoint->assetDependency(FileUtils::resolve(file->asString()), "lens");
