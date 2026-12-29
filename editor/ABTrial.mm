@@ -27,7 +27,7 @@ NSDictionary *fingerprint(const ABTrial &trial) {
     auto hashes=[NSMutableDictionary dictionary];
     for (const auto &p:sceneAssets(trial.scene,trial.source.parent_path()))
         hashes[ns(p.string())]=digest(p);
-    return @{@"assets":hashes,@"vxR":digest(root()/"build/vxR"),@"settings":previewSettings()};
+    return @{@"assets":hashes,@"vxR":digest(root()/"build/vxR"),@"settings":previewSettings(trial.uhd())};
 }
 
 void writeJSON(const fs::path &path,id value) {
@@ -48,7 +48,7 @@ NSDictionary *readJSON(const fs::path &path) {
     return obj;
 }
 
-NSArray *checkedMarks(NSArray *points) {
+NSArray *checkedMarks(NSArray *points,const ABTrial &trial) {
     if (![points isKindOfClass:NSArray.class] || points.count>3)
         throw std::runtime_error("Invalid trial markers.");
     for (NSArray *p in points) {
@@ -56,7 +56,7 @@ NSArray *checkedMarks(NSArray *points) {
         for (int i=0;i<2;i++) {
             NSNumber *v=p[i];
             if (![v isKindOfClass:NSNumber.class] || v.doubleValue!=v.intValue ||
-                v.intValue<0 || v.intValue>=(i?360:640)) throw std::runtime_error("Invalid marker coordinate.");
+                v.intValue<0 || v.intValue>=(i?trial.height():trial.width())) throw std::runtime_error("Invalid marker coordinate.");
         }
     }
     return [points copy];
@@ -80,9 +80,10 @@ NSDictionary *outputs(const ABTrial &trial) {
     return files;
 }
 
-ABPixels checkPair(const fs::path &dir,const std::string &leg,bool requireEqual) {
+ABPixels checkPair(const ABTrial &trial,const std::string &leg,bool requireEqual) {
+    const auto &dir=trial.directory;
     auto p=ABPixels::load(dir/"A.npy",dir/(leg+".npy"));
-    if (p.width!=640 || p.height!=360) throw std::runtime_error("Unexpected render dimensions.");
+    if (p.width!=size_t(trial.width()) || p.height!=size_t(trial.height())) throw std::runtime_error("Unexpected render dimensions.");
     if (requireEqual && !p.identical)
         throw std::runtime_error(leg+" control differs from A. Comparison stopped. Inspect the raw files.");
     return p;
@@ -97,7 +98,8 @@ NSDictionary *measurements(const ABPixels &pixels,NSArray *points) {
         [patches addObject:@{@"center":p,@"A":rgb(a),@"B":rgb(b),@"B-A":rgb(delta),
                              @"Y_A":@(luminance(a)),@"Y_B":@(luminance(b)),@"deltaY":@(luminance(delta))}];
     }
-    return @{@"points":points,@"radius":@4,@"patches":patches,@"linearRGB64RMSE":@(pixels.rmse),
+    return @{@"points":points,@"patchSize":@(pixels.patchSize()),@"width":@(pixels.width),
+             @"height":@(pixels.height),@"patches":patches,@"linearRGB64RMSE":@(pixels.rmse),
              @"maxAbsoluteDifference":@(pixels.maxAbs),@"identical":@(pixels.identical)};
 }
 } // namespace
@@ -124,6 +126,26 @@ void ABTrial::verifyInputs() const {
         throw std::runtime_error("Renderer, settings or assets changed. Pin a new trial for these inputs.");
 }
 
+void ABTrial::setUHD(bool enabled) {
+    if (enabled==uhd_) return;
+    // Each preview pixel covers six UHD pixels per axis. Choose the upper
+    // middle pixel so [center-27, center+27) spans the original 9x9 footprint.
+    auto converted=[NSMutableArray array];
+    auto remap=[enabled](NSNumber *v){ return @(enabled ? v.intValue*6+3 : v.intValue/6); };
+    for (NSArray *p in checkedMarks(marks,*this))
+        [converted addObject:@[remap(p[0]),remap(p[1])]];
+    if (inputs) {
+        if (![inputs[@"settings"] isEqual:previewSettings(uhd_)])
+            throw std::runtime_error("Saved render settings do not match the selected resolution.");
+        NSMutableDictionary *updated=[inputs mutableCopy];
+        updated[@"settings"]=previewSettings(enabled);
+        inputs=updated;
+    }
+    directory.clear(); // A new size always starts a new run.
+    uhd_=enabled;
+    marks=converted.copy;
+}
+
 void ABTrial::prepare() {
     const auto b=variant(roughness);
     if (inputs) verifyInputs();
@@ -145,10 +167,11 @@ void ABTrial::prepare() {
 }
 
 void ABTrial::saveMarks(NSArray *points) {
-    marks=checkedMarks(points);
+    marks=checkedMarks(points,*this);
     if (directory.empty()) return;
     if (!fs::exists(directory/"results.json")) {
-        writeJSON(directory/"marks.json",@{@"points":marks});
+        writeJSON(directory/"marks.json",@{@"points":marks,@"width":@(width()),
+            @"height":@(height()),@"patchSize":@(uhd_?54:9)});
         return;
     }
     // Refuse to attach new measurements to a replaced master.
@@ -156,7 +179,7 @@ void ABTrial::saveMarks(NSArray *points) {
     for (const auto file:{"A.npy","B.npy"})
         if (![files isKindOfClass:NSDictionary.class] || ![files[ns(file)] isEqual:digest(directory/file)])
             throw std::runtime_error("A raw master changed. Markers were not saved.");
-    writeJSON(directory/"marks.json",measurements(checkPair(directory,"B",false),marks));
+    writeJSON(directory/"marks.json",measurements(checkPair(*this,"B",false),marks));
 }
 
 ABTrial ABTrial::open(const fs::path &recipe) {
@@ -176,10 +199,19 @@ ABTrial ABTrial::open(const fs::path &recipe) {
     auto t=pin(doc,str(info[@"source"]),selection);
     t.directory=dir;
     t.inputs=info[@"inputsSHA256"];
+    t.uhd_=[t.inputs[@"settings"] isEqual:previewSettings(true)];
+    if (![t.inputs[@"settings"] isEqual:previewSettings(t.uhd_)])
+        throw std::runtime_error("Unsupported trial resolution or render settings.");
     t.local=[info[@"local"] boolValue];
     t.roughness=[info[@"roughness"] doubleValue];
     t.prediction=info[@"prediction"];
-    t.marks=checkedMarks(readJSON(dir/"marks.json")[@"points"]);
+    auto markers=readJSON(dir/"marks.json");
+    // Older 640 × 360 trials saved coordinates without a raster size.
+    if ((t.uhd_ || markers[@"width"] || markers[@"height"] || markers[@"patchSize"]) &&
+        (![markers[@"width"] isEqual:@(t.width())] || ![markers[@"height"] isEqual:@(t.height())] ||
+         ![markers[@"patchSize"] isEqual:@(t.uhd_?54:9)]))
+        throw std::runtime_error("Saved patch dimensions do not match the trial.");
+    t.marks=checkedMarks(markers[@"points"],t);
     if (![names(t) isEqual:info[@"targets"]] || ![info[@"baseline"] isEqual:@(t.material.roughness)])
         throw std::runtime_error("Saved targets or base roughness changed.");
     auto check=[&](const char *file,const Document &scene) {
@@ -196,9 +228,9 @@ void ABTrial::verifyResults() const {
     if (!fs::exists(directory/"results.json")) throw std::runtime_error("Incomplete run. Render again to compare.");
     if (![readJSON(directory/"results.json")[@"files"] isEqual:outputs(*this)])
         throw std::runtime_error("A saved result has changed. Render again to compare.");
-    checkPair(directory,"Repeat",true);
-    if (local) checkPair(directory,"Binding",true);
-    checkPair(directory,"B",false);
+    checkPair(*this,"Repeat",true);
+    if (local) checkPair(*this,"Binding",true);
+    checkPair(*this,"B",false);
 }
 
 NSDictionary *ABTrial::times() const {
@@ -240,7 +272,7 @@ NSString *ABTrial::png(const char *leg) const {
         NSTask *task=[NSTask new];
         task.executableURL=[NSURL fileURLWithPath:ns((root()/"build/vxR").string())];
         task.currentDirectoryURL=[NSURL fileURLWithPath:ns(root().string())];
-        task.arguments=previewArguments(dir/(leg=="Repeat"?"A.vx":leg+".vx"),trial.png(leg.c_str()));
+        task.arguments=previewArguments(dir/(leg=="Repeat"?"A.vx":leg+".vx"),trial.png(leg.c_str()),trial.uhd());
         task.standardOutput=handle; task.standardError=handle;
         const auto start=NSProcessInfo.processInfo.systemUptime;
         @synchronized(self) {
@@ -257,8 +289,8 @@ NSString *ABTrial::png(const char *leg) const {
         }
         times[ns(leg)]=@(NSProcessInfo.processInfo.systemUptime-start);
         if (task.terminationStatus!=0) throw std::runtime_error("Render failed. See "+leg+".log.");
-        if (leg=="B") writeJSON(dir/"marks.json",measurements(checkPair(dir,leg,false),trial.marks));
-        else if (leg!="A") checkPair(dir,leg,true);
+        if (leg=="B") writeJSON(dir/"marks.json",measurements(checkPair(trial,leg,false),trial.marks));
+        else if (leg!="A") checkPair(trial,leg,true);
     }
     trial.verifyInputs();
     writeJSON(dir/"results.json",@{@"files":outputs(trial),@"processSeconds":times});

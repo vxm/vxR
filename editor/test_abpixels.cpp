@@ -58,6 +58,42 @@ void save(const fs::path &path, const std::string &bytes) {
     check(bool(out << bytes), "Writing test master failed");
 }
 
+void uhdPatches() {
+    Temp temp;
+    const auto path = temp.dir/"a.npy";
+    // A sparse NPY exercises the actual UHD stride and single-master loader.
+    const std::uint16_t one = 1;
+    const auto header = npy("2160, 3840, 3", {}, *reinterpret_cast<const unsigned char *>(&one) != 0);
+    std::ofstream out(path, std::ios::binary);
+    out << header;
+    auto put = [&](std::size_t x, std::size_t y, ABRGB value) {
+        out.seekp(header.size() + (y*3840 + x)*sizeof(ABRGB));
+        out.write(reinterpret_cast<const char *>(value.data()), sizeof(ABRGB));
+    };
+    put(0, 0, {900,0,0});
+    // Copper Court's preview marker (276,148) covers [272,281) x [144,153).
+    put(272*6-1, 144*6, {1,0,0});
+    put(272*6, 144*6, {2916,0,0});
+    put(1659, 891, {0,0,2916});
+    put(281*6-1, 153*6-1, {0,2916,0});
+    put(281*6-1, 153*6, {0,1,0});
+    put(3839, 2159, {0,900,0});
+    out.close();
+    check(bool(out), "Writing sparse UHD fixture failed");
+
+    const auto image = ABPixels::load(path, path);
+    check(image.patchSize() == 54 && image.identical && !image.blackA && !image.blackB &&
+          image.rmse == 0 && image.maxAbs == 0, "Wrong single-master UHD statistics");
+    check(image.meanA(1659,891) == ABRGB{1,1,1} && image.meanB(1659,891) == ABRGB{1,1,1} &&
+          image.meanDelta(1659,891) == ABRGB{}, "UHD marker did not preserve the preview footprint");
+    check(image.meanB(1659,891,0) == ABRGB{0,0,2916} && image.meanA(1659,891,1) == ABRGB{0,0,324},
+          "Explicit pixel radii changed with resolution");
+    check(image.meanA(3,3) == ABRGB{1,0,0} && image.meanB(3837,2157) == ABRGB{0,1,0},
+          "Promoted corner patches should span 30 x 30 pixels");
+    check(image.meanA(0,0) == ABRGB{900./729,0,0} && image.meanB(3839,2159) == ABRGB{0,900./784,0},
+          "UHD corner patches must clip the half-open bounds before dividing");
+}
+
 void compare() {
     Temp temp;
     const auto a = temp.dir/"a.npy", b = temp.dir/"b.npy";
@@ -102,6 +138,9 @@ void compare() {
     }
 
     save(a, npy("1, 1, 3", {{0,0,0}}));
+    const auto single = ABPixels::load(a,a);
+    check(single.patchSize() == 9 && single.identical && single.blackA && single.blackB &&
+          single.b(0,0) == ABRGB{} && single.delta(0,0) == ABRGB{}, "Black single-master comparison failed");
     save(b, npy("1, 1, 3", {{-0.,0,0}}));
     const auto zeros = ABPixels::load(a,b);
     check(zeros.blackA && zeros.blackB && !zeros.identical && zeros.rmse == 0, "Lost signed zero or valid black image");
@@ -120,6 +159,7 @@ void compare() {
 
 int main() try {
     compare();
+    uhdPatches();
     std::cout << "RGB64 comparisons passed\n";
     return 0;
 } catch (const std::exception &e) {

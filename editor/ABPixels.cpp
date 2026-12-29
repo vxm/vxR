@@ -89,11 +89,13 @@ struct Sum {
 };
 
 template<class Sample>
-ABRGB patch(const ABPixels &image, std::size_t x, std::size_t y, std::size_t radius, Sample sample) {
+ABRGB patch(const ABPixels &image, std::size_t x, std::size_t y, std::optional<std::size_t> r, Sample sample) {
     if (x >= image.width || y >= image.height) throw std::out_of_range("Patch center outside image");
+    const auto radius=r.value_or(image.patchSize()/2);
+    const auto farRadius=r.value_or((image.patchSize()-1)/2);
     const auto x0 = x - std::min(x, radius), y0 = y - std::min(y, radius);
-    const auto x1 = x + std::min(image.width - x - 1, radius);
-    const auto y1 = y + std::min(image.height - y - 1, radius);
+    const auto x1 = x + std::min(image.width - x - 1, farRadius);
+    const auto y1 = y + std::min(image.height - y - 1, farRadius);
     const double count = double((x1-x0+1)*(y1-y0+1));
     Sum sums[3];
     for (auto row = y0; row <= y1; ++row) for (auto col = x0; col <= x1; ++col) {
@@ -121,6 +123,12 @@ ABRGB patch(const ABPixels &image, std::size_t x, std::size_t y, std::size_t rad
 ABPixels ABPixels::load(const std::filesystem::path &aNPY, const std::filesystem::path &bNPY) {
     ABPixels image;
     image.left_ = readFrame(aNPY, image.width, image.height);
+    if (aNPY==bNPY) {
+        image.identical=true;
+        image.blackA=image.blackB=std::all_of(image.left_.begin(),image.left_.end(),
+            [](const ABRGB &v){ return v==ABRGB{}; });
+        return image;
+    }
     image.right_ = readFrame(bNPY, image.width, image.height);
     const auto n = image.left_.size();
     image.identical = !std::memcmp(image.left_.data(), image.right_.data(), n*sizeof(ABRGB));
@@ -151,19 +159,19 @@ std::size_t ABPixels::index(std::size_t x, std::size_t y) const {
 }
 
 ABRGB ABPixels::a(std::size_t x, std::size_t y) const { return left_.at(index(x,y)); }
-ABRGB ABPixels::b(std::size_t x, std::size_t y) const { return right_.at(index(x,y)); }
+ABRGB ABPixels::b(std::size_t x, std::size_t y) const { return (right_.empty()?left_:right_).at(index(x,y)); }
 ABRGB ABPixels::delta(std::size_t x, std::size_t y) const {
     const auto l = a(x,y), r = b(x,y);
     return {r[0]-l[0], r[1]-l[1], r[2]-l[2]};
 }
 
-ABRGB ABPixels::meanA(std::size_t x, std::size_t y, std::size_t radius) const {
+ABRGB ABPixels::meanA(std::size_t x, std::size_t y, std::optional<std::size_t> radius) const {
     return patch(*this, x, y, radius, [&](auto i, auto j){ return a(i,j); });
 }
-ABRGB ABPixels::meanB(std::size_t x, std::size_t y, std::size_t radius) const {
+ABRGB ABPixels::meanB(std::size_t x, std::size_t y, std::optional<std::size_t> radius) const {
     return patch(*this, x, y, radius, [&](auto i, auto j){ return b(i,j); });
 }
-ABRGB ABPixels::meanDelta(std::size_t x, std::size_t y, std::size_t radius) const {
+ABRGB ABPixels::meanDelta(std::size_t x, std::size_t y, std::optional<std::size_t> radius) const {
     return patch(*this, x, y, radius, [&](auto i, auto j){ return delta(i,j); });
 }
 

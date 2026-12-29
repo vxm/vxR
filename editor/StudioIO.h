@@ -24,13 +24,13 @@ inline std::string readFile(const std::filesystem::path &path) {
 }
 
 // Use the same sampling, acceleration and worker budget for a preview and each trial leg.
-inline NSArray<NSString *> *previewSettings() {
-    return @[@"--threads",@"2",@"--accel",@"bvh",@"--res",@"640x360",
+inline NSArray<NSString *> *previewSettings(bool uhd=false) {
+    return @[@"--threads",@"2",@"--accel",@"bvh",@"--res",uhd?@"3840x2160":@"640x360",
              @"--samples",@"16",@"--seed",@"271828",@"--quiet"];
 }
-inline NSArray<NSString *> *previewArguments(const std::filesystem::path &scene, NSString *png) {
+inline NSArray<NSString *> *previewArguments(const std::filesystem::path &scene, NSString *png,bool uhd=false) {
     auto args=[NSMutableArray arrayWithObjects:@"-r",@"-scene",ns(scene.string()),nil];
-    [args addObjectsFromArray:previewSettings()];
+    [args addObjectsFromArray:previewSettings(uhd)];
     [args addObjectsFromArray:@[@"--out",png]];
     return args;
 }

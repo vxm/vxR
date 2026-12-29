@@ -18,6 +18,10 @@ struct ABTrial {
 
     static ABTrial pin(const Document &,const std::filesystem::path &,const std::vector<size_t> &);
     static ABTrial open(const std::filesystem::path &recipe);
+    void setUHD(bool enabled);
+    bool uhd() const { return uhd_; }
+    int width() const { return uhd_ ? 3840 : 640; }
+    int height() const { return uhd_ ? 2160 : 360; }
     void saveMarks(NSArray *points);
     void verifyInputs() const;
     void prepare();
@@ -25,6 +29,8 @@ struct ABTrial {
     NSDictionary *times() const;
     NSString *png(const char *leg) const;
     Document variant(double value) const;
+private:
+    bool uhd_=false;
 };
 }
 

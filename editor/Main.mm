@@ -1153,15 +1153,18 @@ int main(int argc,const char **argv) {
     @autoreleasepool {
         if (argc>1 && !strcmp(argv[1],"--replay-ab")) {
             try {
-                if (argc!=3) throw std::runtime_error("Usage: vxRStudio --replay-ab /path/to/trial.json");
+                if (argc!=3 && !(argc==4 && !strcmp(argv[3],"--4k")))
+                    throw std::runtime_error("Usage: vxRStudio --replay-ab /path/to/trial.json [--4k]");
                 auto trial=ABTrial::open(fs::absolute(argv[2]).lexically_normal());
                 const auto previous=trial.directory;
                 if (fs::exists(previous/"results.json")) trial.verifyResults();
+                bool promote=argc==4 && !trial.uhd();
+                if (promote) trial.setUHD(true);
                 [[ABRunner new] run:trial progress:^(NSString *status,BOOL){
                     std::cerr<<str(status)<<'\n';
                 }];
                 std::cout<<trial.directory.string()<<'\n';
-                if (fs::exists(previous/"results.json")) {
+                if (!promote && fs::exists(previous/"results.json")) {
                     for (const auto name:{"A.npy","B.npy"})
                         if (readFile(previous/name)!=readFile(trial.directory/name))
                             throw std::runtime_error(std::string("Replay differs from saved ")+name);

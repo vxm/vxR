@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <vector>
+#include <optional>
 
 namespace studio {
 
@@ -20,10 +21,12 @@ struct ABPixels {
     ABRGB b(std::size_t x, std::size_t y) const;
     ABRGB delta(std::size_t x, std::size_t y) const; // B minus A
 
-    // Square patches include the center pixel and clip at image edges.
-    ABRGB meanA(std::size_t x, std::size_t y, std::size_t radius = 4) const;
-    ABRGB meanB(std::size_t x, std::size_t y, std::size_t radius = 4) const;
-    ABRGB meanDelta(std::size_t x, std::size_t y, std::size_t radius = 4) const;
+    // Preserve the angular extent of a 9x9 preview patch at 4K. Explicit
+    // radii keep symmetric pixel neighborhoods for callers needing them.
+    std::size_t patchSize() const { return width==3840 && height==2160 ? 54 : 9; }
+    ABRGB meanA(std::size_t x, std::size_t y, std::optional<std::size_t> radius = {}) const;
+    ABRGB meanB(std::size_t x, std::size_t y, std::optional<std::size_t> radius = {}) const;
+    ABRGB meanDelta(std::size_t x, std::size_t y, std::optional<std::size_t> radius = {}) const;
 
 private:
     std::vector<ABRGB> left_, right_;

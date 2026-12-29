@@ -30,6 +30,19 @@ struct Fixture {
     }
 };
 
+NSMutableDictionary *readRecord(const fs::path &path) {
+    auto data=[NSData dataWithContentsOfFile:ns(path.string())];
+    check(data!=nil, "Missing JSON fixture");
+    id obj=[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+    check([obj isKindOfClass:NSMutableDictionary.class], "Malformed JSON fixture");
+    return obj;
+}
+
+void saveRecord(const fs::path &path, NSDictionary *record) {
+    auto json=[NSJSONSerialization dataWithJSONObject:record options:0 error:nil];
+    check([json writeToFile:ns(path.string()) atomically:YES], "Cannot write JSON fixture");
+}
+
 // Handcrafted files let the verifier distinguish a digest mismatch from an
 // authentic control that differs from A, without executing a renderer.
 void results(const ABTrial &t, const std::string &badControl = {}) {
@@ -50,8 +63,87 @@ void results(const ABTrial &t, const std::string &badControl = {}) {
             files[ns(file)] = [[NSData dataWithBytes:digest length:sizeof digest] base64EncodedStringWithOptions:0];
         }
     }
-    auto json = [NSJSONSerialization dataWithJSONObject:@{@"files":files} options:0 error:nil];
-    check([json writeToFile:ns((t.directory/"results.json").string()) atomically:YES], "Cannot write fixture results");
+    saveRecord(t.directory/"results.json", @{@"files":files});
+}
+
+void resolution(const ABTrial &preview) {
+    const auto recipe=preview.directory/"trial.json";
+    const auto marks=preview.directory/"marks.json";
+    const auto originalRecipe=readFile(recipe), originalMarks=readFile(marks);
+    const auto settings=@[@"--threads",@"2",@"--accel",@"bvh",@"--res",@"640x360",
+                          @"--samples",@"16",@"--seed",@"271828",@"--quiet"];
+    auto record=readRecord(recipe);
+    check([record[@"format"] isEqual:@"vxRStudio.AB.1"] &&
+          [record[@"inputsSHA256"][@"settings"] isEqual:settings],"Changed the original preview budget");
+
+    // Before resolution selection, the recipe had only --res and marks had no dimensions.
+    saveRecord(marks,@{@"points":preview.marks,@"radius":@4});
+    auto legacy=ABTrial::open(recipe);
+    check(!legacy.uhd() && legacy.width()==640 && legacy.height()==360 &&
+          [legacy.marks isEqual:preview.marks],"Could not recover preview trial");
+    legacy.verifyResults();
+    writeFile(marks,originalMarks);
+
+    // Conversion must preserve input fingerprints even if a file changed since opening.
+    for (auto path:{"material.png","build/vxR"}) {
+        auto saved=readFile(path);
+        writeFile(path,"changed");
+        auto stale=legacy;
+        reject([&]{ stale.setUHD(true); stale.prepare(); },"4K promotion accepted changed inputs");
+        writeFile(path,saved);
+    }
+    auto draft=legacy;
+    draft.setUHD(true);
+    NSArray *centers=@[@[@3,@3],@[@3837,@2157],@[@195,@771]];
+    check(draft.uhd() && draft.width()==3840 && draft.height()==2160 && draft.directory.empty() &&
+          [draft.marks isEqual:centers],"Promotion did not map preview pixels to 4K patch centers");
+    draft.prepare();
+    const auto highRecipe=draft.directory/"trial.json";
+    auto high=ABTrial::open(highRecipe);
+    NSMutableArray *expected=[settings mutableCopy];
+    expected[5]=@"3840x2160";
+    auto highMarks=readRecord(high.directory/"marks.json");
+    check(high.directory!=preview.directory && high.uhd() && [high.inputs[@"settings"] isEqual:expected] &&
+          [high.inputs[@"assets"] isEqual:legacy.inputs[@"assets"]] &&
+          [high.inputs[@"vxR"] isEqual:legacy.inputs[@"vxR"]] &&
+          high.material.targets==legacy.material.targets && high.local==legacy.local &&
+          high.roughness==legacy.roughness && high.scene.serialize()==legacy.scene.serialize() &&
+          [high.prediction isEqual:legacy.prediction] && [high.marks isEqual:centers],
+          "Saved 4K draft changed more than resolution and patch positions");
+    check([highMarks[@"width"] intValue]==3840 && [highMarks[@"height"] intValue]==2160 &&
+          [highMarks[@"patchSize"] intValue]==54,"4K patch should cover six pixels per preview pixel");
+    writeFile(high.directory/"marks.json",originalMarks);
+    reject([&]{ ABTrial::open(highRecipe); },"Accepted preview patch metadata in a 4K trial");
+    saveRecord(high.directory/"marks.json",highMarks);
+    auto back=high;
+    back.setUHD(false);
+    check(!back.uhd() && [back.marks isEqual:legacy.marks] && [back.inputs isEqual:legacy.inputs],
+          "Preview to 4K round trip drifted");
+    high.saveMarks(@[@[@3839,@2159],@[@0,@0],@[@11,@6]]);
+    reject([&]{ high.saveMarks(@[@[@3840,@2159]]); },"Accepted a 4K marker beyond the right edge");
+    reject([&]{ high.saveMarks(@[@[@3839,@2160]]); },"Accepted a 4K marker beyond the bottom edge");
+    back=ABTrial::open(highRecipe);
+    back.setUHD(false);
+    check([back.marks isEqual:@[@[@639,@359],@[@0,@0],@[@1,@1]]],"Wrong containing preview pixel");
+
+    high.saveMarks(@[]); // A marker valid only in UHD must not mask a settings error.
+    // Valid hashes alone must not let a folder of preview files pass as a 4K result.
+    results(high);
+    reject([&]{ high.verifyResults(); },"Accepted a preview-sized result for a 4K trial");
+    for (NSString *bad in @[@"4096x2160",@"640x2160"]) {
+        auto changed=readRecord(highRecipe);
+        changed[@"inputsSHA256"][@"settings"][5]=bad;
+        saveRecord(highRecipe,changed);
+        reject([&]{ ABTrial::open(highRecipe); },"Accepted an unsupported resolution");
+    }
+    auto changed=readRecord(highRecipe);
+    changed[@"inputsSHA256"][@"settings"][5]=@"3840x2160";
+    changed[@"inputsSHA256"][@"settings"][7]=@"32";
+    saveRecord(highRecipe,changed);
+    reject([&]{ ABTrial::open(highRecipe); },"An allowed resolution masked a change in sample budget");
+    check(readFile(recipe)==originalRecipe && readFile(marks)==originalMarks,
+          "Promotion changed the source trial");
+    preview.verifyResults();
 }
 
 void run() {
@@ -86,14 +178,16 @@ void run() {
     results(replay);
     replay.verifyResults();
     replay.saveMarks(replay.marks);
-    auto data=[NSData dataWithContentsOfFile:ns((trial.directory/"marks.json").string())];
-    NSDictionary *stats=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    auto stats=readRecord(trial.directory/"marks.json");
     // The first channel of B at (0,0) has a single nonzero high byte (0x3f).
     // The corner marker's 9x9 footprint clips to 5x5.
     double expected=.2126*(0x1p-15/25.);
-    check([stats[@"patches"] count]==3 && [stats[@"linearRGB64RMSE"] doubleValue]>0 &&
+    check([stats[@"width"] intValue]==640 && [stats[@"height"] intValue]==360 &&
+          [stats[@"patchSize"] intValue]==9 && [stats[@"patches"] count]==3 &&
+          [stats[@"linearRGB64RMSE"] doubleValue]>0 &&
           [stats[@"patches"][0][@"deltaY"] doubleValue]==expected &&
           [stats[@"patches"][1][@"deltaY"] doubleValue]==0,"Incorrect raw patch report");
+    resolution(replay);
     writeFile(trial.directory/"A.npy","replaced");
     reject([&]{ replay.saveMarks(@[]); }, "Wrote a new report for changed masters");
     results(replay);
