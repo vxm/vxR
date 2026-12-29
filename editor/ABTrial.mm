@@ -17,10 +17,10 @@ namespace {
 // denoising, export and hashing. Closing or crashing releases it automatically.
 struct RunLock {
     int fd;
-    explicit RunLock(const fs::path &directory)
+    explicit RunLock(const fs::path &directory,bool resume)
         : fd(::open((directory/"runner.lock").c_str(),
-                    O_CREAT|O_EXCL|O_WRONLY|O_EXLOCK|O_NONBLOCK|O_CLOEXEC,0600)) {
-        if (fd<0) throw std::runtime_error("Cannot create trial runner lock.");
+                    (resume?0:O_CREAT|O_EXCL)|O_WRONLY|O_EXLOCK|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW,0600)) {
+        if (fd<0) throw std::runtime_error("Cannot lock this trial. Check for another running copy.");
     }
     RunLock(const RunLock &)=delete;
     RunLock &operator=(const RunLock &)=delete;
@@ -86,12 +86,17 @@ NSArray *names(const ABTrial &trial) {
     return result;
 }
 
-NSDictionary *outputs(const ABTrial &trial) {
+NSArray<NSString *> *stages(const ABTrial &trial) {
+    return trial.local ? @[@"A",@"Repeat",@"Binding",@"B"] : @[@"A",@"Repeat",@"B"];
+}
+
+NSDictionary *outputs(const ABTrial &trial,NSUInteger completed=4) {
     auto files=[NSMutableDictionary dictionary];
-    for (const std::string leg:{"A","Repeat","Binding","B"}) {
-        if (leg=="Binding" && !trial.local) continue;
+    for (NSString *stage in stages(trial)) {
+        if (!completed) break;
+        --completed;
         for (const auto ext:{".png",".npy",".exr"}) {
-            const auto name=leg+ext;
+            const auto name=str(stage)+ext;
             files[ns(name)]=digest(trial.directory/name);
         }
     }
@@ -169,6 +174,7 @@ void ABTrial::prepare() {
     if (inputs) verifyInputs();
     else inputs=fingerprint(*this);
     liveView=true;
+    checkpointing=true;
     directory=root()/"images/editor/ab"/str(NSUUID.UUID.UUIDString);
     if (!fs::create_directories(directory)) throw std::runtime_error("Trial folder already exists.");
     auto snapshot=[&](const char *file,const Document &doc){
@@ -180,7 +186,7 @@ void ABTrial::prepare() {
     snapshot("B.vx",b);
     writeJSON(directory/"trial.json",@{@"format":@"vxRStudio.AB.1",@"source":ns(source.string()),
         @"pinnedSHA256":digest(directory/"pinned.vx"),@"inputsSHA256":inputs,
-        @"targets":names(*this),@"local":@(local),@"roughness":@(roughness),@"liveView":@1,
+        @"targets":names(*this),@"local":@(local),@"roughness":@(roughness),@"liveView":@1,@"checkpoints":@1,
         @"prediction":prediction,@"baseline":@(material.roughness)});
     saveMarks(marks);
 }
@@ -247,13 +253,23 @@ ABProgress ABTrial::progress() const {
 bool ABTrial::stopRequested() const {
     return !directory.empty() && [NSFileManager.defaultManager fileExistsAtPath:ns((directory/"stop.request").string())];
 }
-void ABTrial::requestStop() const {
-    if (!liveView || directory.empty() || !fs::is_regular_file(directory/"runner.lock") ||
-        !progress().active || fs::exists(directory/"results.json"))
-        throw std::runtime_error("No active Studio runner is accepting stop requests.");
-    const int fd=::open((directory/"stop.request").c_str(),O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC,0600);
+static void request(const ABTrial &t,const char *file) {
+    if (!t.liveView || t.directory.empty() || !fs::is_regular_file(t.directory/"runner.lock") ||
+        !t.progress().active || fs::exists(t.directory/"results.json"))
+        throw std::runtime_error("No active Studio runner is accepting requests.");
+    const int fd=::open((t.directory/file).c_str(),O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC,0600);
     if (fd>=0) ::close(fd);
-    else if (errno!=EEXIST) throw std::runtime_error("Could not request a stop in this trial folder.");
+    else if (errno!=EEXIST) throw std::runtime_error("Could not send a request in this trial folder.");
+}
+void ABTrial::requestStop() const { request(*this,"stop.request"); }
+void ABTrial::requestPause() const {
+    if (!checkpointing) throw std::runtime_error("This runner predates pause support.");
+    request(*this,"pause.request");
+}
+bool ABTrial::paused() const {
+    std::error_code ec;
+    return checkpointing && !directory.empty() && fs::is_regular_file(directory/"paused.json",ec)
+        && !fs::exists(directory/"results.json",ec) && !stopRequested();
 }
 
 ABTrial ABTrial::open(const fs::path &recipe) {
@@ -278,6 +294,7 @@ ABTrial ABTrial::open(const fs::path &recipe) {
         throw std::runtime_error("Unsupported trial resolution or render settings.");
     t.local=[info[@"local"] boolValue];
     t.liveView=[info[@"liveView"] isEqual:@1];
+    t.checkpointing=[info[@"checkpoints"] isEqual:@1];
     t.roughness=[info[@"roughness"] doubleValue];
     t.prediction=info[@"prediction"];
     auto markers=readJSON(dir/"marks.json");
@@ -326,9 +343,53 @@ NSString *ABTrial::png(const char *leg) const {
     return ns((directory/(std::string(leg)+".png")).string());
 }
 
+namespace {
+void checkOutputPath(const fs::path &path) {
+    auto status=fs::symlink_status(path);
+    if (status.type()!=fs::file_type::not_found &&
+        (!fs::is_regular_file(status) || fs::hard_link_count(path)!=1))
+        throw std::runtime_error("Unexpected file in the trial folder — "+path.filename().string());
+}
+id checkpointHash(const fs::path &path) {
+    checkOutputPath(path);
+    return fs::exists(path)?(id)digest(path):NSNull.null;
+}
+NSDictionary *verifiedPause(const ABTrial &t) {
+    const auto &dir=t.directory;
+    if (!t.paused() || !fs::is_directory(fs::symlink_status(dir)) ||
+        !fs::equivalent(dir.parent_path(),root()/"images/editor/ab"))
+        throw std::runtime_error("Choose a paused Studio trial from this workspace.");
+    t.verifyInputs();
+    t.verifySnapshots();
+    auto state=readJSON(dir/"paused.json");
+    auto list=stages(t);
+    auto index=[list indexOfObject:state[@"stage"] ?: @""];
+    NSDictionary *times=state[@"processSeconds"];
+    NSNumber *elapsed=state[@"elapsed"];
+    if (![state[@"format"] isEqual:@"vxRStudio.Pause.1"] || index==NSNotFound ||
+        ![state[@"recipe"] isEqual:digest(dir/"trial.json")] ||
+        ![times isKindOfClass:NSDictionary.class] || times.count!=index ||
+        ![elapsed isKindOfClass:NSNumber.class] || !std::isfinite(elapsed.doubleValue) || elapsed.doubleValue<0)
+        throw std::runtime_error("The paused trial record or recipe has changed.");
+    for (NSUInteger i=0;i<index;++i) {
+        NSNumber *value=times[list[i]];
+        if (![value isKindOfClass:NSNumber.class] || !std::isfinite(value.doubleValue) || value.doubleValue<0)
+            throw std::runtime_error("Invalid stage time.");
+    }
+    if (![state[@"files"] isEqual:outputs(t,index)])
+        throw std::runtime_error("A completed stage has changed. Cannot resume.");
+    for (NSUInteger i=1;i<index;++i) checkPair(t,str(list[i]),true);
+    const auto leg=str(list[index]);
+    if (![state[@"checkpoint"] isEqual:checkpointHash(dir/(leg+".vxcheck"))])
+        throw std::runtime_error("The pixel checkpoint is missing or changed. Cannot resume.");
+    return state;
+}
+}
+void ABTrial::verifyPause() const { verifiedPause(*this); }
+
 @implementation ABRunner {
     NSTask *_task;
-    BOOL _cancelled;
+    BOOL _cancelled,_pausing;
 }
 - (void)cancel {
     @synchronized(self) {
@@ -336,50 +397,98 @@ NSString *ABTrial::png(const char *leg) const {
         if (_task.running) [_task terminate];
     }
 }
+- (void)pause {
+    @synchronized(self) {
+        _pausing=YES;
+        if (_task.running) [_task terminate];
+    }
+}
 - (void)run:(ABTrial &)trial progress:(void (^)(NSString *,BOOL))progress {
-    progress(@"Checking scene and asset fingerprints…",NO);
-    trial.prepare();
+    [self execute:trial resume:NO progress:progress];
+}
+- (void)resume:(ABTrial &)trial progress:(void (^)(NSString *,BOOL))progress {
+    [self execute:trial resume:YES progress:progress];
+}
+- (void)execute:(ABTrial &)trial resume:(BOOL)resuming progress:(void (^)(NSString *,BOOL))progress {
+    progress(resuming?@"Checking saved stages and pixels…":@"Checking scene and asset fingerprints…",NO);
+    if (!resuming) trial.prepare();
     auto dir=trial.directory;
-    RunLock running(dir);
-    auto times=[NSMutableDictionary dictionary];
-    unsigned i=0;
-    for (const std::string leg:{"A","Repeat","Binding","B"}) {
-        if (leg=="Binding" && !trial.local) continue;
+    RunLock running(dir,resuming);
+    auto list=stages(trial);
+    NSDictionary *saved=resuming?verifiedPause(trial):nil;
+    const auto first=saved?[list indexOfObject:saved[@"stage"]]:0;
+    NSMutableDictionary *times=saved?[saved[@"processSeconds"] mutableCopy]:[NSMutableDictionary dictionary];
+    NSMutableDictionary *files=saved?[saved[@"files"] mutableCopy]:[NSMutableDictionary dictionary];
+    auto recipe=digest(dir/"trial.json");
+    const auto pauseFile=dir/"pause.request";
+    // A viewer may already have requested another pause during verification.
+    // Only the writer that seals a pause consumes that request.
+    for (NSUInteger i=first;i<list.count;++i) {
+        const auto leg=str(list[i]);
+        const auto checkpoint=dir/(leg+".vxcheck");
+        const auto live=dir/(leg+".vxlive");
+        const bool continuing=resuming && i==first;
+        for (auto ext:{".vxcheck",".log",".vxlive",".png",".npy",".exr"})
+            checkOutputPath(dir/(leg+ext));
         trial.verifySnapshots();
         NSString *title=leg=="Repeat"?@"A/A repeat":leg=="Binding"?@"Local shader control":ns(leg);
-        ++i;
-        progress([NSString stringWithFormat:@"%u / %d    Rendering %@…",i,trial.local?4:3,title],i==2);
-        NSString *log=ns((dir/(leg+".log")).string());
-        [NSFileManager.defaultManager createFileAtPath:log contents:nil attributes:nil];
-        auto handle=[NSFileHandle fileHandleForWritingAtPath:log];
-        if (!handle) throw std::runtime_error("Cannot open render log.");
+        progress([NSString stringWithFormat:@"%lu / %lu    %@ %@…",i+1,list.count,
+                  continuing?@"Resuming":@"Rendering",title],i>0);
+        int fd=::open((dir/(leg+".log")).c_str(),O_WRONLY|O_CREAT|O_APPEND|O_NOFOLLOW|O_CLOEXEC,0600);
+        if (fd<0) throw std::runtime_error("Cannot open render log.");
+        auto handle=[[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
         NSTask *task=[NSTask new];
         task.executableURL=[NSURL fileURLWithPath:ns((root()/"build/vxR").string())];
         task.currentDirectoryURL=[NSURL fileURLWithPath:ns(root().string())];
-        task.arguments=previewArguments(dir/(leg=="Repeat"?"A.vx":leg+".vx"),trial.png(leg.c_str()),trial.uhd());
+        task.arguments=previewArguments(dir/(leg=="Repeat"?"A.vx":leg+".vx"),trial.png(leg.c_str()),
+                                        trial.uhd(),nil,ns(checkpoint.string()));
         task.standardOutput=handle; task.standardError=handle;
+        const double prior=continuing?[saved[@"elapsed"] doubleValue]:0;
         const auto start=NSProcessInfo.processInfo.systemUptime;
         dispatch_semaphore_t ended=dispatch_semaphore_create(0);
         task.terminationHandler=^(NSTask *){ dispatch_semaphore_signal(ended); };
         @synchronized(self) {
-            if (_cancelled || trial.stopRequested()) throw std::runtime_error("Trial stopped.");
-            NSError *error=nil;
-            if (![task launchAndReturnError:&error]) throw std::runtime_error(str(error.localizedDescription));
-            _task=task;
+            // Stop during verification must go through the same cleanup as
+            // Stop during rendering, even when no child was launched.
+            if (!_cancelled && !trial.stopRequested() && !_pausing && !fs::exists(pauseFile)) {
+                if (continuing && fs::exists(live)) fs::rename(live,dir/(leg+".last.vxlive"));
+                NSError *error=nil;
+                if (![task launchAndReturnError:&error]) throw std::runtime_error(str(error.localizedDescription));
+                _task=task;
+            }
         }
-        while (dispatch_semaphore_wait(ended,dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC))) {
-            if (trial.stopRequested()) {
-                [self cancel];
+        while (_task && dispatch_semaphore_wait(ended,dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC))) {
+            if (trial.stopRequested() || fs::exists(pauseFile)) {
+                if (trial.stopRequested()) [self cancel];
+                else [self pause];
                 dispatch_semaphore_wait(ended,DISPATCH_TIME_FOREVER);
                 break;
             }
         }
         [handle closeFile];
+        const auto elapsed=prior+NSProcessInfo.processInfo.systemUptime-start;
+        bool parked;
         @synchronized(self) {
             _task=nil;
-            if (_cancelled || trial.stopRequested()) throw std::runtime_error("Trial stopped.");
+            if (_cancelled || trial.stopRequested()) {
+                fs::remove(dir/"paused.json");
+                fs::remove(checkpoint);
+                throw std::runtime_error("Trial stopped.");
+            }
+            parked=_pausing || fs::exists(pauseFile);
         }
-        times[ns(leg)]=@(NSProcessInfo.processInfo.systemUptime-start);
+        if (parked || (continuing && task.terminationStatus!=0)) {
+            // The child has exited and cannot append while the checkpoint is sealed.
+            // A failed export can also leave a longer checkpoint. Keep it
+            // retryable, subject to the same full validation on next launch.
+            writeJSON(dir/"paused.json",@{@"format":@"vxRStudio.Pause.1",@"recipe":recipe,
+                @"stage":list[i],@"elapsed":@(elapsed),@"processSeconds":times,
+                @"files":files,@"checkpoint":checkpointHash(checkpoint)});
+            fs::remove(pauseFile);
+            if (!parked) throw std::runtime_error("Resume failed. See "+leg+".log before retrying.");
+            return;
+        }
+        times[list[i]]=@(elapsed);
         if (task.terminationStatus!=0) throw std::runtime_error("Render failed. See "+leg+".log.");
         if (leg=="B") {
             auto pair=checkPair(trial,leg,false);
@@ -388,9 +497,17 @@ NSString *ABTrial::png(const char *leg) const {
             writeJSON(dir/"marks.json",measurements(pair,points));
         }
         else if (leg!="A") checkPair(trial,leg,true);
+        for (const auto ext:{".png",".npy",".exr"}) {
+            auto name=leg+ext;
+            files[ns(name)]=digest(dir/name);
+        }
+        if (continuing) fs::remove(dir/"paused.json");
+        fs::remove(checkpoint);
+        fs::remove(dir/(leg+".last.vxlive"));
     }
     trial.verifyInputs();
-    auto files=outputs(trial);
+    if (![files isEqual:outputs(trial)] || ![recipe isEqual:digest(dir/"trial.json")])
+        throw std::runtime_error("An earlier result or the trial recipe changed during rendering.");
     trial.verifySnapshots();
     @synchronized(self) {
         if (_cancelled || trial.stopRequested()) throw std::runtime_error("Trial stopped.");

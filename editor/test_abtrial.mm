@@ -67,6 +67,74 @@ void results(const ABTrial &t, const std::string &badControl = {}) {
     saveRecord(t.directory/"results.json", @{@"files":files});
 }
 
+void pauseRecovery(const ABTrial &preview) {
+    auto job=preview;
+    job.directory.clear();
+    ABTrial *watch=&job;
+    // Pause from a second viewer before launching the dummy renderer.
+    [[ABRunner new] run:job progress:^(NSString *,BOOL) {
+        if (watch->directory.empty()) return;
+        auto attached=ABTrial::open(watch->directory/"trial.json");
+        attached.requestPause();
+    }];
+    auto dir=job.directory;
+    auto marker=dir/"paused.json";
+    auto paused=ABTrial::open(dir/"trial.json");
+    check(paused.paused() && !paused.progress().active && !paused.stopRequested(),"Paused run not recoverable");
+    paused.verifyPause();
+    reject([&]{ paused.verifyResults(); },"Paused run was published");
+    auto raw=readFile(marker);
+    auto asset=readFile("material.png");
+    writeFile("material.png","edited");
+    reject([&]{ paused.verifyPause(); },"Resume accepted a changed asset");
+    writeFile("material.png",asset);
+    writeFile(dir/"A.vxcheck","unexpected");
+    reject([&]{ paused.verifyPause(); },"Resume accepted an unexpected checkpoint");
+    fs::remove(dir/"A.vxcheck");
+    check(raw==readFile(marker),"Checking inputs modified the pause record");
+
+    // Supply one verified stage, as if pausing during Repeat. The runner must
+    // skip A, preserve its exact time and never write to its log or output.
+    results(paused);
+    NSDictionary *files=readRecord(dir/"results.json")[@"files"];
+    fs::remove(dir/"results.json");
+    auto record=readRecord(marker);
+    record[@"stage"]=@"Repeat";
+    record[@"processSeconds"]=@{@"A":@4.25};
+    record[@"elapsed"]=@2;
+    record[@"files"]=@{@"A.npy":files[@"A.npy"],@"A.exr":files[@"A.exr"],@"A.png":files[@"A.png"]};
+    saveRecord(marker,record);
+    paused.verifyPause();
+    auto a=readFile(dir/"A.png");
+    writeFile(dir/"A.png","replaced");
+    reject([&]{ paused.verifyPause(); },"Resume accepted a replaced completed stage");
+    writeFile(dir/"A.png",a);
+    auto worker=[ABRunner new];
+    __block int called=0;
+    [worker resume:paused progress:^(NSString *status,BOOL ready) {
+        if (![status containsString:@"Resuming"]) return;
+        if (ready && [status containsString:@"2 / 4"]) ++called;
+        [worker pause];
+    }];
+    auto again=readRecord(marker);
+    check(called==1 && paused.paused() && [again[@"stage"] isEqual:@"Repeat"] &&
+          [again[@"processSeconds"][@"A"] doubleValue]==4.25 && [again[@"elapsed"] doubleValue]>=2,
+          "Reopening lost the stage or process time");
+    paused.verifyPause();
+    // An attached viewer can send a second Pause while the owner checks
+    // completed stages. It must still be honored before starting the child.
+    writeFile(dir/"pause.request","");
+    [[ABRunner new] resume:paused progress:^(NSString *,BOOL) {}];
+    check(!fs::exists(dir/"pause.request"),"Second pause request not consumed");
+    paused.verifyPause();
+    auto stopped=[ABRunner new];
+    reject([&] {
+        [stopped resume:paused progress:^(NSString *,BOOL) { [stopped cancel]; }];
+    },"Stop during resume did not interrupt the run");
+    check(!paused.paused() && !fs::exists(marker) && readFile(dir/"A.png")==a,
+          "Stop during verification lost A or left a resumable run");
+}
+
 void resolution(const ABTrial &preview) {
     const auto recipe=preview.directory/"trial.json";
     const auto marks=preview.directory/"marks.json";
@@ -237,6 +305,7 @@ void run() {
           [stats[@"patches"][0][@"deltaY"] doubleValue]==expected &&
           [stats[@"patches"][1][@"deltaY"] doubleValue]==0,"Incorrect raw patch report");
     resolution(replay);
+    pauseRecovery(replay);
     writeFile(trial.directory/"A.npy","replaced");
     reject([&]{ replay.saveMarks(@[]); }, "Wrote a new report for changed masters");
     results(replay);

@@ -21,6 +21,7 @@ struct ABTrial {
     double roughness=0;
     bool local=true;
     bool liveView=true;
+    bool checkpointing=true;
     NSString *prediction=@"";
     NSArray *marks=@[];
     NSDictionary *inputs=nil;
@@ -35,6 +36,9 @@ struct ABTrial {
     ABProgress progress() const;
     bool stopRequested() const;
     void requestStop() const;
+    bool paused() const;
+    void requestPause() const;
+    void verifyPause() const;
     void verifyInputs() const;
     void verifySnapshots() const;
     void prepare();
@@ -51,5 +55,7 @@ private:
 // use the same ordered legs, controls and validation.
 @interface ABRunner : NSObject
 - (void)run:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
+- (void)resume:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
+- (void)pause;
 - (void)cancel;
 @end
