@@ -59,7 +59,7 @@ NSString *selectionName(const ABTrial &trial) {
     NSArray<NSView *> *_inspection;
     NSTextField *_liveNote;
     int _liveLeg;
-    NSButton *_run,*_apply,*_reveal,*_keep,*_open,*_clear;
+    NSButton *_run,*_pause,*_apply,*_reveal,*_keep,*_open,*_clear;
     NSSegmentedControl *_scope,*_mode,*_resolution;
     NSTextField *_zoom,*_budget,*_hints;
     NSProgressIndicator *_progress;
@@ -67,7 +67,7 @@ NSString *selectionName(const ABTrial &trial) {
     NSTextField *_amount,*_prediction,*_status,*_readout,*_scopeLabel,*_warning,*_imageTitle,*_timings;
     NSScrollView *_users;
     NSSlider *_slider;
-    BOOL _complete,_observing,_loading,_closed,_baselineRequested;
+    BOOL _complete,_observing,_loading,_closed,_baselineRequested,_paused;
 }
 - (instancetype)initWithTrial:(const ABTrial &)trial editor:(id<ABWorkspaceDelegate>)editor {
     auto w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1064,636)
@@ -92,7 +92,8 @@ NSString *selectionName(const ABTrial &trial) {
             _observing=YES;
             [self setBusy:YES];
             [self watchProgress];
-        } else [self loadComparison];
+        } else if (trial.paused()) [self showPaused];
+        else [self loadComparison];
     }
     return self;
 }
@@ -219,6 +220,9 @@ NSString *selectionName(const ABTrial &trial) {
     [v addSubview:_prediction];
     _run=button(v,@"Run A/B",NSMakeRect(318,22,107,33),self,@selector(run:));
     _run.bezelColor=ink(0x227a67);
+    _pause=button(v,@"Pause",NSMakeRect(318,22,89,33),self,@selector(pause:));
+    _pause.bezelColor=ink(0x227a67);
+    _pause.toolTip=@"Save this stage and completed pixels, then release the renderer.";
     _reveal=button(v,@"Files",NSMakeRect(425,22,62,33),self,@selector(reveal:));
     _status=text(v,@"Ready to render both controls and B.",NSMakeRect(496,27,363,22),12);
     _status.autoresizingMask=grow;
@@ -335,31 +339,64 @@ NSString *selectionName(const ABTrial &trial) {
 - (BOOL)running { return _runner!=nil || _observing; }
 - (BOOL)ownsRun { return _runner!=nil; }
 - (void)monitor:(id)sender {
-    BOOL active=self.running && (_runner || _trial.liveView);
+    BOOL active=_paused || (self.running && (_runner || _trial.liveView));
     BOOL showing=active && _monitor.selectedSegment==0;
     _monitor.hidden=!active;
     _mode.hidden=active;
     _live.hidden=_liveNote.hidden=!showing;
     for (NSView *item in _inspection) item.hidden=showing;
-    if (sender && showing) [self tick];
+    if (sender && showing && self.running) [self tick];
     if (sender && !showing) [self.window makeFirstResponder:_canvas];
 }
 - (void)setBusy:(BOOL)busy {
     BOOL canStop=_runner || (_observing && _trial.liveView);
-    _run.title=canStop?@"Stop":_observing?@"Following":_loading?@"Loading…":@"Run A/B";
+    BOOL canPause=_runner || (_observing && _trial.checkpointing);
+    _pause.hidden=!canPause;
+    _pause.enabled=canPause;
+    _run.frame=canPause?NSMakeRect(408,22,79,33):NSMakeRect(318,22,107,33);
+    _run.bezelColor=canPause?nil:ink(0x227a67);
+    _run.title=canStop?@"Stop":_paused?@"Resume":_observing?@"Following":_loading?@"Loading…":@"Run A/B";
+    _run.toolTip=canStop?@"End the trial without saving a resume point. Use Pause to keep progress.":nil;
     _run.enabled=!busy || canStop;
-    _amount.enabled=_slider.enabled=_scope.enabled=_prediction.enabled=_resolution.enabled=!busy;
+    _amount.enabled=_slider.enabled=_scope.enabled=_prediction.enabled=_resolution.enabled=!busy && !_paused;
+    _keep.title=_paused?@"Close":@"Keep A";
+    _reveal.hidden=canPause;
     _open.enabled=_keep.enabled=!_runner;
     _reveal.enabled=!_runner && !_trial.directory.empty();
     _apply.enabled=_mode.enabled=!busy && _complete;
     _clear.enabled=_complete || _baselineRequested;
-    _progress.hidden=!self.running;
+    _progress.hidden=!self.running && !_paused;
     [self monitor:nil];
+}
+- (void)pause:(id)sender {
+    try {
+        if (_runner) [_runner pause];
+        else if (_observing) _trial.requestPause();
+        else return;
+        _pause.enabled=_run.enabled=NO;
+        [self message:@"Saving progress…"];
+    } catch (const std::exception &e) { [self issue:ns(e.what())]; }
+}
+- (void)showPaused {
+    _paused=YES;
+    auto p=_trial.progress();
+    _imageTitle.stringValue=@"PAUSED";
+    _progress.doubleValue=((std::max(1,p.leg)-1)*100+(p.exporting?100:p.percent))/std::max(1,p.count);
+    _liveLeg=p.leg;
+    [_live begin:p.label ?: @"A"];
+    auto stem=str(p.name ?: @"A");
+    [_live refresh:ns((_trial.directory/(stem+".vxlive")).string()) width:_trial.width() height:_trial.height()];
+    [_live refresh:ns((_trial.directory/(stem+".last.vxlive")).string()) width:_trial.width() height:_trial.height()];
+    [_live paused];
+    [self setBusy:NO];
+    [self message:@"Saved. Safe to quit and resume later."];
+    if (p.leg>1 && !_baselineRequested) [self showBaseline];
 }
 - (void)watchProgress {
     __weak ABWorkspace *weak=self;
-    _liveLeg=0;
-    [_live begin:@"A"];
+    // Keep the last valid thumbnail while the renderer verifies and restores
+    // its checkpoint. A change of stage resets the monitor in tick.
+    if (!_liveLeg) [_live begin:@"A"];
     [self monitor:nil];
     [_timer invalidate];
     _timer=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer * _Nonnull __unused timer){
@@ -378,6 +415,7 @@ NSString *selectionName(const ABTrial &trial) {
     }
     if (_observing && !p.active) {
         [_timer invalidate]; _timer=nil; _observing=NO;
+        if (_trial.paused()) { [self showPaused]; return; }
         _imageTitle.stringValue=@"INCOMPLETE";
         [self setBusy:NO]; [self issue:_trial.stopRequested()?@"Trial stopped.":@"No recent progress. Reopen to check this run."];
         return;
@@ -407,7 +445,7 @@ NSString *selectionName(const ABTrial &trial) {
         ABCanvasContent *content=nil;
         @autoreleasepool { content=[ABCanvas prepareA:path b:path error:&error]; }
         dispatch_async(dispatch_get_main_queue(),^{
-            if (self->_closed || !self.running || ![path isEqual:self->_trial.png("A")]) return;
+            if (self->_closed || (!self.running && !self->_paused) || ![path isEqual:self->_trial.png("A")]) return;
             if (!content) { [self issue:error]; return; }
             [self->_canvas present:content];
             self->_clear.enabled=YES;
@@ -463,15 +501,18 @@ NSString *selectionName(const ABTrial &trial) {
     if (_observing) {
         try {
             _trial.requestStop();
-            _run.enabled=NO;
+            _pause.enabled=_run.enabled=NO;
             [self message:@"Stopping…"];
         } catch (const std::exception &e) { [self issue:ns(e.what())]; }
         return;
     }
-    if (_runner) { [self stop]; _run.enabled=NO; [self message:@"Stopping…"]; return; }
+    if (_runner) { [self stop]; _pause.enabled=_run.enabled=NO; [self message:@"Stopping…"]; return; }
+    // Render Preview may have started while this trial was paused.
+    if (![_editor trialAvailable]) return;
     [self.window makeFirstResponder:_canvas];
+    const BOOL resume=_paused;
     auto next=std::make_shared<ABTrial>(_trial);
-    try {
+    if (!resume) try {
         next->roughness=[self roughness];
         next->local=_scope.selectedSegment==0;
         next->prediction=_prediction.stringValue;
@@ -479,15 +520,19 @@ NSString *selectionName(const ABTrial &trial) {
         next->setUHD(_resolution.selectedSegment==1);
         next->directory.clear();
     } catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
-    _complete=_baselineRequested=NO;
-    _progress.doubleValue=0;
+    _complete=_paused=NO;
+    if (!resume) {
+        _liveLeg=0;
+        _baselineRequested=NO;
+        _progress.doubleValue=0;
+        [_canvas clear]; _canvas.points=next->marks;
+        [_monitor setEnabled:NO forSegment:1];
+        [_live begin:@"A"];
+    } else [_live restoring];
     [self patchHint:next->uhd()];
     _timings.stringValue=@"";
     _imageTitle.stringValue=@"RENDERING";
-    [_canvas clear]; _canvas.points=next->marks;
     _monitor.selectedSegment=0;
-    [_monitor setEnabled:NO forSegment:1];
-    [_live begin:@"A"];
     _mode.selectedSegment=0; _canvas.mode=0;
     ABRunner *worker=[ABRunner new];
     _runner=worker;
@@ -495,13 +540,13 @@ NSString *selectionName(const ABTrial &trial) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSString *failure=nil;
         try {
-            [worker run:*next progress:^(NSString *status,BOOL ready) {
+            auto update=^(NSString *status,BOOL ready) {
                 // The first callback precedes prepare(). Copy the path only after
                 // creation so the UI never reads a concurrently modified path.
                 auto active=next->directory.empty()?nullptr:std::make_shared<ABTrial>(*next);
                 dispatch_async(dispatch_get_main_queue(),^{
                     if (self->_closed || worker!=self->_runner) return;
-                    [self message:status];
+                    if (self->_run.enabled) [self message:status];
                     if (active && !self->_timer) {
                         self->_trial=*active;
                         self->_reveal.enabled=YES;
@@ -509,7 +554,9 @@ NSString *selectionName(const ABTrial &trial) {
                     }
                     if (ready && !self->_baselineRequested) [self showBaseline];
                 });
-            }];
+            };
+            if (resume) [worker resume:*next progress:update];
+            else [worker run:*next progress:update];
         } catch (const std::exception &e) { failure=ns(e.what()); }
         dispatch_async(dispatch_get_main_queue(),^{
             self->_runner=nil;
@@ -517,6 +564,18 @@ NSString *selectionName(const ABTrial &trial) {
             if (self->_closed) return;
             if (!next->directory.empty()) self->_trial=*next;
             else self->_canvas.points=self->_trial.marks;
+            if (failure && next->progress().active) {
+                // Another viewer acquired the run before we did.
+                self->_observing=YES;
+                [self setBusy:YES];
+                [self watchProgress];
+                return;
+            }
+            if (next->paused()) {
+                [self showPaused];
+                if (failure) [self issue:failure];
+                return;
+            }
             if (failure) {
                 self->_imageTitle.stringValue=@"INCOMPLETE";
                 [self setBusy:NO];
@@ -536,7 +595,7 @@ NSString *selectionName(const ABTrial &trial) {
 - (void)stop { [_runner cancel]; }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
     if (!_runner) return YES;
-    [self issue:@"Stop the trial before closing."];
+    [self issue:@"Pause to keep progress or stop before closing."];
     return NO;
 }
 - (void)reveal:(id)sender {

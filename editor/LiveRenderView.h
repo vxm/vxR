@@ -5,5 +5,7 @@
 @interface LiveRenderView : NSView
 - (void)begin:(NSString *)title;
 - (void)refresh:(NSString *)path width:(unsigned)width height:(unsigned)height;
+- (void)paused;
+- (void)restoring;
 - (void)finish:(NSString *)png stopped:(BOOL)stopped;
 @end

@@ -95,6 +95,18 @@ NSImage *thumbnail(studio::LiveFrame &frame) {
     _values.stringValue=[NSString stringWithFormat:@"Linear Y    ·    Mean  %.5g    ·    Peak  %.5g    ·    Finished pixels only",
                          frame->meanY,frame->peakY];
 }
+- (void)showCheckpointState:(NSString *)state {
+    _stage.stringValue=[NSString stringWithFormat:@"%@    ·    %@%@",_title,state,
+        _completed?[NSString stringWithFormat:@"    ·    %.2f%%",_bar.doubleValue]:@""];
+}
+- (void)paused {
+    [self showCheckpointState:@"Paused"];
+    if (!_completed) _values.stringValue=@"Paused before the first preview update";
+}
+- (void)restoring {
+    [self showCheckpointState:@"Restoring…"];
+    if (!_completed) _values.stringValue=@"Checking saved pixels and scene files";
+}
 - (void)finish:(NSString *)png stopped:(BOOL)stopped {
     auto result=png ? [[NSImage alloc] initWithContentsOfFile:png] : nil;
     if (result) _image.image=result;

@@ -3,16 +3,19 @@
 #import "ABWorkspace.h"
 #import "LiveRenderView.h"
 #import "SavedGroupsView.h"
+#import <CommonCrypto/CommonDigest.h>
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <charconv>
 #include <fstream>
+#include <fcntl.h>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include <sstream>
 #include <string_view>
 #include <unordered_set>
+#include <unistd.h>
 
 using namespace studio;
 namespace fs=std::filesystem;
@@ -48,6 +51,30 @@ NSButton *button(NSView *parent,NSString *title,NSRect frame,id target,SEL actio
 void alert(NSString *message) {
     auto a=[NSAlert new]; a.messageText=@"vxR Studio"; a.informativeText=message; [a runModal];
 }
+// A paused preview uses a frozen copy including any unsaved edits. The
+// renderer independently verifies its executable, settings and all assets
+// against the checkpoint before reusing a single pixel.
+NSData *previewSceneDigest(NSString *path) {
+    auto bytes=[NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
+    if (!bytes.length || bytes.length>UINT32_MAX) throw std::runtime_error("Cannot read the preview scene.");
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes.bytes,CC_LONG(bytes.length),digest);
+    return [NSData dataWithBytes:digest length:sizeof digest];
+}
+NSDictionary *previewRecord(NSString *folder) {
+    auto path=[folder stringByAppendingPathComponent:@"paused.plist"];
+    auto attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    if (![attrs.fileType isEqual:NSFileTypeRegular] || attrs.fileSize>65536) return nil;
+    auto record=[NSDictionary dictionaryWithContentsOfFile:path];
+    if (![record[@"format"] isEqual:@"vxRStudio.Preview.1"] ||
+        ![record[@"name"] isKindOfClass:NSString.class] ||
+        ![record[@"digest"] isKindOfClass:NSData.class] ||
+        ![record[@"bytes"] isKindOfClass:NSNumber.class] ||
+        ![record[@"live"] isKindOfClass:NSString.class] ||
+        ![record[@"live"] isEqual:[record[@"live"] lastPathComponent]] ||
+        ![[record[@"live"] pathExtension] isEqual:@"vxlive"]) return nil;
+    return record;
+}
 NSString *symbol(const std::string &type) {
     if (type=="vxCamera") return @"camera";
     if (type=="vxShader") return @"circle.lefthalf.filled";
@@ -76,7 +103,7 @@ NSString *symbol(const std::string &type) {
 }
 @end
 
-@interface Studio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSTableViewDataSource,NSTableViewDelegate,
+@interface Studio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSMenuDelegate,NSTableViewDataSource,NSTableViewDelegate,
                                 NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,SavedGroupsDelegate,ABWorkspaceDelegate>
 @property(nonatomic,copy) NSString *initialPath;
 @property(nonatomic,copy) NSString *smoke;
@@ -91,7 +118,8 @@ NSString *symbol(const std::string &type) {
     NSScrollView *_properties;
     NSTextField *_info, *_count, *_title, *_feedback;
     NSButton *_undo, *_redo, *_render, *_solo;
-    NSMenuItem *_renderItem;
+    NSMenuItem *_renderItem,*_pauseItem;
+    NSMenu *_pausedPreviews,*_pausedTrials;
     NSTask *_task;
     ABWorkspace *_workspace;
     std::vector<size_t> _rows;
@@ -102,12 +130,13 @@ NSString *symbol(const std::string &type) {
     NSInteger _matchedGroup;
     NSButton *_duplicate;
     bool _building, _closed;
+    NSUInteger _initialRequest;
     NSPanel *_resultPanel;
     LiveRenderView *_livePreview;
-    NSButton *_stopPreview,*_revealPreview;
+    NSButton *_stopPreview,*_revealPreview,*_pausePreview;
     NSTimer *_previewTimer;
-    BOOL _stopping;
-    NSString *_previewPath;
+    BOOL _stopping,_pausing;
+    NSString *_previewPath,*_pausedFolder;
     Document _doc;
     fs::path _path;
     std::string _saved;
@@ -130,11 +159,22 @@ NSString *symbol(const std::string &type) {
     [file addItemWithTitle:@"Save a Copy…" action:@selector(saveCopy:) keyEquivalent:@"S"].target=self;
     _renderItem=[file addItemWithTitle:@"Render Preview" action:@selector(render:) keyEquivalent:@"r"];
     _renderItem.target=self;
+    _pauseItem=[file addItemWithTitle:@"Pause Render Preview" action:@selector(togglePreviewPause:) keyEquivalent:@""];
+    _pauseItem.target=self;
+    _pauseItem.hidden=YES;
+    auto previews=[file addItemWithTitle:@"Resume Paused Preview" action:nil keyEquivalent:@""];
+    _pausedPreviews=[[NSMenu alloc] initWithTitle:previews.title];
+    _pausedPreviews.delegate=self;
+    previews.submenu=_pausedPreviews;
     [file addItem:[NSMenuItem separatorItem]];
     [file addItemWithTitle:@"Open Copper Court" action:@selector(openCourt:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@"b"].target=self;
     [file addItemWithTitle:@"Open A/B Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Reopen Last A/B Trial" action:@selector(lastTrial:) keyEquivalent:@"B"].target=self;
+    auto trials=[file addItemWithTitle:@"Paused A/B Trials" action:nil keyEquivalent:@""];
+    _pausedTrials=[[NSMenu alloc] initWithTitle:trials.title];
+    _pausedTrials.delegate=self;
+    trials.submenu=_pausedTrials;
     [file addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     auto edit=group(@"Edit");
     [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"].target=self;
@@ -248,7 +288,6 @@ NSString *symbol(const std::string &type) {
     // Leave Open and Quit usable while reading the initial document.
     _selection=-1;
     _window.title=@"vxR Studio";
-    _feedback.stringValue=@"Opening scene…";
     _saved=_doc.serialize();
     if (self.smoke) {
         [self openPath:self.initialPath];
@@ -257,25 +296,31 @@ NSString *symbol(const std::string &type) {
             std::cerr<<"Studio smoke "<<(ok?"passed":"failed")<<std::endl;
             exit(ok?0:1);
         });
-    } else {
-        const auto path=fs::absolute(str(self.initialPath)).lexically_normal();
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-            try {
-                auto loaded=std::make_shared<Document>(Document::parse(readFile(path)));
-                dispatch_async(dispatch_get_main_queue(),^{
-                    if (self->_path.empty() && !self->_closed)
-                        [self showDocument:std::move(*loaded) path:path];
-                });
-            } catch (const std::exception &e) {
-                NSString *message=ns(e.what());
-                dispatch_async(dispatch_get_main_queue(),^{
-                    if (!self->_path.empty() || self->_closed) return;
-                    self->_feedback.stringValue=@"Use Open to select a .vx scene";
-                    self->_feedback.toolTip=message;
-                });
-            }
-        });
-    }
+    } else [self loadInitialScene:self.initialPath];
+}
+
+// Switching to Copper Court while the first read is waiting on macOS
+// folder access must leave the recovery menus and Quit responsive too.
+- (void)loadInitialScene:(NSString *)file {
+    const NSUInteger request=++_initialRequest;
+    const auto path=fs::absolute(str(file)).lexically_normal();
+    _feedback.stringValue=@"Opening scene…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        try {
+            auto loaded=std::make_shared<Document>(Document::parse(readFile(path)));
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (request==self->_initialRequest && self->_path.empty() && !self->_closed)
+                    [self showDocument:std::move(*loaded) path:path];
+            });
+        } catch (const std::exception &e) {
+            NSString *message=ns(e.what());
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (request!=self->_initialRequest || !self->_path.empty() || self->_closed) return;
+                self->_feedback.stringValue=@"Use Open to select a .vx scene";
+                self->_feedback.toolTip=message;
+            });
+        }
+    });
 }
 
 - (BOOL)hasSelection { return _selection>=0 && size_t(_selection)<_doc.nodes().size(); }
@@ -976,12 +1021,12 @@ NSString *symbol(const std::string &type) {
 - (BOOL)mayExit {
     if (_task) {
         [_resultPanel orderFront:nil];
-        alert(@"A preview is running. Wait for it to finish or click Stop Render before quitting.");
+        alert(@"A preview is running. Click Pause to save progress, or Stop Render to end the preview before quitting.");
         return NO;
     }
     if (_workspace.ownsRun) {
         [_workspace showWindow:nil];
-        alert(@"An A/B render is in progress. Wait for it to finish or click Stop in the workspace before quitting.");
+        alert(@"Click Pause in A/B to save progress or Stop to end the trial before quitting.");
         return NO;
     }
     return [self mayClose];
@@ -1023,11 +1068,18 @@ NSString *symbol(const std::string &type) {
 }
 
 - (void)openCourt:(id)sender {
-    if ([self mayClose]) [self openPath:ns((root()/"editor/examples/Copper-Court.vx").string())];
+    if (![self mayClose]) return;
+    NSString *file=ns((root()/"editor/examples/Copper-Court.vx").string());
+    if (_path.empty()) [self loadInitialScene:file];
+    else [self openPath:file];
 }
 - (BOOL)trialAvailable {
     if (_workspace.ownsRun) { [_workspace showWindow:nil]; return NO; }
-    if (_task) { alert(@"Finish or stop Render Preview first."); return NO; }
+    if (_task) {
+        [_resultPanel makeKeyAndOrderFront:nil];
+        alert(@"Pause or finish Render Preview before starting an A/B trial.");
+        return NO;
+    }
     return [_window makeFirstResponder:_viewport];
 }
 - (void)presentTrial:(const ABTrial &)trial {
@@ -1064,6 +1116,13 @@ NSString *symbol(const std::string &type) {
     if ([self trialAvailable]) [self reviewTrial:sender.representedObject];
 }
 - (void)trialMenu:(NSButton *)sender {
+    auto menu=[NSMenu new];
+    [self populateTrials:menu pausedOnly:NO];
+    if (menu.numberOfItems) [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:@"Open Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(sender.bounds)) inView:sender];
+}
+- (void)populateTrials:(NSMenu *)menu pausedOnly:(BOOL)pausedOnly {
     // Read only the small recipes. An entire UHD trial can exceed a gigabyte.
     auto files=NSFileManager.defaultManager;
     auto base=ns((root()/"images/editor/ab").string());
@@ -1075,10 +1134,12 @@ NSString *symbol(const std::string &type) {
             [entries addObject:@{@"path":path,@"date":attrs.fileModificationDate}];
     }
     [entries sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date" ascending:NO]]];
-    auto menu=[NSMenu new];
+    [menu removeAllItems];
     for (NSDictionary *entry in entries) {
-        if (menu.numberOfItems==12) break;
+        if (!pausedOnly && menu.numberOfItems==12) break;
         NSString *path=entry[@"path"];
+        if (pausedOnly && ![files fileExistsAtPath:[path.stringByDeletingLastPathComponent
+            stringByAppendingPathComponent:@"paused.json"]]) continue;
         auto bytes=[NSData dataWithContentsOfFile:path];
         NSDictionary *info=bytes?[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil]:nil;
         if (![info isKindOfClass:NSDictionary.class] || ![info[@"format"] isEqual:@"vxRStudio.AB.1"] ||
@@ -1091,17 +1152,21 @@ NSString *symbol(const std::string &type) {
         auto date=[NSDateFormatter localizedStringFromDate:entry[@"date"] dateStyle:NSDateFormatterShortStyle
                                                 timeStyle:NSDateFormatterShortStyle];
         NSString *status=@"";
-        if (![files fileExistsAtPath:ns((run.directory/"results.json").string())])
-            status=run.progress().active?@"   ·   Rendering":@"   ·   Incomplete";
+        BOOL paused=NO;
+        if (![files fileExistsAtPath:ns((run.directory/"results.json").string())]) {
+            auto progress=run.progress();
+            paused=!progress.active && run.paused();
+            status=paused?[NSString stringWithFormat:@"   ·   Paused   %@ %.1f%%",progress.label ?: @"A",progress.percent]:
+                progress.active?@"   ·   Rendering":@"   ·   Incomplete";
+        }
+        if (pausedOnly && !paused) continue;
         auto title=[NSString stringWithFormat:@"%@    %@    %.4g → %.4g    ·    %@%@",
             [[info[@"source"] lastPathComponent] stringByDeletingPathExtension],uhd?@"4K":@"Preview",
             [info[@"baseline"] doubleValue],[info[@"roughness"] doubleValue],date,status];
         auto item=[menu addItemWithTitle:title action:@selector(openRecentTrial:) keyEquivalent:@""];
         item.target=self; item.representedObject=path; item.toolTip=path;
     }
-    if (menu.numberOfItems) [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItemWithTitle:@"Open Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
-    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(sender.bounds)) inView:sender];
+    if (pausedOnly && !menu.numberOfItems) [menu addItemWithTitle:@"No paused trials" action:nil keyEquivalent:@""];
 }
 - (void)openTrial:(id)sender {
     if (![self trialAvailable]) return;
@@ -1129,15 +1194,49 @@ NSString *symbol(const std::string &type) {
 - (void)reveal:(id)sender {
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:_previewPath]]];
 }
-- (void)watchPreview:(NSString *)path {
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    if (menu==_pausedTrials) { [self populateTrials:menu pausedOnly:YES]; return; }
+    if (menu!=_pausedPreviews) return;
+    [menu removeAllItems];
+    if (_task || _workspace.running) {
+        [menu addItemWithTitle:@"Pause or finish the current render first" action:nil keyEquivalent:@""];
+        return;
+    }
+    auto files=NSFileManager.defaultManager;
+    NSString *base=ns((root()/"images/editor").string());
+    auto entries=[NSMutableArray array];
+    for (NSString *name in [files contentsOfDirectoryAtPath:base error:nil]) {
+        if (![[NSUUID alloc] initWithUUIDString:name]) continue;
+        NSString *folder=[base stringByAppendingPathComponent:name];
+        if (![[files attributesOfItemAtPath:folder error:nil].fileType isEqual:NSFileTypeDirectory]) continue;
+        auto record=previewRecord(folder);
+        if (!record) continue;
+        auto file=[folder stringByAppendingPathComponent:@"paused.plist"];
+        auto date=[files attributesOfItemAtPath:file error:nil].fileModificationDate;
+        if (date) [entries addObject:@{@"folder":folder,@"name":record[@"name"],@"date":date}];
+    }
+    [entries sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date" ascending:NO]]];
+    for (NSDictionary *entry in entries) {
+        auto date=[NSDateFormatter localizedStringFromDate:entry[@"date"] dateStyle:NSDateFormatterShortStyle
+                                                 timeStyle:NSDateFormatterMediumStyle];
+        auto title=[NSString stringWithFormat:@"%@    ·    %@",entry[@"name"],date];
+        auto item=[menu addItemWithTitle:title action:@selector(resumePreview:) keyEquivalent:@""];
+        item.target=self;
+        item.representedObject=entry[@"folder"];
+        item.toolTip=entry[@"folder"];
+    }
+    if (!entries.count) [menu addItemWithTitle:@"No paused previews" action:nil keyEquivalent:@""];
+}
+- (void)watchPreview:(NSString *)path previous:(NSString *)previous {
     _previewPath=path;
+    _pausedFolder=nil;
     if (!_resultPanel) {
         _resultPanel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,800,555)
             styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable
             backing:NSBackingStoreBuffered defer:NO];
         _resultPanel.title=@"vxR    /    Render Preview";
         _resultPanel.releasedWhenClosed=NO;
-        _resultPanel.minSize=NSMakeSize(520,340);
+        _resultPanel.minSize=NSMakeSize(650,340);
         [_resultPanel center];
         auto v=_resultPanel.contentView;
         background(v,0x12151a);
@@ -1145,16 +1244,24 @@ NSString *symbol(const std::string &type) {
         _livePreview.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         [v addSubview:_livePreview];
         label(v,@"640 × 360    ·    16 spp    ·    2 workers",NSMakeRect(15,12,243,19),12);
+        _pausePreview=button(v,@"Pause",NSMakeRect(426,6,110,31),self,@selector(togglePreviewPause:));
         _stopPreview=button(v,@"Stop Render",NSMakeRect(540,6,123,31),self,@selector(stopPreview:));
         _revealPreview=button(v,@"Reveal Files",NSMakeRect(667,6,121,31),self,@selector(reveal:));
-        _stopPreview.autoresizingMask=_revealPreview.autoresizingMask=NSViewMinXMargin;
+        _pausePreview.autoresizingMask=_stopPreview.autoresizingMask=_revealPreview.autoresizingMask=NSViewMinXMargin;
     }
-    _stopping=NO;
+    _stopping=_pausing=NO;
+    _pauseItem.hidden=_pausePreview.hidden=NO;
+    _pausePreview.enabled=YES;
+    _pausePreview.title=@"Pause";
     _stopPreview.title=@"Stop Render";
     _stopPreview.hidden=NO;
     _stopPreview.enabled=YES;
     _revealPreview.enabled=NO;
     [_livePreview begin:@"Render Preview"];
+    if (previous) {
+        [_livePreview refresh:previous width:640 height:360];
+        [_livePreview restoring];
+    }
     __weak Studio *weak=self;
     _previewTimer=[NSTimer scheduledTimerWithTimeInterval:.5 repeats:YES block:^(NSTimer *){
         [weak refreshPreview];
@@ -1169,31 +1276,72 @@ NSString *symbol(const std::string &type) {
     if (!_task) { [_resultPanel close]; return; }
     if (_stopping || !_task.running) return;
     _stopping=YES;
-    _stopPreview.enabled=NO;
+    _pausePreview.enabled=_stopPreview.enabled=NO;
     _stopPreview.title=@"Stopping…";
     _feedback.stringValue=@"Stopping preview…";
     [_task terminate];
 }
+- (void)togglePreviewPause:(id)sender {
+    if (!_task) { if (_pausedFolder) [self startPreview:_pausedFolder]; return; }
+    if (_stopping || !_task.running) return;
+    _pausing=_stopping=YES;
+    _pausePreview.enabled=_stopPreview.enabled=NO;
+    _pausePreview.title=@"Pausing…";
+    _feedback.stringValue=@"Saving preview progress…";
+    [_task terminate];
+}
+- (void)resumePreview:(NSMenuItem *)sender {
+    [self startPreview:sender.representedObject];
+}
 - (void)render:(id)sender {
-    if (_workspace.running) { [_workspace showWindow:nil]; return; }
-    if (![_window makeFirstResponder:_viewport]) return;
     if (_task) { [self stopPreview:sender]; return; }
+    if (![_window makeFirstResponder:_viewport]) return;
+    [self startPreview:nil];
+}
+- (void)startPreview:(NSString *)paused {
+    if (_workspace.running) { [_workspace showWindow:nil]; return; }
+    if (_task) { [_resultPanel makeKeyAndOrderFront:nil]; return; }
     try {
         const auto renderer=root()/"build/vxR";
         if (!fs::is_regular_file(renderer)) throw std::runtime_error("Build the vxR renderer at build/vxR first.");
-        validatePreview(_doc);
-        auto dir=root()/"images/editor"/str(NSUUID.UUID.UUIDString);
-        fs::create_directories(dir);
+        auto dir=paused?fs::path(str(paused)):root()/"images/editor"/str(NSUUID.UUID.UUIDString);
+        if (!paused) {
+            validatePreview(_doc);
+            if (!fs::create_directories(dir)) throw std::runtime_error("The preview folder already exists.");
+            writeFile(dir/"preview.vx",copyInDirectory(_doc,_path.parent_path(),dir));
+        }
+        if (!fs::is_directory(fs::symlink_status(dir))) throw std::runtime_error("Missing preview folder.");
+        // Keep the lease through publication, including the gap after the
+        // renderer closes the checkpoint and before image export finishes.
+        int fd=::open((dir/"preview.lock").c_str(),O_WRONLY|O_CREAT|O_EXLOCK|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC,0600);
+        if (fd<0) throw std::runtime_error("This preview is busy or its folder is unavailable.");
+        auto lease=[[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
         const auto path=dir/"preview.vx";
-        writeFile(path,copyInDirectory(_doc,_path.parent_path(),dir));
-        NSString *output=ns((dir/"preview.png").string());
-        NSString *log=ns((dir/"preview.log").string());
+        auto folder=ns(dir.string());
+        auto checkpoint=ns((dir/"preview.vxcheck").string());
+        auto marker=[folder stringByAppendingPathComponent:@"paused.plist"];
+        auto digest=previewSceneDigest(ns(path.string()));
+        NSDictionary *state=paused?previewRecord(folder):nil;
+        NSString *previous=nil;
+        if (paused) {
+            if (![state[@"digest"] isEqual:digest]) throw std::runtime_error("The paused snapshot has changed or is unavailable.");
+            auto attrs=[NSFileManager.defaultManager attributesOfItemAtPath:checkpoint error:nil];
+            if ((attrs && ![attrs.fileType isEqual:NSFileTypeRegular]) || attrs.fileSize<[state[@"bytes"] unsignedLongLongValue])
+                throw std::runtime_error("The saved preview checkpoint is missing or truncated.");
+            previous=[folder stringByAppendingPathComponent:state[@"live"]];
+        }
+        NSString *name=paused?state[@"name"]:ns(_path.filename().string());
+        auto stem=paused?"resume-"+str(NSUUID.UUID.UUIDString):std::string("preview");
+        NSString *output=ns((dir/(stem+".png")).string());
+        NSString *live=ns((dir/(stem+".vxlive")).string());
+        NSString *log=ns((dir/(stem+".log")).string());
         [NSFileManager.defaultManager createFileAtPath:log contents:nil attributes:nil];
         auto handle=[NSFileHandle fileHandleForWritingAtPath:log];
+        if (!handle) throw std::runtime_error("Cannot open the preview log.");
         NSTask *task=[NSTask new];
         task.executableURL=[NSURL fileURLWithPath:ns(renderer.string())];
         task.currentDirectoryURL=[NSURL fileURLWithPath:ns(root().string())];
-        task.arguments=previewArguments(path,output);
+        task.arguments=previewArguments(path,output,false,live,checkpoint);
         task.standardOutput=handle; task.standardError=handle;
         task.terminationHandler=^(NSTask *finished){
             dispatch_async(dispatch_get_main_queue(),^{
@@ -1201,16 +1349,40 @@ NSString *symbol(const std::string &type) {
                 [self refreshPreview];
                 self->_task=nil; self->_renderItem.title=self->_render.title=@"Render Preview";
                 BOOL saved=finished.terminationStatus==0 && [NSFileManager.defaultManager fileExistsAtPath:output];
-                [self->_livePreview finish:saved?output:nil stopped:self->_stopping];
+                auto files=NSFileManager.defaultManager;
+                BOOL parked=NO;
+                if (saved || (self->_stopping && !self->_pausing)) {
+                    // Retire only this run's files. Never recurse into a directory.
+                    ::unlink(marker.fileSystemRepresentation);
+                    ::unlink(checkpoint.fileSystemRepresentation);
+                } else if (self->_pausing) {
+                    auto bytes=[files attributesOfItemAtPath:checkpoint error:nil].fileSize;
+                    auto frame=[files fileExistsAtPath:live]?live:(previous ?: live);
+                    auto record=@{@"format":@"vxRStudio.Preview.1",@"name":name,@"digest":digest,
+                                  @"bytes":@(bytes),@"live":frame.lastPathComponent};
+                    parked=[record writeToFile:marker atomically:YES];
+                }
+                [lease closeFile];
+                self->_pauseItem.hidden=YES;
+                self->_pausedFolder=parked?folder:nil;
+                self->_pausePreview.hidden=!parked;
+                self->_pausePreview.title=@"Resume";
+                self->_pausePreview.enabled=YES;
+                if (parked) [self->_livePreview paused];
+                else [self->_livePreview finish:saved?output:nil stopped:self->_stopping && !self->_pausing];
                 self->_stopPreview.enabled=YES;
                 self->_stopPreview.title=@"Close";
                 self->_revealPreview.enabled=YES;
                 if (saved) {
                     self->_feedback.stringValue=@"Preview saved in images/editor";
                     [self->_resultPanel orderFront:nil];
+                } else if (parked) {
+                    self->_previewPath=marker;
+                    self->_feedback.stringValue=@"Paused • File → Resume Paused Preview";
                 } else {
                     self->_previewPath=log;
-                    self->_feedback.stringValue=self->_stopping?@"Preview stopped":@"Preview failed. See the render log.";
+                    self->_feedback.stringValue=self->_pausing?@"Could not save pause record. See the preview folder.":
+                        self->_stopping?@"Preview stopped":paused?@"Resume failed. See the render log.":@"Preview failed. See the render log.";
                     self->_feedback.toolTip=log;
                 }
             });
@@ -1218,7 +1390,7 @@ NSString *symbol(const std::string &type) {
         NSError *error=nil;
         if (![task launchAndReturnError:&error]) throw std::runtime_error(str(error.localizedDescription));
         _task=task; _renderItem.title=_render.title=@"Stop Render"; _feedback.stringValue=@"vxR  •  640 × 360  /  16 spp  /  2 threads";
-        [self watchPreview:output];
+        [self watchPreview:output previous:previous];
     } catch(const std::exception &e) { alert(ns(e.what())); }
 }
 - (BOOL)runSmoke {
@@ -1246,26 +1418,36 @@ NSString *symbol(const std::string &type) {
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
-        if (argc>1 && !strcmp(argv[1],"--replay-ab")) {
+        const bool resume=argc>1 && !strcmp(argv[1],"--resume-ab");
+        if (argc>1 && (resume || !strcmp(argv[1],"--replay-ab"))) {
             try {
+                if (resume && argc!=3)
+                    throw std::runtime_error("Usage: vxRStudio --resume-ab /path/to/trial.json");
                 if (argc!=3 && !(argc==4 && !strcmp(argv[3],"--4k")))
                     throw std::runtime_error("Usage: vxRStudio --replay-ab /path/to/trial.json [--4k]");
                 auto trial=ABTrial::open(fs::absolute(argv[2]).lexically_normal());
                 const auto previous=trial.directory;
+                if (resume && !trial.paused()) throw std::runtime_error("Choose a paused trial.");
                 if (fs::exists(previous/"results.json")) trial.verifyResults();
                 bool promote=argc==4 && !trial.uhd();
                 if (promote) trial.setUHD(true);
                 auto running=&trial;
                 __block bool announced=false;
-                [[ABRunner new] run:trial progress:^(NSString *status,BOOL){
+                auto update=^(NSString *status,BOOL){
                     if (!announced && running->directory!=previous && !running->directory.empty()) {
                         std::cerr<<"Trial file  "<<(running->directory/"trial.json").string()<<'\n';
                         announced=true;
                     }
                     std::cerr<<str(status)<<'\n';
-                }];
+                };
+                if (resume) [[ABRunner new] resume:trial progress:update];
+                else [[ABRunner new] run:trial progress:update];
                 std::cout<<trial.directory.string()<<'\n';
-                if (!promote && fs::exists(previous/"results.json")) {
+                if (trial.paused()) {
+                    std::cout<<"Paused. Reopen this trial in Studio or use --resume-ab.\n";
+                    return 0;
+                }
+                if (!resume && !promote && fs::exists(previous/"results.json")) {
                     for (const auto name:{"A.npy","B.npy"})
                         if (readFile(previous/name)!=readFile(trial.directory/name))
                             throw std::runtime_error(std::string("Replay differs from saved ")+name);

@@ -3,6 +3,7 @@
 #import "ABTrial.h"
 
 @protocol ABWorkspaceDelegate
+- (BOOL)trialAvailable;
 - (BOOL)promoteTrial:(const studio::ABTrial &)trial;
 - (void)openTrial:(id)sender;
 - (void)trialMenu:(NSButton *)sender;
