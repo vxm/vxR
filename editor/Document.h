@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -24,6 +25,11 @@ struct NodeEdit {
     std::vector<std::pair<std::string, std::string>> fields;
 };
 
+struct SavedGroup {
+    std::string name;
+    std::vector<std::string> members; // Stable scene node names, including unresolved references.
+};
+
 class Document {
 public:
     static Document parse(const std::string &text);
@@ -44,6 +50,15 @@ public:
     std::size_t appendBatch(const std::vector<std::string> &blocks);
     std::size_t duplicate(std::size_t index);
     void erase(std::size_t index);
+
+    const std::vector<SavedGroup> &groups() const { return groups_; }
+    bool createGroup(const std::string &name, const std::vector<std::size_t> &indices);
+    bool renameGroup(std::size_t group, const std::string &name);
+    bool updateGroup(std::size_t group, const std::vector<std::size_t> &indices);
+    void deleteGroup(std::size_t group);
+    // Resolves unique names in current document order. Visibility is a viewport concern.
+    std::vector<std::size_t> groupIndices(std::size_t group) const;
+
     bool undo();
     bool redo();
     bool canUndo() const { return cursor_ > 0; }
@@ -58,17 +73,29 @@ private:
         std::string before, after;
     };
     using Batch = std::vector<Edit>;
+    struct Change {
+        Batch nodes, groups;
+    };
+    void readGroups();
+    std::string groupName(const std::string &name, std::size_t except) const;
+    std::vector<std::string> memberNames(const std::vector<std::size_t> &indices) const;
+    Edit groupEdit(std::size_t index, const SavedGroup &replacement) const;
+    void applyGroups(const Batch &groups, bool forward);
+    void applyChange(const Change &change, bool forward);
     Edit prepare(std::size_t index, const std::vector<std::pair<std::string, std::string>> &changes) const;
     void apply(const Batch &batch, bool forward);
     void applyOne(const Edit &edit, bool forward);
     void applyAppend(const Batch &batch, bool forward);
     void commit(Edit edit);
-    void commit(Batch batch);
+    void commit(Batch batch, Batch groups = {});
 
     std::string text_ = "#vxR scene\n#format ascii 1.0\n";
     std::vector<Node> nodes_;
     std::vector<Range> ranges_;
-    std::vector<Batch> history_;
+    std::vector<SavedGroup> groups_;
+    std::vector<Range> groupRanges_;
+    std::unordered_set<std::string> ambiguousGroups_;
+    std::vector<Change> history_;
     std::size_t cursor_ = 0;
 };
 

@@ -4,8 +4,11 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace studio {
@@ -29,6 +32,53 @@ View trim(View s) {
 bool comment(View s) {
     s = trim(s);
     return s.empty() || s.front() == '#' || s.substr(0, 2) == "//";
+}
+
+// SceneParser ignores lines beginning with //. Keep the version in the
+// prefix so future formats and ordinary user comments pass through intact.
+constexpr View groupPrefix = "// vxRStudio.group v1 ";
+
+bool validName(View name) {
+    return !name.empty() && name.find_first_of("\r\n\0", 0, 3) == View::npos;
+}
+
+bool parseGroup(View raw, SavedGroup &group) {
+    if (raw.substr(0, groupPrefix.size()) != groupPrefix) return false;
+    std::istringstream input{std::string(raw.substr(groupPrefix.size()))};
+    std::unordered_set<std::string> seen;
+    while (input >> std::ws && !input.eof()) {
+        std::string token;
+        if (input.peek() != '"' || !(input >> std::quoted(token)) || !validName(token)) return false;
+        if (group.name.empty()) {
+            group.name = trim(token);
+            if (group.name.empty()) return false;
+        } else {
+            if (!seen.insert(token).second) return false;
+            group.members.push_back(std::move(token));
+        }
+        const auto next = input.peek();
+        if (next == std::char_traits<char>::eof()) break;
+        if (next != ' ' && next != '\t') return false;
+    }
+    return !group.members.empty();
+}
+
+// Only selected names need a map. Never resolve an ambiguous name to the
+// first of two objects after a scene has been edited outside Studio.
+std::vector<std::size_t> resolve(const std::vector<Node> &nodes, const std::vector<std::string> &names) {
+    std::unordered_map<View, std::size_t> found;
+    found.reserve(names.size());
+    for (const auto &name : names) found.emplace(name, View::npos);
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        auto match = found.find(nodes[i].name);
+        if (match != found.end()) match->second = match->second == View::npos ? i : nodes.size();
+    }
+    std::vector<std::size_t> result;
+    result.reserve(found.size());
+    for (const auto &entry : found)
+        if (entry.second < nodes.size()) result.push_back(entry.second);
+    std::sort(result.begin(), result.end());
+    return result;
 }
 
 bool validKey(View key) {
@@ -145,7 +195,119 @@ Document Document::parse(const std::string &text) {
         doc.nodes_.push_back(readNode(text, pos));
         doc.ranges_.push_back({start, pos - start});
     }
+    doc.readGroups();
     return doc;
+}
+
+void Document::readGroups() {
+    groups_.clear();
+    groupRanges_.clear();
+    ambiguousGroups_.clear();
+    const auto end = ranges_.empty() ? text_.size() : ranges_.front().offset;
+    std::unordered_set<std::string> names;
+    std::size_t pos = 0;
+    while (pos < end) {
+        const auto start = pos;
+        SavedGroup group;
+        if (!parseGroup(line(text_, pos), group)) continue;
+        if (!names.insert(group.name).second) {
+            ambiguousGroups_.insert(group.name);
+            continue;
+        }
+        groups_.push_back(std::move(group));
+        groupRanges_.push_back({start, pos - start});
+    }
+    // A duplicate from an external edit must never become active merely
+    // because Studio renamed or removed the other entry.
+    if (!ambiguousGroups_.empty()) {
+        std::size_t kept = 0;
+        for (std::size_t i = 0; i < groups_.size(); ++i) {
+            if (ambiguousGroups_.count(groups_[i].name)) continue;
+            if (kept != i) {
+                groups_[kept] = std::move(groups_[i]);
+                groupRanges_[kept] = groupRanges_[i];
+            }
+            ++kept;
+        }
+        groups_.resize(kept);
+        groupRanges_.resize(kept);
+    }
+}
+
+std::string Document::groupName(const std::string &name, std::size_t except) const {
+    std::string clean(trim(name));
+    if (!validName(clean)) throw std::invalid_argument("Enter a group name on one line.");
+    if (ambiguousGroups_.count(clean)) throw std::invalid_argument("Duplicate group names in the scene file.");
+    for (std::size_t i = 0; i < groups_.size(); ++i)
+        if (i != except && groups_[i].name == clean)
+            throw std::invalid_argument("A group with this name already exists.");
+    return clean;
+}
+
+std::vector<std::size_t> Document::groupIndices(std::size_t group) const {
+    return resolve(nodes_, groups_.at(group).members);
+}
+
+std::vector<std::string> Document::memberNames(const std::vector<std::size_t> &indices) const {
+    if (indices.empty()) throw std::invalid_argument("Select at least one object.");
+    auto ordered = indices;
+    std::sort(ordered.begin(), ordered.end());
+    ordered.erase(std::unique(ordered.begin(), ordered.end()), ordered.end());
+    std::vector<std::string> names;
+    names.reserve(ordered.size());
+    for (const auto i : ordered) names.push_back(nodes_.at(i).name);
+    if (resolve(nodes_, names) != ordered)
+        throw std::invalid_argument("Each selected object must have a unique scene name.");
+    return names;
+}
+
+Document::Edit Document::groupEdit(std::size_t index, const SavedGroup &replacement) const {
+    Range range{};
+    if (index < groupRanges_.size()) range = groupRanges_[index];
+    else if (groupRanges_.empty()) {
+        line(text_, range.offset);
+        line(text_, range.offset);
+    } else range.offset = groupRanges_.back().offset + groupRanges_.back().length;
+    auto before = text_.substr(range.offset, range.length);
+    std::ostringstream output;
+    if (!replacement.members.empty()) {
+        output << groupPrefix << std::quoted(replacement.name);
+        for (const auto &member : replacement.members) output << ' ' << std::quoted(member);
+        if (before.empty() || before.back() == '\n') output << newline(before.empty() ? View(text_) : View(before));
+    }
+    return {index, range.offset, std::move(before), output.str()};
+}
+
+bool Document::createGroup(const std::string &name, const std::vector<std::size_t> &indices) {
+    const SavedGroup group{groupName(name, groups_.size()), memberNames(indices)};
+    commit({}, {groupEdit(groups_.size(), group)});
+    return true;
+}
+
+bool Document::renameGroup(std::size_t index, const std::string &name) {
+    auto group = groups_.at(index);
+    const auto clean = groupName(name, index);
+    if (clean == group.name) return false;
+    group.name = clean;
+    commit({}, {groupEdit(index, group)});
+    return true;
+}
+
+bool Document::updateGroup(std::size_t index, const std::vector<std::size_t> &indices) {
+    const auto &original = groups_.at(index);
+    const SavedGroup group{original.name, memberNames(indices)};
+    if (original.members.size() == group.members.size()) {
+        const std::unordered_set<View> existing(original.members.begin(), original.members.end());
+        if (std::all_of(group.members.begin(), group.members.end(),
+                        [&](const auto &name) { return existing.count(name); })) return false;
+    }
+    commit({}, {groupEdit(index, group)});
+    return true;
+}
+
+void Document::deleteGroup(std::size_t index) {
+    if (index >= groups_.size()) throw std::out_of_range("Unknown group");
+    commit({}, {groupEdit(index, {})});
 }
 
 void Document::validate(std::size_t index, const std::string &key, const std::string &rawValue) const {
@@ -259,7 +421,17 @@ std::size_t Document::duplicate(std::size_t index) {
 
 void Document::erase(std::size_t index) {
     const auto range = ranges_.at(index);
-    commit({index, range.offset, text_.substr(range.offset, range.length), {}});
+    const auto &name = nodes_[index].name;
+    Batch edits;
+    for (std::size_t i = 0; i < groups_.size(); ++i) {
+        const auto &members = groups_[i].members;
+        auto found = std::find(members.begin(), members.end(), name);
+        if (found == members.end()) continue;
+        auto updated = groups_[i];
+        updated.members.erase(updated.members.begin() + (found - members.begin()));
+        edits.push_back(groupEdit(i, updated));
+    }
+    commit({{index, range.offset, text_.substr(range.offset, range.length), {}}}, std::move(edits));
 }
 
 // Only the affected node is reparsed. Offsets within other nodes stay valid.
@@ -374,24 +546,60 @@ void Document::commit(Edit edit) {
     commit(std::move(batch));
 }
 
-void Document::commit(Batch batch) {
+// Group comments precede scene nodes. Apply a set of header changes in one
+// splice, even when deleting a node affects many overlapping groups.
+void Document::applyGroups(const Batch &groups, bool forward) {
+    const auto start = groups.front().offset;
+    auto cursor = start;
+    std::string replacement;
+    for (const auto &edit : groups) {
+        const auto &before = forward ? edit.before : edit.after;
+        const auto &after = forward ? edit.after : edit.before;
+        // On undo, the original offset belongs to the restored output.
+        const auto gap = edit.offset - (forward ? cursor : start + replacement.size());
+        replacement.append(text_, cursor, gap);
+        replacement.append(after);
+        cursor += gap + before.size();
+    }
+    const auto length = cursor - start;
+    text_.replace(start, length, replacement);
+    for (auto &range : ranges_) range.offset = range.offset - length + replacement.size();
+    readGroups();
+}
+
+void Document::applyChange(const Change &change, bool forward) {
+    // Node offsets refer to the original header, so restore it first on undo.
+    if (!forward && !change.groups.empty()) applyGroups(change.groups, false);
+    if (!change.nodes.empty()) {
+        apply(change.nodes, forward);
+        const auto &first = change.nodes.front();
+        // Inserting or erasing the first node also moves the end of the
+        // preamble, including the final newline in a comments-only file.
+        if (first.index == 0 && (first.before.empty() || first.after.empty()) &&
+            (!forward || change.groups.empty())) readGroups();
+    }
+    if (forward && !change.groups.empty()) applyGroups(change.groups, true);
+}
+
+void Document::commit(Batch batch, Batch groups) {
     if (cursor_ == history_.capacity()) history_.reserve(cursor_ ? cursor_ * 2 : 1);
-    apply(batch, true);
+    Change change{std::move(batch), std::move(groups)};
+    applyChange(change, true);
     history_.resize(cursor_);
-    history_.push_back(std::move(batch));
+    history_.push_back(std::move(change));
     ++cursor_;
 }
 
 bool Document::undo() {
     if (!canUndo()) return false;
-    apply(history_[cursor_ - 1], false);
+    applyChange(history_[cursor_ - 1], false);
     --cursor_;
     return true;
 }
 
 bool Document::redo() {
     if (!canRedo()) return false;
-    apply(history_[cursor_], true);
+    applyChange(history_[cursor_], true);
     ++cursor_;
     return true;
 }
