@@ -112,7 +112,8 @@ NSString *selectionName(const ABTrial &trial) {
     _budget=text(v,@"",NSMakeRect(553,593,365,22),12);
     _budget.alignment=NSTextAlignmentRight;
     _budget.autoresizingMask=top|right;
-    _open=button(v,@"Open Trial…",NSMakeRect(936,588,110,32),_editor,@selector(openTrial:));
+    _open=button(v,@"Trials  ▾",NSMakeRect(936,588,110,32),_editor,@selector(trialMenu:));
+    _open.toolTip=@"Reopen a comparison or follow a running trial";
     _open.autoresizingMask=top|right;
 
     auto shader=ns(_trial.scene.nodes()[_trial.material.shader].name);

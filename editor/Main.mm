@@ -1047,6 +1047,49 @@ NSString *symbol(const std::string &type) {
 - (void)lastTrial:(id)sender {
     if ([self trialAvailable]) [self reviewTrial:[NSUserDefaults.standardUserDefaults stringForKey:@"lastABTrial"]];
 }
+- (void)openRecentTrial:(NSMenuItem *)sender {
+    if ([self trialAvailable]) [self reviewTrial:sender.representedObject];
+}
+- (void)trialMenu:(NSButton *)sender {
+    // Read only the small recipes. An entire UHD trial can exceed a gigabyte.
+    auto files=NSFileManager.defaultManager;
+    auto base=ns((root()/"images/editor/ab").string());
+    NSMutableArray<NSDictionary *> *entries=[NSMutableArray array];
+    for (NSString *folder in [files contentsOfDirectoryAtPath:base error:nil]) {
+        NSString *path=[[base stringByAppendingPathComponent:folder] stringByAppendingPathComponent:@"trial.json"];
+        auto attrs=[files attributesOfItemAtPath:path error:nil];
+        if ([attrs.fileType isEqual:NSFileTypeRegular] && attrs.fileModificationDate && attrs.fileSize<1024*1024)
+            [entries addObject:@{@"path":path,@"date":attrs.fileModificationDate}];
+    }
+    [entries sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date" ascending:NO]]];
+    auto menu=[NSMenu new];
+    for (NSDictionary *entry in entries) {
+        if (menu.numberOfItems==12) break;
+        NSString *path=entry[@"path"];
+        auto bytes=[NSData dataWithContentsOfFile:path];
+        NSDictionary *info=bytes?[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil]:nil;
+        if (![info isKindOfClass:NSDictionary.class] || ![info[@"format"] isEqual:@"vxRStudio.AB.1"] ||
+            ![info[@"source"] isKindOfClass:NSString.class] || ![info[@"inputsSHA256"] isKindOfClass:NSDictionary.class] ||
+            ![info[@"baseline"] isKindOfClass:NSNumber.class] || ![info[@"roughness"] isKindOfClass:NSNumber.class]) continue;
+        ABTrial run;
+        run.directory=str(path.stringByDeletingLastPathComponent);
+        run.local=[info[@"local"] isEqual:@YES];
+        const BOOL uhd=[info[@"inputsSHA256"][@"settings"] isEqual:previewSettings(true)];
+        auto date=[NSDateFormatter localizedStringFromDate:entry[@"date"] dateStyle:NSDateFormatterShortStyle
+                                                timeStyle:NSDateFormatterShortStyle];
+        NSString *status=@"";
+        if (![files fileExistsAtPath:ns((run.directory/"results.json").string())])
+            status=run.progress().recent?@"   ·   Rendering":@"   ·   Incomplete";
+        auto title=[NSString stringWithFormat:@"%@    %@    %.4g → %.4g    ·    %@%@",
+            [[info[@"source"] lastPathComponent] stringByDeletingPathExtension],uhd?@"4K":@"Preview",
+            [info[@"baseline"] doubleValue],[info[@"roughness"] doubleValue],date,status];
+        auto item=[menu addItemWithTitle:title action:@selector(openRecentTrial:) keyEquivalent:@""];
+        item.target=self; item.representedObject=path; item.toolTip=path;
+    }
+    if (menu.numberOfItems) [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:@"Open Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(sender.bounds)) inView:sender];
+}
 - (void)openTrial:(id)sender {
     if (![self trialAvailable]) return;
     auto panel=[NSOpenPanel openPanel];
@@ -1169,7 +1212,13 @@ int main(int argc,const char **argv) {
                 if (fs::exists(previous/"results.json")) trial.verifyResults();
                 bool promote=argc==4 && !trial.uhd();
                 if (promote) trial.setUHD(true);
+                auto running=&trial;
+                __block bool announced=false;
                 [[ABRunner new] run:trial progress:^(NSString *status,BOOL){
+                    if (!announced && running->directory!=previous && !running->directory.empty()) {
+                        std::cerr<<"Trial file  "<<(running->directory/"trial.json").string()<<'\n';
+                        announced=true;
+                    }
                     std::cerr<<str(status)<<'\n';
                 }];
                 std::cout<<trial.directory.string()<<'\n';

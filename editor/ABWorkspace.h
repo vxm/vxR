@@ -5,6 +5,7 @@
 @protocol ABWorkspaceDelegate
 - (BOOL)promoteTrial:(const studio::ABTrial &)trial;
 - (void)openTrial:(id)sender;
+- (void)trialMenu:(NSButton *)sender;
 @end
 
 @interface ABWorkspace : NSWindowController <NSWindowDelegate,NSTextFieldDelegate>
