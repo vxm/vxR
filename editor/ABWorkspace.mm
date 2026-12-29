@@ -1,5 +1,6 @@
 #import "ABWorkspace.h"
 #import "ABCanvas.h"
+#import "LiveRenderView.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <charconv>
@@ -53,6 +54,11 @@ NSString *selectionName(const ABTrial &trial) {
     ABTrial _trial;
     ABRunner *_runner;
     ABCanvas *_canvas;
+    LiveRenderView *_live;
+    NSSegmentedControl *_monitor;
+    NSArray<NSView *> *_inspection;
+    NSTextField *_liveNote;
+    int _liveLeg;
     NSButton *_run,*_apply,*_reveal,*_keep,*_open,*_clear;
     NSSegmentedControl *_scope,*_mode,*_resolution;
     NSTextField *_zoom,*_budget,*_hints;
@@ -161,8 +167,17 @@ NSString *selectionName(const ABTrial &trial) {
     _mode.font=[NSFont systemFontOfSize:12];
     [_mode setToolTip:@"View A and B side by side with one pan and zoom" forSegment:4];
     [v addSubview:_mode];
+    _monitor=[NSSegmentedControl segmentedControlWithLabels:@[@"Live render",@"Inspect A"]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(monitor:)];
+    _monitor.frame=_mode.frame;
+    _monitor.autoresizingMask=top;
+    _monitor.selectedSegment=0;
+    [_monitor setEnabled:NO forSegment:1];
+    [v addSubview:_monitor];
+    auto controls=[NSMutableArray array];
     auto zoomButton=[&](NSString *title,CGFloat x,CGFloat width,SEL action,NSString *hint) {
         auto b=button(v,title,NSMakeRect(x,533,width,30),self,action);
+        [controls addObject:b];
         b.autoresizingMask=top|right;
         b.toolTip=hint;
         return b;
@@ -178,11 +193,19 @@ NSString *selectionName(const ABTrial &trial) {
     _canvas.autoresizingMask=grow|NSViewHeightSizable;
     _canvas.points=_trial.marks;
     [v addSubview:_canvas];
+    _live=[[LiveRenderView alloc] initWithFrame:_canvas.frame];
+    _live.autoresizingMask=_canvas.autoresizingMask;
+    [v addSubview:_live];
     _readout=text(v,@"",NSMakeRect(325,92,720,18),11);
     _readout.autoresizingMask=grow;
     _readout.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
     _hints=text(v,@"",NSMakeRect(325,68,720,19),11);
     _hints.autoresizingMask=grow;
+    [controls addObjectsFromArray:@[_canvas,_readout,_hints,_zoom]];
+    _inspection=controls.copy;
+    _liveNote=text(v,@"Early blocks fill from nearby samples. Linear Y uses only traced pixels before denoising.",
+                   NSMakeRect(325,79,720,20),12);
+    _liveNote.autoresizingMask=grow;
     [self updateBudget];
     [self patchHint:_trial.uhd()];
     __weak ABWorkspace *weak=self;
@@ -311,18 +334,33 @@ NSString *selectionName(const ABTrial &trial) {
 }
 - (BOOL)running { return _runner!=nil || _observing; }
 - (BOOL)ownsRun { return _runner!=nil; }
+- (void)monitor:(id)sender {
+    BOOL active=self.running && (_runner || _trial.liveView);
+    BOOL showing=active && _monitor.selectedSegment==0;
+    _monitor.hidden=!active;
+    _mode.hidden=active;
+    _live.hidden=_liveNote.hidden=!showing;
+    for (NSView *item in _inspection) item.hidden=showing;
+    if (sender && showing) [self tick];
+    if (sender && !showing) [self.window makeFirstResponder:_canvas];
+}
 - (void)setBusy:(BOOL)busy {
-    _run.title=_runner?@"Stop":_observing?@"Following":_loading?@"Loading…":@"Run A/B";
-    _run.enabled=!busy || _runner!=nil;
+    BOOL canStop=_runner || (_observing && _trial.liveView);
+    _run.title=canStop?@"Stop":_observing?@"Following":_loading?@"Loading…":@"Run A/B";
+    _run.enabled=!busy || canStop;
     _amount.enabled=_slider.enabled=_scope.enabled=_prediction.enabled=_resolution.enabled=!busy;
     _open.enabled=_keep.enabled=!_runner;
     _reveal.enabled=!_runner && !_trial.directory.empty();
     _apply.enabled=_mode.enabled=!busy && _complete;
     _clear.enabled=_complete || _baselineRequested;
     _progress.hidden=!self.running;
+    [self monitor:nil];
 }
 - (void)watchProgress {
     __weak ABWorkspace *weak=self;
+    _liveLeg=0;
+    [_live begin:@"A"];
+    [self monitor:nil];
     [_timer invalidate];
     _timer=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer * _Nonnull __unused timer){
         [weak tick];
@@ -340,13 +378,23 @@ NSString *selectionName(const ABTrial &trial) {
     }
     if (_observing && !p.active) {
         [_timer invalidate]; _timer=nil; _observing=NO;
-        [self setBusy:NO]; [self issue:@"No recent progress. Reopen to check this run."];
+        _imageTitle.stringValue=@"INCOMPLETE";
+        [self setBusy:NO]; [self issue:_trial.stopRequested()?@"Trial stopped.":@"No recent progress. Reopen to check this run."];
         return;
     }
     if (!p.leg) return;
-    _progress.doubleValue=((p.leg-1)*100+p.percent)/p.count;
+    if (_trial.liveView) {
+        if (_liveLeg!=p.leg) {
+            _liveLeg=p.leg;
+            [_live begin:p.label];
+        }
+        if (!_live.hidden)
+            [_live refresh:ns((_trial.directory/(str(p.name)+".vxlive")).string())
+                    width:_trial.width() height:_trial.height()];
+    }
+    _progress.doubleValue=((p.leg-1)*100+(p.exporting?100:p.percent))/p.count;
     _imageTitle.stringValue=_observing?@"FOLLOWING RUN":@"RENDERING";
-    if (_run.enabled || _observing)
+    if (_run.enabled || (_observing && !_trial.liveView))
         [self message:[NSString stringWithFormat:@"%d / %d    %@    ·    %@",p.leg,p.count,p.label,
                        p.exporting?@"Exporting…":[NSString stringWithFormat:@"%.1f%%",p.percent]]];
     if (p.leg>1 && !_baselineRequested) [self showBaseline];
@@ -363,6 +411,7 @@ NSString *selectionName(const ABTrial &trial) {
             if (!content) { [self issue:error]; return; }
             [self->_canvas present:content];
             self->_clear.enabled=YES;
+            [self->_monitor setEnabled:YES forSegment:1];
         });
     });
 }
@@ -411,6 +460,14 @@ NSString *selectionName(const ABTrial &trial) {
     [self message:_trial.local?@"A/A and binding match exactly   ·   Saved":@"A/A matches exactly   ·   Shared edit saved"];
 }
 - (void)run:(id)sender {
+    if (_observing) {
+        try {
+            _trial.requestStop();
+            _run.enabled=NO;
+            [self message:@"Stopping…"];
+        } catch (const std::exception &e) { [self issue:ns(e.what())]; }
+        return;
+    }
     if (_runner) { [self stop]; _run.enabled=NO; [self message:@"Stopping…"]; return; }
     [self.window makeFirstResponder:_canvas];
     auto next=std::make_shared<ABTrial>(_trial);
@@ -428,6 +485,9 @@ NSString *selectionName(const ABTrial &trial) {
     _timings.stringValue=@"";
     _imageTitle.stringValue=@"RENDERING";
     [_canvas clear]; _canvas.points=next->marks;
+    _monitor.selectedSegment=0;
+    [_monitor setEnabled:NO forSegment:1];
+    [_live begin:@"A"];
     _mode.selectedSegment=0; _canvas.mode=0;
     ABRunner *worker=[ABRunner new];
     _runner=worker;

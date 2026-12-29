@@ -31,7 +31,8 @@ inline NSArray<NSString *> *previewSettings(bool uhd=false) {
 inline NSArray<NSString *> *previewArguments(const std::filesystem::path &scene, NSString *png,bool uhd=false) {
     auto args=[NSMutableArray arrayWithObjects:@"-r",@"-scene",ns(scene.string()),nil];
     [args addObjectsFromArray:previewSettings(uhd)];
-    [args addObjectsFromArray:@[@"--out",png]];
+    [args addObjectsFromArray:@[@"--out",png,@"--live-view",
+        [png.stringByDeletingPathExtension stringByAppendingPathExtension:@"vxlive"]]];
     return args;
 }
 } // namespace studio

@@ -168,6 +168,7 @@ void ABTrial::prepare() {
     const auto b=variant(roughness);
     if (inputs) verifyInputs();
     else inputs=fingerprint(*this);
+    liveView=true;
     directory=root()/"images/editor/ab"/str(NSUUID.UUID.UUIDString);
     if (!fs::create_directories(directory)) throw std::runtime_error("Trial folder already exists.");
     auto snapshot=[&](const char *file,const Document &doc){
@@ -179,7 +180,7 @@ void ABTrial::prepare() {
     snapshot("B.vx",b);
     writeJSON(directory/"trial.json",@{@"format":@"vxRStudio.AB.1",@"source":ns(source.string()),
         @"pinnedSHA256":digest(directory/"pinned.vx"),@"inputsSHA256":inputs,
-        @"targets":names(*this),@"local":@(local),@"roughness":@(roughness),
+        @"targets":names(*this),@"local":@(local),@"roughness":@(roughness),@"liveView":@1,
         @"prediction":prediction,@"baseline":@(material.roughness)});
     saveMarks(marks);
 }
@@ -220,6 +221,7 @@ ABProgress ABTrial::progress() const {
         auto attr=[NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
         if (!attr) continue;
         p.leg=[name isEqual:@"A"]?1:[name isEqual:@"Repeat"]?2:[name isEqual:@"Binding"]?3:p.count;
+        p.name=name;
         p.label=[name isEqual:@"Repeat"]?@"A/A repeat":[name isEqual:@"Binding"]?@"Binding control":name;
         std::ifstream in(file.fileSystemRepresentation,std::ios::binary);
         if (attr.fileSize>4096) in.seekg(-4096,std::ios::end);
@@ -238,6 +240,20 @@ ABProgress ABTrial::progress() const {
         break;
     }
     return p;
+}
+
+// An attached viewer never signals a PID from a file. Only the owning runner
+// can terminate its own NSTask. Every run has a fresh directory.
+bool ABTrial::stopRequested() const {
+    return !directory.empty() && [NSFileManager.defaultManager fileExistsAtPath:ns((directory/"stop.request").string())];
+}
+void ABTrial::requestStop() const {
+    if (!liveView || directory.empty() || !fs::is_regular_file(directory/"runner.lock") ||
+        !progress().active || fs::exists(directory/"results.json"))
+        throw std::runtime_error("No active Studio runner is accepting stop requests.");
+    const int fd=::open((directory/"stop.request").c_str(),O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC,0600);
+    if (fd>=0) ::close(fd);
+    else if (errno!=EEXIST) throw std::runtime_error("Could not request a stop in this trial folder.");
 }
 
 ABTrial ABTrial::open(const fs::path &recipe) {
@@ -261,6 +277,7 @@ ABTrial ABTrial::open(const fs::path &recipe) {
     if (![t.inputs[@"settings"] isEqual:previewSettings(t.uhd_)])
         throw std::runtime_error("Unsupported trial resolution or render settings.");
     t.local=[info[@"local"] boolValue];
+    t.liveView=[info[@"liveView"] isEqual:@1];
     t.roughness=[info[@"roughness"] doubleValue];
     t.prediction=info[@"prediction"];
     auto markers=readJSON(dir/"marks.json");
@@ -342,17 +359,25 @@ NSString *ABTrial::png(const char *leg) const {
         task.arguments=previewArguments(dir/(leg=="Repeat"?"A.vx":leg+".vx"),trial.png(leg.c_str()),trial.uhd());
         task.standardOutput=handle; task.standardError=handle;
         const auto start=NSProcessInfo.processInfo.systemUptime;
+        dispatch_semaphore_t ended=dispatch_semaphore_create(0);
+        task.terminationHandler=^(NSTask *){ dispatch_semaphore_signal(ended); };
         @synchronized(self) {
-            if (_cancelled) throw std::runtime_error("Trial stopped.");
+            if (_cancelled || trial.stopRequested()) throw std::runtime_error("Trial stopped.");
             NSError *error=nil;
             if (![task launchAndReturnError:&error]) throw std::runtime_error(str(error.localizedDescription));
             _task=task;
         }
-        [task waitUntilExit];
+        while (dispatch_semaphore_wait(ended,dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC))) {
+            if (trial.stopRequested()) {
+                [self cancel];
+                dispatch_semaphore_wait(ended,DISPATCH_TIME_FOREVER);
+                break;
+            }
+        }
         [handle closeFile];
         @synchronized(self) {
             _task=nil;
-            if (_cancelled) throw std::runtime_error("Trial stopped.");
+            if (_cancelled || trial.stopRequested()) throw std::runtime_error("Trial stopped.");
         }
         times[ns(leg)]=@(NSProcessInfo.processInfo.systemUptime-start);
         if (task.terminationStatus!=0) throw std::runtime_error("Render failed. See "+leg+".log.");
@@ -368,7 +393,7 @@ NSString *ABTrial::png(const char *leg) const {
     auto files=outputs(trial);
     trial.verifySnapshots();
     @synchronized(self) {
-        if (_cancelled) throw std::runtime_error("Trial stopped.");
+        if (_cancelled || trial.stopRequested()) throw std::runtime_error("Trial stopped.");
         writeJSON(dir/"results.json",@{@"files":files,@"processSeconds":times});
     }
 }

@@ -10,7 +10,7 @@ struct ABProgress {
     int leg=0, count=0;
     double percent=0;
     bool active=false, exporting=false;
-    NSString *label=nil;
+    NSString *label=nil,*name=nil;
 };
 
 // The pin has no connection to the editor's live undo stack.
@@ -20,6 +20,7 @@ struct ABTrial {
     ABMaterial material{};
     double roughness=0;
     bool local=true;
+    bool liveView=true;
     NSString *prediction=@"";
     NSArray *marks=@[];
     NSDictionary *inputs=nil;
@@ -32,6 +33,8 @@ struct ABTrial {
     int height() const { return uhd_ ? 2160 : 360; }
     void saveMarks(NSArray *points,const ABPixels *displayed=nullptr);
     ABProgress progress() const;
+    bool stopRequested() const;
+    void requestStop() const;
     void verifyInputs() const;
     void verifySnapshots() const;
     void prepare();

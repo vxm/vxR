@@ -159,6 +159,18 @@ void resolution(const ABTrial &preview) {
     };
     reject([&]{ [worker run:live progress:observe]; },"Cancelled runner completed");
     check(followed && !live.progress().active,"Lost a live runner or followed it after cancellation");
+    reject([&]{ live.requestStop(); },"Sent stop to a finished run");
+    auto attached=high;
+    attached.directory.clear();
+    ABTrial *target=&attached;
+    auto request=^(NSString *,BOOL) {
+        if (target->directory.empty()) return;
+        auto viewer=ABTrial::open(target->directory/"trial.json");
+        viewer.requestStop();
+    };
+    reject([&]{ [[ABRunner new] run:attached progress:request]; },"Remote stop did not cancel a trial");
+    check(attached.stopRequested() && !attached.progress().active &&
+          !fs::exists(attached.directory/"results.json") && !live.stopRequested(),"Stop request escaped its trial");
     reject([&]{ high.verifyResults(); },"Progress alone allowed an incomplete result");
     // Valid hashes alone must not let a folder of preview files pass as a 4K result.
     results(high);

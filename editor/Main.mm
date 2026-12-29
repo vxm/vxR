@@ -1,6 +1,7 @@
 #import "Viewport.h"
 #import "StudioIO.h"
 #import "ABWorkspace.h"
+#import "LiveRenderView.h"
 #import "SavedGroupsView.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
@@ -90,6 +91,7 @@ NSString *symbol(const std::string &type) {
     NSScrollView *_properties;
     NSTextField *_info, *_count, *_title, *_feedback;
     NSButton *_undo, *_redo, *_render, *_solo;
+    NSMenuItem *_renderItem;
     NSTask *_task;
     ABWorkspace *_workspace;
     std::vector<size_t> _rows;
@@ -101,6 +103,10 @@ NSString *symbol(const std::string &type) {
     NSButton *_duplicate;
     bool _building, _closed;
     NSPanel *_resultPanel;
+    LiveRenderView *_livePreview;
+    NSButton *_stopPreview,*_revealPreview;
+    NSTimer *_previewTimer;
+    BOOL _stopping;
     NSString *_previewPath;
     Document _doc;
     fs::path _path;
@@ -122,12 +128,14 @@ NSString *symbol(const std::string &type) {
     [file addItemWithTitle:@"Add Sphere" action:@selector(addSphere:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Save" action:@selector(saveAction:) keyEquivalent:@"s"].target=self;
     [file addItemWithTitle:@"Save a Copy…" action:@selector(saveCopy:) keyEquivalent:@"S"].target=self;
-    [file addItemWithTitle:@"Render Preview" action:@selector(render:) keyEquivalent:@"r"].target=self;
+    _renderItem=[file addItemWithTitle:@"Render Preview" action:@selector(render:) keyEquivalent:@"r"];
+    _renderItem.target=self;
     [file addItem:[NSMenuItem separatorItem]];
     [file addItemWithTitle:@"Open Copper Court" action:@selector(openCourt:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@"b"].target=self;
     [file addItemWithTitle:@"Open A/B Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Reopen Last A/B Trial" action:@selector(lastTrial:) keyEquivalent:@"B"].target=self;
+    [file addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     auto edit=group(@"Edit");
     [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"].target=self;
     [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"].target=self;
@@ -966,6 +974,11 @@ NSString *symbol(const std::string &type) {
     return choice==NSAlertThirdButtonReturn || (choice==NSAlertFirstButtonReturn && [self save]);
 }
 - (BOOL)mayExit {
+    if (_task) {
+        [_resultPanel orderFront:nil];
+        alert(@"A preview is running. Wait for it to finish or click Stop Render before quitting.");
+        return NO;
+    }
     if (_workspace.ownsRun) {
         [_workspace showWindow:nil];
         alert(@"An A/B render is in progress. Wait for it to finish or click Stop in the workspace before quitting.");
@@ -1116,10 +1129,10 @@ NSString *symbol(const std::string &type) {
 - (void)reveal:(id)sender {
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:_previewPath]]];
 }
-- (void)showResult:(NSString *)path {
+- (void)watchPreview:(NSString *)path {
     _previewPath=path;
     if (!_resultPanel) {
-        _resultPanel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,800,494)
+        _resultPanel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,800,555)
             styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable
             backing:NSBackingStoreBuffered defer:NO];
         _resultPanel.title=@"vxR    /    Render Preview";
@@ -1128,22 +1141,43 @@ NSString *symbol(const std::string &type) {
         [_resultPanel center];
         auto v=_resultPanel.contentView;
         background(v,0x12151a);
-        NSImageView *image=[[NSImageView alloc] initWithFrame:NSMakeRect(0,44,800,450)];
-        image.imageScaling=NSImageScaleProportionallyUpOrDown;
-        image.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
-        image.tag=31;
-        [v addSubview:image];
-        label(v,@"vxR    /    640 × 360    ·    16 samples    ·    PNG, EXR, RGB64",NSMakeRect(14,12,369,19),12);
-        button(v,@"Reveal Files",NSMakeRect(667,6,121,31),self,@selector(reveal:)).autoresizingMask=NSViewMinXMargin;
+        _livePreview=[[LiveRenderView alloc] initWithFrame:NSMakeRect(0,44,800,511)];
+        _livePreview.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        [v addSubview:_livePreview];
+        label(v,@"640 × 360    ·    16 spp    ·    2 workers",NSMakeRect(15,12,243,19),12);
+        _stopPreview=button(v,@"Stop Render",NSMakeRect(540,6,123,31),self,@selector(stopPreview:));
+        _revealPreview=button(v,@"Reveal Files",NSMakeRect(667,6,121,31),self,@selector(reveal:));
+        _stopPreview.autoresizingMask=_revealPreview.autoresizingMask=NSViewMinXMargin;
     }
-    ((NSImageView *)[_resultPanel.contentView viewWithTag:31]).image=[[NSImage alloc] initWithContentsOfFile:path];
-    // A render can finish while the user is entering a coordinate.
-    [_resultPanel orderFront:nil];
+    _stopping=NO;
+    _stopPreview.title=@"Stop Render";
+    _stopPreview.hidden=NO;
+    _stopPreview.enabled=YES;
+    _revealPreview.enabled=NO;
+    [_livePreview begin:@"Render Preview"];
+    __weak Studio *weak=self;
+    _previewTimer=[NSTimer scheduledTimerWithTimeInterval:.5 repeats:YES block:^(NSTimer *){
+        [weak refreshPreview];
+    }];
+    [_resultPanel makeKeyAndOrderFront:nil];
+}
+- (void)refreshPreview {
+    [_livePreview refresh:[_previewPath.stringByDeletingPathExtension stringByAppendingPathExtension:@"vxlive"]
+                   width:640 height:360];
+}
+- (void)stopPreview:(id)sender {
+    if (!_task) { [_resultPanel close]; return; }
+    if (_stopping || !_task.running) return;
+    _stopping=YES;
+    _stopPreview.enabled=NO;
+    _stopPreview.title=@"Stopping…";
+    _feedback.stringValue=@"Stopping preview…";
+    [_task terminate];
 }
 - (void)render:(id)sender {
     if (_workspace.running) { [_workspace showWindow:nil]; return; }
     if (![_window makeFirstResponder:_viewport]) return;
-    if (_task) { if (_task.running) [_task terminate]; return; }
+    if (_task) { [self stopPreview:sender]; return; }
     try {
         const auto renderer=root()/"build/vxR";
         if (!fs::is_regular_file(renderer)) throw std::runtime_error("Build the vxR renderer at build/vxR first.");
@@ -1163,19 +1197,28 @@ NSString *symbol(const std::string &type) {
         task.standardOutput=handle; task.standardError=handle;
         task.terminationHandler=^(NSTask *finished){
             dispatch_async(dispatch_get_main_queue(),^{
-                self->_task=nil; self->_render.title=@"Render Preview";
-                if (finished.terminationStatus==0 && [NSFileManager.defaultManager fileExistsAtPath:output]) {
+                [self->_previewTimer invalidate]; self->_previewTimer=nil;
+                [self refreshPreview];
+                self->_task=nil; self->_renderItem.title=self->_render.title=@"Render Preview";
+                BOOL saved=finished.terminationStatus==0 && [NSFileManager.defaultManager fileExistsAtPath:output];
+                [self->_livePreview finish:saved?output:nil stopped:self->_stopping];
+                self->_stopPreview.enabled=YES;
+                self->_stopPreview.title=@"Close";
+                self->_revealPreview.enabled=YES;
+                if (saved) {
                     self->_feedback.stringValue=@"Preview saved in images/editor";
-                    [self showResult:output];
+                    [self->_resultPanel orderFront:nil];
                 } else {
-                    self->_feedback.stringValue=@"Render stopped. See the log in images/editor.";
+                    self->_previewPath=log;
+                    self->_feedback.stringValue=self->_stopping?@"Preview stopped":@"Preview failed. See the render log.";
                     self->_feedback.toolTip=log;
                 }
             });
         };
         NSError *error=nil;
         if (![task launchAndReturnError:&error]) throw std::runtime_error(str(error.localizedDescription));
-        _task=task; _render.title=@"Stop Render"; _feedback.stringValue=@"vxR  •  640 × 360  /  16 spp  /  2 threads";
+        _task=task; _renderItem.title=_render.title=@"Stop Render"; _feedback.stringValue=@"vxR  •  640 × 360  /  16 spp  /  2 threads";
+        [self watchPreview:output];
     } catch(const std::exception &e) { alert(ns(e.what())); }
 }
 - (BOOL)runSmoke {
