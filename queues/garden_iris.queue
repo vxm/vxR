@@ -2,3 +2,6 @@
 images/garden_paths/garden-44i.vx --out garden_paths/open/garden-44i-4k.png --stats-out images/garden_paths/open/garden-44i-4k.json --checkpoint images/garden_paths/open/garden-44i-4k.vxcp
 images/garden_paths/garden-44-rear.vx --out garden_paths/open/garden-44-rear-4k.png --stats-out images/garden_paths/open/garden-44-rear-4k.json --checkpoint images/garden_paths/open/garden-44-rear-4k.vxcp
 images/garden_paths/garden-44-iris.vx --out garden_paths/open/garden-44-iris-4k.png --stats-out images/garden_paths/open/garden-44-iris-4k.json --checkpoint images/garden_paths/open/garden-44-iris-4k.vxcp
+# Matched 2 mm Garden 44i focus pull. Same sensor width, different film distances.
+images/garden_paths/garden-44i-2mm.vx --out garden_paths/open/garden-44i-2mm-4k.png --stats-out images/garden_paths/open/garden-44i-2mm-4k.json --checkpoint images/garden_paths/open/garden-44i-2mm-4k.vxcp
+images/garden_paths/garden-44i-near.vx --out garden_paths/open/garden-44i-near-4k.png --stats-out images/garden_paths/open/garden-44i-near-4k.json --checkpoint images/garden_paths/open/garden-44i-near-4k.vxcp

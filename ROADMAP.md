@@ -47,9 +47,15 @@ The [4K viewer](scenes/garden/paths.html) reads `images/garden_paths/open/`. Kee
 | Study | What is established | What to check next |
 | --- | --- | --- |
 | Composition | Two 864 × 486 studies compared the fence placement under the same HDR sky. The lower fence was selected. | Inspect the right edge, cast shadows on the bronze and floor contact at native resolution. |
-| [Triplet](queues/garden_sand.queue) and [Garden 44](queues/garden_optics.queue) | First 4K exposures started with the same 3 mm straight blades, seed, legacy pixel sampling and 192 samples per pixel. The calibrated disks favour Garden 44 near the edges. | Compare the clock, Venus, the carved opening and raven at 1:1. Use the matched 2 mm full-pixel pair to check how the result changes when stopped down. Judge the 4.3 mm portrait separately. |
+| [Triplet](queues/garden_sand.queue) and [Garden 44](queues/garden_optics.queue) | The first 4K pairs are complete at 192 samples per pixel. Each pair matches diameter, pixel filter, central exposure target and seed. | Judge the 4.3 mm portrait separately. Check whether the new iris keeps the engraved sites distinct without streaking the gold raven. |
 | [Internal iris](queues/garden_iris.queue) | Three calibrated 3 mm views use seven curved blades and full-pixel integration. Garden 44i improved the edge targets in the [optical tests](#physical-lenses-first). | Compare Garden 44 rear versus internal stop, then the two internal prescriptions. Check image displacement, lost rays, noise and the falloff of detail from the bunny to the bronze before choosing a default. |
 | [Engraved crystal](queues/garden_paths.queue) | Same camera and scene for the ordinary and separated 192-sample runs, the 512-sample exposure with extra crystal samples and the independent 2,048-sample reference. | Verify raw equality and layer sums on this composition. Score the reconstruction, then check that glints in the eye, ear and engraved base remain local. |
+
+**Native 4K inspection.** At 3 mm the four-element camera separates the waves in the bronze hair and defines Venus’s profile more clearly than the triplet. The triplet resolves more individual engraving sites in the ears, while stretching the defocused gold highlights into streaks. In the 2 mm full-pixel pair, the opening around the raven is better defined, but the bird is still ahead of the focus plane. The 3 mm and 2 mm pairs also differ in pixel filtering. A comparison across those pairs cannot isolate aperture alone.
+
+All four renders retained 1,592,524,800 primary samples each. The seven raw layers reconstructed within 2.28 × 10⁻¹³ per channel, and linear EXR luminance agreed with the float32 export of the reconstructed RGB64 array. Mean unfiltered luminance was 0.12305 and 0.12296 for the 3 mm triplet and Garden 44 respectively, and 0.12313 and 0.12281 at 2 mm. The 3 mm images resumed from checkpoints while the machine was under variable load. Do not use these timings to rank lenses.
+
+**Focus test.** Compare the final two jobs of the [iris queue](queues/garden_iris.queue). Both use a 2 mm curved stop on Garden 44i. The film moves 0.501 mm to bring the focus plane from 866 to 727 mm. Keep the physical sensor width and camera pose fixed. Record the small change in framing and assess the engraving, raven, central sand grains and bronze curls at 1:1.
 
 **Marble and fine detail.** The first completed rows at 192 samples show visible variance in Venus’s hair, face and shoulders. They are unfiltered and the three lenses shift the image slightly. Inspect the raw, subsurface, specular and reconstructed crops at matched framing. Repeat a fixed crop with an independent seed and a higher budget on the same camera. Test whether highlights persist and whether the filter preserves the nose, curls and the boundary of the cast shadow. Keep a separate record of true quartz glints on the central sand bunny.
 
@@ -155,11 +161,13 @@ The [initial implementation](https://github.com/vxm/vxR/commit/9dcdea75b887d2dd3
 
 The [interruption test](tools/test_still_checkpoint.py) stops two workers, simulates a torn append and resumes with one worker. It verified byte equality of the RGB64 master, all seven layers and reconstruction against an uninterrupted run, plus identical counters with a higher-budget detail window. The queue test also covers an incomplete last span, re-export, changed EXR lighting and a replaced lens file. At 3840 × 2160 the current format requires about 309 MB with no filters or layers, 707 MB with guides alone, or 2.30 GB with guides and separated paths.
 
+**4K recovery in use.** The triplet and Garden 44 shots resumed with four workers each after starting with two. The renderer restored all 3,522,368 and 3,533,888 saved pixels respectively and continued sampling. The batch switched from five concurrent copies of the Garden to two, retaining the eight-worker limit and queuing the other shots on disk. The smaller interruption test establishes byte agreement. The live 4K recovery verifies continuity and record counts.
+
 **Remaining recovery work**
 
 - Extend pixel recovery to a dolly frame. An interruption at 93.5% of Garden frame 0088 required restarting that frame. Current dolly checkpoints cover completed frames only.
-- Measure checkpoint overhead in an isolated run and verify recovery on a long 4K job. Test disk exhaustion and power loss separately from a stopped process. Keep recovery opt-in while measuring storage and overhead.
-- Track all external dependencies in ordinary queues too. Explore live changes to a shared CPU budget across simultaneous jobs and filtering. Compare raw output against a fixed worker count. The current Open Garden batch uses explicit limits of one or two workers per job, eight in total.
+- Measure checkpoint overhead in an isolated run and compare a resumed 4K render byte for byte with an uninterrupted control. Test disk exhaustion and power loss separately from a stopped process. Keep recovery opt-in while measuring storage and overhead.
+- Track all external dependencies in ordinary queues too. Explore live changes to a shared CPU budget across simultaneous jobs and filtering. Compare raw output against a fixed worker count. Consider a memory limit as well as a worker limit. Concurrent jobs duplicate the scene and each film can grow during filtering.
 
 ## Garden dolly and temporal stability
 

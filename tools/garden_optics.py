@@ -46,6 +46,17 @@ def main():
     tuned = iris.replace("garden-44.lens", "garden-44i.lens").replace(
         "46.226135742", "46.219306558").replace("420.949423477", "523.571688091")
     (folder / "garden-44i.vx").write_text(tuned)
+    # Shift focus with the film, leaving the physical gate and camera fixed.
+    # At 8.55 units the sensor distance increases from 45.12189 to
+    # 45.62304 mm. Gain scales as (A*d+B)^2 / diameter^2 at the iris.
+    stopped = tuned.replace("stopDiameterMM = 3\n", "stopDiameterMM = 2\n").replace(
+        "523.571688091", "1178.036298205")
+    closer = stopped.replace("focusDistance = 10.1883757292", "focusDistance = 8.55").replace(
+        "1178.036298205", "1201.480680890")
+    if closer.count("focusDistance = 8.55") != 1 or closer.count("stopDiameterMM = 2") != 1:
+        raise ValueError("Check focus and aperture before exporting the near-focus camera")
+    (folder / "garden-44i-2mm.vx").write_text(stopped)
+    (folder / "garden-44i-near.vx").write_text(closer)
 
     # Gain is sensor distance squared divided by curved pupil area
     # and the product of all six axial Fresnel transmission factors.
