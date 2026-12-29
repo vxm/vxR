@@ -18,6 +18,7 @@ class LiveView
 public:
 	struct Span { unsigned begin, length; };
 	static constexpr unsigned stride = 32;
+	static constexpr unsigned maxSpan = 64;
 	LiveView(std::string path, unsigned width, unsigned height);
 	std::size_t size() const { return m_spans.size(); }
 	Span span(std::size_t index) const { return m_spans[index]; }

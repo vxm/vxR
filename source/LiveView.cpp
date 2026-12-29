@@ -43,8 +43,8 @@ LiveView::LiveView(std::string path, unsigned width, unsigned height)
 		if (x >= width) continue;
 		const unsigned columns = ceilDiv(width - x, stride);
 		for (std::size_t row = y; row < height; row += stride)
-			for (unsigned col = 0; col < columns; col += 64)
-				m_spans.push_back({unsigned(row * width + x + col * stride), std::min(64u, columns - col)});
+			for (unsigned col = 0; col < columns; col += maxSpan)
+				m_spans.push_back({unsigned(row * width + x + col * stride), std::min(maxSpan, columns - col)});
 	}
 	m_ready = std::make_unique<std::atomic<bool>[]>(size());
 	for (std::size_t i = 0; i < size(); ++i) std::atomic_init(&m_ready[i], false);

@@ -167,6 +167,22 @@ Status::code RenderProcess::execute()
 		m_normal.assign(count, v3s(0, 0, 0));
 	}
 
+	std::unique_ptr<LiveView> live;
+	if (!m_liveViewPath.empty())
+	{
+		try
+		{
+			if (!m_seeded || PathTrace::enabled())
+				throw std::runtime_error("Live view requires seeded pixels without path tracing diagnostics");
+			live = std::make_unique<LiveView>(m_liveViewPath, m_properties->rx(), m_properties->ry());
+		}
+		catch (const std::exception &error)
+		{
+			std::cerr << "Live view failed: " << error.what() << '\n';
+			return Status::code::kError;
+		}
+	}
+
 	std::unique_ptr<StillCheckpoint> checkpoint;
 	if (!m_checkpointPath.empty())
 	{
@@ -174,7 +190,7 @@ Status::code RenderProcess::execute()
 		{
 			if (!m_seeded || PathTrace::enabled())
 				throw std::runtime_error("Checkpoints require seeded pixels without path tracing diagnostics");
-			checkpoint = std::make_unique<StillCheckpoint>(*this, count);
+			checkpoint = std::make_unique<StillCheckpoint>(*this, count, live.get());
 			std::cout << "Restored " << m_restoredPixels << " pixels from checkpoint" << std::endl;
 		}
 		catch (const std::exception &error)
@@ -184,28 +200,10 @@ Status::code RenderProcess::execute()
 		}
 	}
 
-	// Assign contiguous spans for locality. Leave enough spans to balance
-	// uneven path lengths, including images narrower than the worker count.
+	// The work index is a contiguous pixel address or an interleaved span
+	// ordinal. Both checkpoint layouts are independent of the worker count.
 	const unsigned workers = activeThreads();
 	const unsigned span = checkpoint ? StillCheckpoint::span : std::clamp(count / workers / 8, 1u, 64u);
-	std::unique_ptr<LiveView> live;
-	if (!m_liveViewPath.empty())
-	{
-		if (!m_seeded || checkpoint || PathTrace::enabled())
-		{
-			std::cerr << "Live view requires seeded pixels without checkpoints or path diagnostics\n";
-			return Status::code::kError;
-		}
-		try
-		{
-			live = std::make_unique<LiveView>(m_liveViewPath, m_properties->rx(), m_properties->ry());
-		}
-		catch (const std::exception &error)
-		{
-			std::cerr << "Live view failed: " << error.what() << '\n';
-			return Status::code::kError;
-		}
-	}
 	const auto limit = live ? live->size() : count;
 	const auto increment = live ? 1u : span;
 	auto report = [&] {
@@ -225,11 +223,11 @@ Status::code RenderProcess::execute()
 				break;
 			const auto [begin, length] = live ? live->span(index) :
 				LiveView::Span{unsigned(index), std::min(span, count - unsigned(index))};
-			if (checkpoint && checkpoint->restored(begin)) continue;
+			if (checkpoint && checkpoint->restored(index)) continue;
 			StatArray before;
 			if (checkpoint && PerfStats::enabled()) before = PerfStats::local();
 			const auto [samples, guarded] = renderSpan(begin, length, *camera, sampler, live ? LiveView::stride : 1);
-			if (checkpoint) checkpoint->save(begin, samples, guarded, before);
+			if (checkpoint) checkpoint->save(index, samples, guarded, before);
 			if (live) live->complete(index);
 			m_completedPixels.fetch_add(length, std::memory_order_relaxed);
 			// A one-worker render runs inline, without the future wait loop.
@@ -251,6 +249,7 @@ Status::code RenderProcess::execute()
 	const auto begin = std::chrono::steady_clock::now();
 	try
 	{
+		if (live && m_restoredPixels) report();
 		if (workers == 1)
 			work(0);
 		else

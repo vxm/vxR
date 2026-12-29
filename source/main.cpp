@@ -612,6 +612,9 @@ static std::uint64_t stillFingerprint(const RunOptions &o, const std::string &sc
 		<< o.splitGlass << ' ' << o.lightPaths << ' ' << std::hexfloat << o.adaptive << ' '
 		<< o.detail.x << ' ' << o.detail.y << ' ' << o.detail.width << ' '
 		<< o.detail.height << ' ' << o.detail.samples;
+	// The live path itself changes on every resume. Only its span layout
+	// belongs to the checkpoint identity.
+	if (!o.liveView.empty()) key << " interleaved-v1";
 
 	// Preserve the association between each asset name and its contents, even
 	// if two distinct names used to point to the same file.
@@ -885,9 +888,9 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 	const bool seeded = opt.seeded || stableSamples || pathRng;
 	const bool recoverable = !opt.stillCheckpoint.empty();
 	if (!opt.liveView.empty() && (!seeded || dolly || settings.size() != 1 || frameEnd - frameStart != 1 ||
-				recoverable || checkpoint || !opt.temporalInput.empty() || !opt.pathTrace.empty() || opt.traceRect))
+				checkpoint || !opt.temporalInput.empty() || !opt.pathTrace.empty() || opt.traceRect))
 	{
-		std::cerr << "--live-view needs a single seeded still without checkpoints, a dolly or path diagnostics\n";
+		std::cerr << "--live-view needs a single seeded still without queues, a dolly, temporal filtering or path diagnostics\n";
 		return 1;
 	}
 	if (recoverable && (!seeded || dolly || settings.size() != 1 || frameEnd - frameStart != 1 ||
@@ -1564,6 +1567,7 @@ int printHelp()
 			  << "\t   --resume            resume a saved queue or skip completed dolly EXRs" << std::endl
 			  << "\t   --checkpoint <file> save and restore a seeded still (per job in queues)" << std::endl
 			  << "\t   --live-view <new.vxlive> publish completed pixels and linear Y for one seeded still" << std::endl
+			  << "\t                     With --checkpoint, resume with a fresh live path each time." << std::endl
 			  << "\t   --start-frame N     begin at absolute dolly frame N without retiming the shot" << std::endl
 			  << "\t   --frame-count N     render N dolly frames (default: through the clock end)" << std::endl
 			  << "\t   --stats             print counters, timings and sanity checks" << std::endl

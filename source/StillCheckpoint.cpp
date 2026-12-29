@@ -1,4 +1,5 @@
 #include "StillCheckpoint.h"
+#include "LiveView.h"
 #include "RenderProcess.h"
 #include <algorithm>
 #include <cstring>
@@ -15,13 +16,14 @@ namespace
 {
 // Local format, native byte order, no struct padding. Every record has the
 // same size, including zero padding in the last short span.
-enum Field : size_t { Begin, Samples, Guarded, Stochastic, ElapsedNs, Counters };
+enum Field : size_t { Index, Samples, Guarded, Stochastic, ElapsedNs, Counters };
 constexpr size_t Payload = Counters + std::tuple_size<StatArray>::value;
 constexpr std::uint64_t Magic = 0x7658527374696c01ULL; // vxRstil + version
+constexpr std::uint64_t LiveMagic = 0x7658526c69766501ULL; // vxRlive + version
 }
 
-StillCheckpoint::StillCheckpoint(RenderProcess &r, unsigned count)
-	: m_render(r), m_count(count), m_done(1 + (count - 1) / span)
+StillCheckpoint::StillCheckpoint(RenderProcess &r, unsigned count, LiveView *live)
+	: m_render(r), m_live(live), m_count(count), m_done(live ? live->size() : 1 + (count - 1) / span)
 {
 	size_t channels = 4 + (r.m_denoise ? 6 : 0);
 	if (r.m_separatePaths)
@@ -30,9 +32,11 @@ StillCheckpoint::StillCheckpoint(RenderProcess &r, unsigned count)
 		for (const auto &layer : r.m_paths.m_confidence)
 			channels += !layer.empty();
 	}
-	m_words = Payload + channels * span + 1;
+	// Short rows, e.g. 640-pixel previews, never use a full interleaved span.
+	const auto capacity = live ? std::min(LiveView::maxSpan, 1u + (r.m_properties->rx() - 1) / LiveView::stride) : span;
+	m_words = Payload + channels * capacity + 1;
 	const auto bytes = m_words * sizeof(Word);
-	const std::array<Word, 4> header{Magic, r.m_checkpointKey, count, bytes};
+	const std::array<Word, 4> header{live ? LiveMagic : Magic, r.m_checkpointKey, count, bytes};
 
 	int fd = open(r.m_checkpointPath.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600);
 	if (fd < 0) throw std::runtime_error("Cannot open checkpoint " + r.m_checkpointPath);
@@ -83,7 +87,7 @@ void StillCheckpoint::append(const Word *data, size_t words)
 	}
 }
 
-template<bool loading> void StillCheckpoint::pixels(unsigned begin, Word *data)
+template<bool loading> unsigned StillCheckpoint::pixels(unsigned index, Word *data)
 {
 	static_assert(sizeof(scalar) == sizeof(Word));
 	auto channel = [&](scalar &v) {
@@ -101,9 +105,12 @@ template<bool loading> void StillCheckpoint::pixels(unsigned begin, Word *data)
 		if constexpr (loading) c = Color(r, g, b, a);
 	};
 	auto &r = m_render;
-	const unsigned end = begin + std::min(span, m_count - begin);
-	for (unsigned id = begin; id < end; ++id)
+	const auto [begin, length] = m_live ? m_live->span(index) :
+		LiveView::Span{index, std::min(span, m_count - index)};
+	const unsigned stride = m_live ? LiveView::stride : 1;
+	for (unsigned i = 0; i < length; ++i)
 	{
+		const unsigned id = begin + i * stride;
 		rgb(r.m_contactBuffer.pixel(id), true);
 		if (r.m_denoise)
 		{
@@ -122,36 +129,38 @@ template<bool loading> void StillCheckpoint::pixels(unsigned begin, Word *data)
 				if (!layer.empty()) channel(layer[id]);
 		}
 	}
+	return length;
 }
 
 void StillCheckpoint::restore(std::vector<Word> &record)
 {
-	const auto begin = record[Begin];
+	const auto index = record[Index];
 	if (record.back() != PerfStats::fnv1a64(record.data(), sizeof(Word) * (m_words - 1)) ||
-		begin >= m_count || begin % span || restored(begin) || record[ElapsedNs] > INT64_MAX)
+		(m_live ? index >= m_done.size() : index >= m_count || index % span) ||
+		restored(index) || record[ElapsedNs] > INT64_MAX)
 		throw std::runtime_error("Corrupt or duplicate checkpoint record");
 	auto &r = m_render;
-	m_done[begin / span] = true;
-	r.m_restoredPixels += std::min(span, m_count - unsigned(begin));
+	m_done[slot(index)] = true;
+	r.m_restoredPixels += pixels<true>(index, record.data() + Payload);
+	if (m_live) m_live->complete(index);
 	r.m_restoredNs = record[ElapsedNs];
 	r.m_primarySamples += record[Samples];
 	r.m_highlightPixels += record[Guarded];
 	if (record[Stochastic]) r.m_stochasticGuides = true;
 	for (size_t i = 0; i < m_stats.size(); ++i) m_stats[i] += record[Counters + i];
-	pixels<true>(begin, record.data() + Payload);
 }
 
-void StillCheckpoint::save(unsigned begin, Word samples, unsigned guarded, const StatArray &before)
+void StillCheckpoint::save(unsigned index, Word samples, unsigned guarded, const StatArray &before)
 {
 	std::vector<Word> record(m_words);
-	record[Begin] = begin;
+	record[Index] = index;
 	record[Samples] = samples;
 	record[Guarded] = guarded;
 	record[Stochastic] = m_render.m_stochasticGuides.load();
 	if (PerfStats::enabled())
 		for (size_t i = 0; i < before.size(); ++i)
 			record[Counters + i] = PerfStats::local()[i] - before[i];
-	pixels<false>(begin, record.data() + Payload);
+	pixels<false>(index, record.data() + Payload);
 	std::lock_guard<std::mutex> guard(m_lock);
 	record[ElapsedNs] = m_render.m_restoredNs +
 		std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - m_start).count();
