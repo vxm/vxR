@@ -34,6 +34,7 @@ The app expects this checkout to remain at its build location. If macOS requests
 | ⌘ click in the viewport or scene list | Add or remove a geometry from the selection |
 | Shift-click in the list | Select a range of geometries |
 | ⌘A in the viewport | Select the editable geometries matching the scene filter |
+| ⌘G | Name the current selection and add it to **Saved Groups** |
 | Q | Select without showing handles |
 | W | Move along world X, Y or Z. Drag the white center in the view plane. |
 | E | Rotate around a world axis by dragging its ring |
@@ -66,13 +67,25 @@ Select Venus, then ⌘ click the stairs. The inspector shows the selection and i
 
 Move, rotate and scale operate on all selected placements in one undo step. Each object contributes its transformed bounding-box center once to the shared pivot. Rotation turns the objects and their positions around this point. Scale changes their sizes and spacing. Groups containing a sphere, cylinder or grid use uniform scale. Those primitives move around the pivot during rotation and retain their fixed orientations. Planes, inactive geometry, missing meshes and hidden prototypes are excluded from group transforms.
 
+### Saving and recalling groups
+
+1. Select one or more objects. Press **⌘G** or click **＋ New** in **Saved Groups** below the scene list.
+2. Enter a unique name, click **Create Group** and save the scene with **⌘S**.
+3. Reopen the file and click the group name. Studio clears the scene filter and selects the available members. **W**, **E**, **R**, **Frame** and **Solo** now work on that selection.
+
+Groups can overlap. Try [Copper Court](examples/Copper-Court.vx) with **Copper trio** for the original statue and both instances, or **Linked pair** for the instances alone. These are saved selections. Objects retain independent transforms, and clicking an individual object still selects it separately.
+
+Use **•••** beside a group to rename it, replace its members with the current selection or delete the group. Changing the selection alone leaves membership intact. Deleting a group keeps all its objects. Deleting an object in Studio removes it from every group and drops any groups left empty. Undo restores those memberships together with the object.
+
+Studio saves memberships by unique node name in versioned `// vxRStudio.group v1` comments below the two required scene header lines. The renderer ignores those comments. Reordering nodes is safe. External tools that strip comments or rename nodes can break groups. Studio skips unavailable or ambiguous members on recall and retains their references until you replace membership.
+
 ### Linked mesh instances
 
 Select a mesh and click **＋ Instance**. The new object starts at the same position, so drag an arrow to separate it. The original mesh stays independent. Studio creates or reuses an invisible `vxGeometry` prototype, then adds a `vxInstance` referencing it. Creating both nodes takes one undo step. Repeat **＋ Instance** on a placement to reuse its prototype and any per-placement material overrides. New instances from a prototype start at identity. Emissive meshes must remain standalone.
 
 **Show Prototype** on an inheriting placement opens the shared source. **Select Instances** on a prototype or placement selects all drawable placements that reference it. Each has its own transform. Editing the shared mesh or its default material affects inheriting placements.
 
-**Save** stores transforms and prototype references in the regular `.vx` file. **Save a Copy** rebases relative asset paths and keeps the selection. The selection itself is temporary. After opening a saved scene, use **Select Instances** or ⌘ click to rebuild a selection.
+**Save** stores transforms, prototype references and named groups in the regular `.vx` file. **Save a Copy** rebases relative asset paths and keeps the selection. After reopening a scene, click a saved group to recall it or use **Select Instances** for all current placements of a prototype.
 
 ## Inspector
 

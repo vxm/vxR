@@ -1,4 +1,5 @@
 #import "Viewport.h"
+#import "SavedGroupsView.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <charconv>
@@ -7,6 +8,7 @@
 #include <iostream>
 #include <memory>
 #include <sstream>
+#include <string_view>
 #include <unordered_set>
 
 using namespace studio;
@@ -87,7 +89,7 @@ NSString *symbol(const std::string &type) {
 @end
 
 @interface Studio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSTableViewDataSource,NSTableViewDelegate,
-                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate>
+                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,SavedGroupsDelegate>
 @property(nonatomic,copy) NSString *initialPath;
 @property(nonatomic,copy) NSString *smoke;
 @end
@@ -105,6 +107,9 @@ NSString *symbol(const std::string &type) {
     std::vector<size_t> _rows;
     NSInteger _selection;
     NSIndexSet *_group;
+    SavedGroupsView *_groupsView;
+    NSString *_preferredGroup;
+    NSInteger _matchedGroup;
     NSButton *_duplicate;
     bool _building, _closed;
     NSPanel *_resultPanel;
@@ -141,6 +146,7 @@ NSString *symbol(const std::string &type) {
     [edit addItem:[NSMenuItem separatorItem]];
     [edit addItemWithTitle:@"Duplicate Node" action:@selector(duplicate:) keyEquivalent:@"d"].target=self;
     [edit addItemWithTitle:@"New Mesh Instance" action:@selector(newInstance:) keyEquivalent:@"D"].target=self;
+    [edit addItemWithTitle:@"New Group from Selection…" action:@selector(newGroup:) keyEquivalent:@"g"].target=self;
     [edit addItemWithTitle:@"Delete Node…" action:@selector(remove:) keyEquivalent:@"\x7f"].target=self;
     NSApp.mainMenu=main;
 }
@@ -179,7 +185,10 @@ NSString *symbol(const std::string &type) {
     _search=[[NSSearchField alloc] initWithFrame:NSMakeRect(12,h-bar-66,left-24,25)];
     _search.placeholderString=@"Filter nodes"; _search.delegate=self; _search.autoresizingMask=top;
     [host addSubview:_search];
-    NSScrollView *list=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,base+48,left,h-bar-78-base-48)];
+    _groupsView=[[SavedGroupsView alloc] initWithFrame:NSMakeRect(0,base+48,left,60) editor:self];
+    [host addSubview:_groupsView];
+    CGFloat listY=NSMaxY(_groupsView.frame);
+    NSScrollView *list=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,listY,left,h-bar-78-listY)];
     list.autoresizingMask=NSViewHeightSizable;
     list.hasVerticalScroller=YES; list.drawsBackground=NO;
     _tree=[[SceneList alloc] initWithFrame:list.bounds];
@@ -369,13 +378,140 @@ NSString *symbol(const std::string &type) {
     } else if (index>=0) [nodes addIndex:index];
     [self selectNodes:nodes primary:index>=0?NSUInteger(index):NSNotFound updateList:YES];
 }
+- (BOOL)canSaveGroup {
+    return [self hasSelection] && [_viewport canGroup:_selection];
+}
+- (std::vector<size_t>)selectedGeometry {
+    std::vector<size_t> indices;
+    auto selected=[self selectionIndexes];
+    indices.reserve(selected.count);
+    for (auto i=selected.firstIndex;i!=NSNotFound;i=[selected indexGreaterThanIndex:i])
+        if ([_viewport canGroup:i]) indices.push_back(i);
+    return indices;
+}
+- (NSInteger)matchingGroup {
+    const auto &groups=_doc.groups();
+    if (groups.empty() || ![self canSaveGroup]) return -1;
+    auto selected=[self selectionIndexes];
+    std::unordered_set<std::string_view> names;
+    NSInteger match=-1;
+    for (size_t i=0;i<groups.size();++i) {
+        const auto &g=groups[i];
+        if (g.members.size()!=selected.count) continue;
+        if (names.empty()) {
+            names.reserve(selected.count);
+            for (auto n=selected.firstIndex;n!=NSNotFound;n=[selected indexGreaterThanIndex:n])
+                names.insert(_doc.nodes()[n].name);
+        }
+        if (!std::all_of(g.members.begin(),g.members.end(),[&](const auto &name) { return names.count(name); })) continue;
+        if ([_preferredGroup isEqualToString:ns(g.name)]) return i;
+        if (match<0) match=i;
+    }
+    return match;
+}
+- (void)refreshGroups {
+    _matchedGroup=[self matchingGroup];
+    [_groupsView refresh:_doc.groups() matching:_matchedGroup canCreate:[self canSaveGroup]];
+    auto list=_tree.enclosingScrollView;
+    auto r=list.frame;
+    const auto top=NSMaxY(r);
+    r.origin.y=NSMaxY(_groupsView.frame);
+    r.size.height=top-r.origin.y;
+    if (!NSEqualRects(r,list.frame)) {
+        list.frame=r;
+        if (_tree.selectedRow>=0) [_tree scrollRowToVisible:_tree.selectedRow];
+    }
+}
+- (void)recallGroup:(id)sender {
+    const auto index=size_t([sender tag]);
+    if (index>=_doc.groups().size() || ![_window makeFirstResponder:_viewport]) return;
+    const auto &g=_doc.groups()[index];
+    auto nodes=[NSMutableIndexSet indexSet];
+    for (auto i:_doc.groupIndices(index))
+        if ([_viewport canGroup:i]) [nodes addIndex:i];
+    _search.stringValue=@"";
+    _preferredGroup=ns(g.name);
+    [self selectNodes:nodes primary:nodes.lastIndex updateList:YES];
+    [self status];
+    if (nodes.count<g.members.size()) {
+        _feedback.stringValue=[NSString stringWithFormat:@"%lu selected    ·    %zu missing or inactive",
+            (unsigned long)nodes.count,g.members.size()-nodes.count];
+    }
+}
+- (void)nameGroup:(NSInteger)index {
+    if (![_window makeFirstResponder:_viewport]) return;
+    const bool create=index<0;
+    if ((create && ![self canSaveGroup]) || (!create && size_t(index)>=_doc.groups().size())) return;
+    const auto indices=create?[self selectedGeometry]:std::vector<size_t>{};
+    auto a=[NSAlert new];
+    a.messageText=create?@"New group":@"Rename group";
+    a.informativeText=create?[NSString stringWithFormat:@"Name this selection of %zu %@. Save the scene to keep it.",indices.size(),
+        indices.size()==1?@"object":@"objects"]:@"Choose a new name for this group.";
+    auto field=[[NSTextField alloc] initWithFrame:NSMakeRect(0,0,310,26)];
+    field.placeholderString=@"Group name";
+    field.stringValue=create?@"":ns(_doc.groups()[index].name);
+    field.accessibilityLabel=@"Group name";
+    a.accessoryView=field;
+    [a addButtonWithTitle:create?@"Create Group":@"Rename"];
+    [a addButtonWithTitle:@"Cancel"];
+    a.window.initialFirstResponder=field;
+    while ([a runModal]==NSAlertFirstButtonReturn) {
+        NSString *name=[field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        try {
+            if (create) _doc.createGroup(str(name),indices);
+            else _doc.renameGroup(index,str(name));
+            _preferredGroup=name;
+            [self inspector];
+            [self status];
+            break;
+        } catch (const std::exception &e) {
+            a.informativeText=ns(e.what());
+            NSBeep();
+        }
+    }
+    [_window makeFirstResponder:_viewport];
+}
+- (void)newGroup:(id)sender { [self nameGroup:-1]; }
+- (void)renameGroup:(id)sender { [self nameGroup:[sender tag]]; }
+- (void)updateGroup:(id)sender {
+    const auto index=size_t([sender tag]);
+    if (index>=_doc.groups().size() || ![_window makeFirstResponder:_viewport] || ![self canSaveGroup]) return;
+    const auto &g=_doc.groups()[index];
+    const auto members=[self selectedGeometry];
+    auto a=[NSAlert new];
+    a.messageText=[NSString stringWithFormat:@"Update “%@”?",ns(g.name)];
+    a.informativeText=[NSString stringWithFormat:@"Replace the saved selection with the current one? All objects stay in the scene.\n\nSaved    %zu      Selected    %zu",
+        g.members.size(),members.size()];
+    [a addButtonWithTitle:@"Update Group"]; [a addButtonWithTitle:@"Cancel"];
+    if ([a runModal]!=NSAlertFirstButtonReturn) return;
+    try {
+        _doc.updateGroup(index,members);
+        _preferredGroup=ns(_doc.groups()[index].name);
+        [self inspector]; [self status];
+    } catch(const std::exception &e) { alert(ns(e.what())); }
+}
+- (void)deleteGroup:(id)sender {
+    const auto index=size_t([sender tag]);
+    if (index>=_doc.groups().size() || ![_window makeFirstResponder:_viewport]) return;
+    auto a=[NSAlert new];
+    a.messageText=[NSString stringWithFormat:@"Delete “%@”?",ns(_doc.groups()[index].name)];
+    a.informativeText=@"Only the group will be removed. Its objects stay in the scene.";
+    [a addButtonWithTitle:@"Cancel"]; [a addButtonWithTitle:@"Delete Group"];
+    if ([a runModal]!=NSAlertSecondButtonReturn) return;
+    try {
+        _doc.deleteGroup(index);
+        [self inspector]; [self status];
+    } catch(const std::exception &e) { alert(ns(e.what())); }
+}
 - (void)removeFromGroup:(NSButton *)sender { [self pick:sender.tag extending:YES]; }
 - (void)inspectOne:(NSButton *)sender { [self pick:sender.tag]; }
 - (void)inspectGroup:(NSView *)v width:(CGFloat)width {
-    _title.stringValue=@"INSPECTOR    /    SELECTION";
-    label(v,[NSString stringWithFormat:@"%lu objects selected",(unsigned long)_group.count],
-        NSMakeRect(15,3,width,25),18,YES);
-    label(v,@"Shared pivot in world units",NSMakeRect(15,41,width,19),12,YES);
+    const BOOL named=_matchedGroup>=0;
+    _title.stringValue=named?@"INSPECTOR    /    SAVED GROUP":@"INSPECTOR    /    SELECTION";
+    auto heading=named?ns(_doc.groups()[_matchedGroup].name):[NSString stringWithFormat:@"%lu objects selected",(unsigned long)_group.count];
+    label(v,heading,NSMakeRect(15,3,width,25),18,YES).toolTip=heading;
+    auto detail=named?[NSString stringWithFormat:@"%lu objects    ·    Shared pivot",(unsigned long)_group.count]:@"Shared pivot in world units";
+    label(v,detail,NSMakeRect(15,41,width,19),12,YES);
     auto center=[_viewport groupPivot];
     double coords[]={center.x,center.y,center.z};
     for (int i=0;i<3;++i) {
@@ -423,6 +559,7 @@ NSString *symbol(const std::string &type) {
 }
 - (void)inspector {
     _building=true;
+    [self refreshGroups];
     const CGFloat width=NSWidth(_properties.bounds)-30;
     InspectorView *v=[[InspectorView alloc] initWithFrame:NSMakeRect(0,0,width+20,1)];
     _properties.documentView=v;
@@ -495,7 +632,7 @@ NSString *symbol(const std::string &type) {
 }
 
 - (void)sync:(BOOL)reset {
-    if (reset) _group=nil;
+    if (reset) { _group=nil; _preferredGroup=nil; }
     if (_selection>=NSInteger(_doc.nodes().size())) _selection=NSInteger(_doc.nodes().size())-1;
     [_viewport load:_doc directory:_path.parent_path() reset:reset];
     if (_group) {
@@ -548,6 +685,7 @@ NSString *symbol(const std::string &type) {
         const bool camera=node.type=="vxCamera";
         [_viewport load:_doc directory:_path.parent_path() reset:NO];
         [self syncSolo];
+        [self refreshGroups];
         if (camera && key=="transform") [_viewport cameraView:nil];
         [self status];
         input.toolTip=input.stringValue;
@@ -670,6 +808,7 @@ NSString *symbol(const std::string &type) {
     [self changeHistory:YES];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action==@selector(newGroup:)) return [self canSaveGroup];
     if (item.action==@selector(duplicate:) || item.action==@selector(remove:)) return [self hasSelection] && !_group;
     if (item.action==@selector(newInstance:)) {
         if (_group || ![self hasSelection]) return NO;
