@@ -386,6 +386,21 @@ python3 -B tools/brutalist_contact.py
   --accel bvh --seed 271828 --rng path --threads 1 --quiet --out brutalist/contact/settled.png
 ```
 
+### Aging the copper Venus
+
+[Aged Venus](scenes/brutalist/aged.vx) changes a single line in Weathered Gusts. Set `copperPatina = 0.625` on the GGX copper shader. The same generator also writes [a lighter finish](scenes/brutalist/age-54.vx) and [a heavier finish](scenes/brutalist/age-77.vx). Use a separate checkpoint for each scene.
+
+```sh
+mkdir -p images/brutalist
+./build/vxR -r -scene scenes/brutalist/aged.vx --accel bvh --seed 271828 --rng path --quiet \
+  --out brutalist/aged-4k.png --stats-out images/brutalist/aged-4k.json \
+  --checkpoint images/brutalist/aged-4k.vxcp
+```
+
+`copperPatina` ranges from 0 (default, unchanged) to 1 (strong weathering). Positive values require `conductor = "copper"` and a positive `albedoScale`. The scale, `albedoSeed` and `albedoOctaves` set the local pattern, with streaks along material Y. Use `curvatureStrength` on a mesh to favour buildup in recesses and retain highlights on protruding edges.
+
+Exposed metal retains measured copper Fresnel. As coverage increases, dark oxide and then blue-green verdigris replace part of the metallic area with a rougher dielectric. These pigments use approximate linear RGB values and share one effective GGX roughness with the metal. The control describes an appearance and has no calibration in years.
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.

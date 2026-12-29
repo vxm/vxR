@@ -252,6 +252,42 @@ scalar variation(v3s p, unsigned octaves, std::uint32_t seed, scalar strength)
 	}
 	return total > 0 ? strength * sum / total : 0;
 }
+
+// Model area coverage rather than adding colour to conductor Fresnel. The
+// oxide and verdigris pigments are linear RGB approximations. The three
+// fractions share one effective GGX width at each surface sample.
+void ageCopper(const GgxMaterial &material, const v3s &point, scalar curvature,
+			   Color &pigment, scalar &metal, scalar &roughness)
+{
+	const v3s p = point / material.albedoScale;
+	const auto seed = material.albedoSeed;
+	const auto layers = material.albedoOctaves;
+	// Use material Y for runoff. No view-dependent terms or random draws.
+	const scalar broad = variation(p * .38, layers, seed ^ 0xda23fb45u, 1);
+	const scalar streaks = variation({p.x(), .18*p.y(), p.z()}, layers, seed ^ 0x62cd9431u, 1);
+	const scalar speckle = variation(p * 5.5, 3, seed ^ 0x10ebeae9u, 1);
+	const scalar wear = saturate(material.curvatureStrength) * std::clamp(curvature, -1., 1.);
+	const scalar exposure = material.copperPatina *
+		std::max(0., 1 + 1.18*broad + .64*streaks + .39*speckle - .84*wear);
+	auto transition = [](scalar x) {
+		const scalar t = saturate(x);
+		return t*t*(3-2*t);
+	};
+	const scalar coverage = transition((exposure-.14)/.59);
+	if (!(coverage > 0)) return;
+	const scalar green = transition((exposure-.72)/.36);
+	const Color oxide = mixPigment(Color(.089, .032, .013, 1),
+									Color(.058, .234, .184, 1), green);
+	const scalar converted = metal * coverage;
+	metal -= converted;
+	// Preserve the authored dielectric fraction when the surface was
+	// already a mixture, including the deposits from the curvature mask.
+	const scalar dielectric = 1 - metal;
+	if (dielectric > 0)
+		pigment = mixPigment(pigment, oxide * (1 + .38*speckle), saturate(converted / dielectric));
+	const scalar width = .56 + .16*green + .075*speckle;
+	roughness += converted * std::max(0., width - roughness);
+}
 } // namespace
 
 scalar GgxMaterial::mediumField(const v3s &point) const
@@ -370,7 +406,7 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	const bool bump = material.hasBump();
 	const bool curved = material.hasCurvature() && curvatureMask != 0;
 	const bool uneven = curved && material.curvatureVariation > 0 && material.albedoScale > 0;
-	const bool textured = bump || material.hasSand() || material.roughnessVariation > 0 ||
+	const bool textured = bump || material.hasSand() || material.copperPatina > 0 || material.roughnessVariation > 0 ||
 						  material.hasAlbedoVariation() || uneven;
 	const v3s materialPoint = object && textured
 		? object->materialPosition(position) : position;
@@ -407,6 +443,8 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 		roughness = saturate(roughness - mask * std::clamp(material.curvatureRoughness, -1.0, 1.0));
 		metal = saturate(metal + mask * std::clamp(material.curvatureMetallic, -1.0, 1.0));
 	}
+	if (material.copperPatina > 0 && metal > 0)
+		ageCopper(material, materialPoint, curved ? curvatureMask : 0, m_albedo, metal, roughness);
 	m_alpha = std::max(scalar(0.001), roughness * roughness);
 	const scalar a2 = m_alpha * m_alpha;
 	if (material.anisotropy != 0)

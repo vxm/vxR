@@ -1134,6 +1134,39 @@ void testGgxAlbedo()
 	}
 }
 
+void testCopperPatina()
+{
+	GgxMaterial m{.36, 1, 1.5};
+	m.conductor = Conductor::find("copper");
+	m.multipleScattering = true;
+	m.curvatureStrength = 1;
+	m.curvatureRoughness = 0;
+	m.copperPatina = .64;
+	const auto n = v3s::constY;
+	const v3s oblique(.8, .6, 0);
+	bool polished = false, oxidized = false;
+	for (int i = 0; i < 32; ++i)
+	{
+		const v3s p(.017*i, -.031*i, .71);
+		const GgxBrdf edge(m, Color(.24), n, n, p, nullptr, 1);
+		const GgxBrdf cavity(m, Color(.24), n, n, p, nullptr, -1);
+		polished |= edge.albedo().r() == m.conductor->normalReflectance().r();
+		oxidized |= cavity.albedo().g() > cavity.albedo().r();
+		if (edge.albedo().r() < cavity.albedo().r())
+			fail("Copper patina increased on a polished edge");
+		const GgxBrdf front(m, Color(.24), n, n, p);
+		const GgxBrdf side(m, Color(.24), n, oblique, p);
+		const auto a = front.evaluate(oblique);
+		const auto b = side.evaluate(n);
+		if (front.albedo().r() != side.albedo().r() || !(a.pdf > 0 && b.pdf > 0) ||
+			!near(a.projected.r()/oblique.y(), b.projected.r()) ||
+			!near(a.projected.g()/oblique.y(), b.projected.g()) ||
+			!near(a.projected.b()/oblique.y(), b.projected.b()))
+			fail("Patina changed with view or lost reciprocity");
+	}
+	if (!polished || !oxidized) fail("Copper patina lost its material range");
+}
+
 void testCurvature()
 {
 	const v3s n = v3s::constY;
@@ -2096,6 +2129,7 @@ int ShaderUnitTest::run()
 	testInternalStop();
 	testGardenBundle();
 	testGgxAlbedo();
+	testCopperPatina();
 	testCurvature();
 	testMeshCurvature();
 	testSmoothNormals();

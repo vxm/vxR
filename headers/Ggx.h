@@ -63,6 +63,8 @@ struct GgxMaterial
 	scalar sandQuartzFraction = 0.38;
 	scalar sandRelief = 0.32;
 	std::uint32_t sandSeed = 0;
+	// Weathering amount on the remaining measured copper area, in [0,1].
+	scalar copperPatina = 0;
 	bool hasSand() const { return sandGrainSize > 0; }
 	scalar mediumField(const v3s &point) const;
 

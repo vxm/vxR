@@ -152,6 +152,8 @@ Use the raw RGB64 arrays with weights (0.2126729, 0.7151522, 0.0721750). The thr
 
 **Weathered Gusts.** The [4K scene](README.md#weathered-sun-court-in-4k) uses a 961 × 1601 height map with 3,072,000 triangles. Compared at the original sample locations, the finer ripples and slope relaxation change the bed by 3.1 mm RMS. The camera, Venus and single HDR dome keep their original transforms. Mesh chips break up the concrete edges. A common wear pattern changes both reflected colour and roughness.
 
+**Copper patina.** [Aged Venus](README.md#aging-the-copper-venus) adds object-space oxide and verdigris coverage to measured copper, with curvature-dependent wear. The matched scenes differ only by `copperPatina`. [Regression tests](tools/test_copper_patina.py) check the zero setting, translation, repeatability across worker counts and invalid materials. Shader tests check reciprocity and the direction of wear. The pigments are approximate. Measured patina spectra, separate roughness lobes and a model of corrosion over time remain open.
+
 **Open.** Test convergence at larger depths and across seeds. Compare the [broken crests](scenes/brutalist/gusts.vx) with measured ripple spacing in a real sheltered site. The current drift shapes use procedural waves with slope relaxation. A wind and sediment simulation and explicit scattering between grains remain separate research questions.
 
 ### Caustics through meshes and multiple interfaces

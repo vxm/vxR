@@ -146,6 +146,12 @@ def main():
             raise ValueError(f'Check Gusts setting {old}')
         scene = scene.replace(old, new)
     (base.OUT / 'weathered.vx').write_text(scene)
+    copper = 'conductor = "copper"'
+    if scene.count(copper) != 1:
+        raise ValueError('Expected one copper material on Venus')
+    for name, amount in [('age-54', .54), ('aged', .625), ('age-77', .77)]:
+        finish = scene.replace(copper, f'{copper}\n    copperPatina = {amount}')
+        (base.OUT / f'{name}.vx').write_text(finish)
 
 
 if __name__ == "__main__":
