@@ -1,0 +1,8 @@
+# Sun Court. All seven jobs use only the Kloofendal HDR dome.
+scenes/brutalist/court.vx --out brutalist/court.png --stats-out images/brutalist/court.json
+scenes/brutalist/direct.vx --out brutalist/direct.png --stats-out images/brutalist/direct.json
+scenes/brutalist/neutral.vx --out brutalist/neutral.png --stats-out images/brutalist/neutral.json
+scenes/brutalist/passage.vx --out brutalist/passage.png --stats-out images/brutalist/passage.json
+scenes/brutalist/steps.vx --out brutalist/steps.png --stats-out images/brutalist/steps.json
+scenes/brutalist/atrium.vx --out brutalist/atrium.png --stats-out images/brutalist/atrium.json
+scenes/brutalist/gusts.vx --out brutalist/gusts.png --stats-out images/brutalist/gusts.json

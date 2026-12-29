@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sun Court · vxR</title>
+<style>
+* { box-sizing:border-box }
+body { max-width:960px; margin:auto; padding:clamp(12px,3vw,32px); background:#151615; color:#f0eae2; font:15px/1.5 system-ui }
+header,.row { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.5em }
+h1 { font:normal clamp(30px,5vw,48px) Georgia; margin:0 }
+small,p { color:#c0bbb4 }
+small { letter-spacing:.15em }
+select { color:inherit; background:#272725; border:1px solid #77746c; padding:.4em; font:inherit }
+a { color:#efbc91; text-underline-offset:.2em }
+img { display:block; width:100% }
+main { position:relative; aspect-ratio:16/9; background:#090909; cursor:ew-resize; touch-action:pan-y; --left:50% }
+main img { position:absolute; inset:0 }
+#before { clip-path:inset(0 calc(100% - var(--left)) 0 0) }
+main::after { content:""; position:absolute; top:0; bottom:0; left:var(--left); width:1px; background:#ffe2b4 }
+input { width:100%; margin:.9em 0; accent-color:#efbc91 }
+nav { display:grid; grid-template-columns:repeat(3,1fr); gap:1em; margin:1.5em 0 }
+nav img { margin-bottom:.35em; aspect-ratio:16/9 }
+</style>
+<header>
+  <div><small>vxR &nbsp; / &nbsp; GARDEN 44i</small><h1>Sun Court</h1></div>
+  <label>Compare
+    <select id="mode">
+      <option value="direct">Direct light only</option>
+      <option value="neutral">Neutral sand · depth 10</option>
+      <option value="gusts">Broken ripples · depth 10</option>
+    </select>
+  </label>
+</header>
+<p>One Kloofendal HDR sky · 640 × 360 · 64 samples per pixel</p>
+<main id="frame">
+  <img src="../../images/brutalist/court.png" alt="Half-buried copper Venus in sunlight with golden sand at depth 10">
+  <img id="before" src="../../images/brutalist/direct.png" alt="Direct light only">
+</main>
+<input id="split" type="range" aria-label="Left image coverage" value="50">
+<div class="row">
+  <div><span id="label">Direct light only</span> · <a id="control" href="../../images/brutalist/direct.exr">EXR</a></div>
+  <div>Golden sand · depth 10 · <a href="../../images/brutalist/court.exr">EXR</a></div>
+</div>
+<p id="note"></p>
+<nav aria-label="Other viewpoints and sky rotations">
+  <a href="../../images/brutalist/passage.png"><img src="../../images/brutalist/passage.png" alt="">Passage</a>
+  <a href="../../images/brutalist/steps.png"><img src="../../images/brutalist/steps.png" alt="">Steps</a>
+  <a href="../../images/brutalist/atrium.png"><img src="../../images/brutalist/atrium.png" alt="">Atrium</a>
+</nav>
+<footer>Venus de Milo · Jonathan Beck, Scan the World · CC BY-SA 4.0</footer>
+<script>
+const frame = document.querySelector('#frame');
+const split = document.querySelector('#split');
+const mode = document.querySelector('#mode');
+const before = document.querySelector('#before');
+const notes = {
+  direct: 'Drag across the face and torso to see the light reflected by the hall and sand. Both views sample the sun and sky at the first surface.',
+  neutral: 'Watch the band of light below the ribs. The neutral control changes the two sand pigments to greys of matching linear luminance. The quartz grains keep their colour.',
+  gusts: 'Follow the lower edge of the frame. Two crossing ripple patterns break up the foreground crests. The statue and the slope at its waist stay in place.'
+};
+mode.onchange = () => {
+  const stem = '../../images/brutalist/' + mode.value;
+  before.src = stem + '.png';
+  before.alt = mode.selectedOptions[0].text;
+  document.querySelector('#label').textContent = before.alt;
+  document.querySelector('#note').textContent = notes[mode.value];
+  document.querySelector('#control').href = stem + '.exr';
+};
+split.oninput = () => frame.style.setProperty('--left', split.value + '%');
+function move(e) {
+  const rect = frame.getBoundingClientRect();
+  split.value = 100 * (e.clientX - rect.left) / rect.width;
+  split.oninput();
+}
+frame.onpointerdown = e => { frame.setPointerCapture(e.pointerId); move(e); };
+frame.onpointermove = e => { if (frame.hasPointerCapture(e.pointerId)) move(e); };
+frame.ondragstart = () => false;
+mode.onchange();
+split.oninput();
+</script>
+</html>

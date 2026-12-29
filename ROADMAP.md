@@ -135,6 +135,23 @@ The mean absolute error in adjacent-frame changes fell 64.1% after subtracting t
 2. Build a reference patch from explicitly shaped grains with a range of sizes and orientations. Trace masking, shadows, refraction, absorption and multiple scattering inside and between clear quartz and worn opaque grains. Compare brightness, colour and directional response to the surface approximation. Check energy under uniform illumination.
 3. Resolve silhouette grains nearby. At a distance, filter the distribution of facet normals over the pixel footprint. Compare against supersampled geometry at several distances and during a slow dolly. Preserve aggregate highlight energy as individual glints become too small to resolve. Test whether a learned distribution improves on an analytic one using the [same held-out lights](#neural-shaders).
 
+### Sun Court and displaced sand
+
+**Implemented.** [Height fields](README.md#height-fields-and-sun-court) store signed binary64 heights. A 481 × 801 map gives the hall 768,000 triangles shared by camera, visibility and indirect rays. The sand reaches the midpoint of the copper Venus within 2 mm on the central vertical axis. [Regression tests](tools/test_height_field.py) compare a tilted, textured field to a separately triangulated PLY, exercise nonuniform and mirrored transforms, verify shadows behind a ridge and check that a changed map invalidates queue resume.
+
+**HDR daylight test.** The [Sun Court queue](queues/brutalist.queue) uses one Kloofendal panorama. The measured views share the four-element Garden 44i, 51 mm sensor width, 3 mm internal stop, gain 385 and yaw 198° on the dome. Each uses 64 samples per pixel at 640 × 360 with seed 271828 and path-addressed draws. Depth zero includes direct sun and sky. Depth ten permits up to ten further surface interactions, including specular reflections. The neutral control changes the sand pigments at matching linear luminance.
+
+| Mean unfiltered scene-linear luminance | Direct | Depth 10 | Depth 10, grey pigments |
+| --- | ---: | ---: | ---: |
+| Whole image | 0.07982 | 0.09584 | 0.09606 |
+| Face | 0.05042 | 0.12861 | 0.12664 |
+| Copper below the ribs | 0.02956 | 0.12878 | 0.12594 |
+| Shaded step | 0.01829 | 0.02812 | 0.02815 |
+
+Use the raw RGB64 arrays with weights (0.2126729, 0.7151522, 0.0721750). The three patches in row, column order are `[99:120,393:411]`, `[166:188,401:433]` and `[220:240,349:372]`. On the copper the mean RGB changes from (0.16622, 0.11616, 0.10406) with neutral sand to (0.20395, 0.11199, 0.07364) with golden sand. The bounce comparison includes every reflecting surface. The pigment control isolates the effect of sand colour at this viewpoint.
+
+**Open.** Test convergence at larger depths and across seeds. Compare the [broken crests](scenes/brutalist/gusts.vx) with measured ripple spacing in a real sheltered site. The current drift shapes use procedural waves with slope relaxation. A wind and sediment simulation and explicit scattering between grains remain separate research questions.
+
 ### Caustics through meshes and multiple interfaces
 
 The existing solver handles a sphere. The [Garden Relief result](README.md#sphere-manifold-sampling) improved global error while slightly increasing error at the glass base. Keep the method optional. Repeat the isolated sphere and diffuse receiver across seeds before generalizing.

@@ -1,0 +1,198 @@
+#vxR scene
+#format ascii 1.0
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 1
+    step = 1
+    stableSamples = 1
+}
+
+node
+{
+name = "settings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 640 360
+    pixelSamples = 64
+    rayDepth = 10
+    giMultiplier = 1
+    numThreads = 2
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.9171860121776721 0.02888035101323751 0.39741130380371864 0 -0.01500168581489728 0.9991655771946433 -0.037988139886110855 0 -0.3981768055629689 0.02888035101323751 0.9168539452044813 0 -4.58 2.16 -12.3 1]
+    pixelFilter = "box"
+    lensModel = "spherical"
+    lensFile = "../../data/lenses/garden-44i.lens"
+    lensMmPerUnit = 1000
+    sensorWidthMM = 51
+    stopDiameterMM = 3
+    stopZMM = 5.54
+    apertureBlades = 7
+    bladeRotation = 12
+    bladeCurvature = 0.8
+    sensorGain = 385
+    focusDistance = 14.425244761303732
+    lensSize = 0
+    horizontalAperture = 1.2332671535
+    verticalAperture = 1.8
+    focalLength = 2.58
+    pixelRadius = 1
+}
+
+node
+{
+name = "cement"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.76
+    diffuseSigma = 0.39
+    multipleScattering = 1
+    roughnessVariation = 0.1
+    roughnessScale = 0.26
+    albedoMap = "cast.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.22
+    albedoColor = 34 36 35
+    albedoScale = 0.61
+    albedoOctaves = 6
+    albedoSeed = 62
+    bumpStrength = 0.045
+    bumpScale = 0.042
+    bumpSeed = 52
+}
+
+node
+{
+name = "copper"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    conductor = "copper"
+    metallic = 0.82
+    roughness = 0.33
+    multipleScattering = 1
+    roughnessVariation = 0.16
+    roughnessScale = 0.085
+    roughnessSeed = 29
+    bumpStrength = 0.034
+    bumpScale = 0.016
+    bumpSeed = 71
+    curvatureStrength = 0.72
+    curvatureVariation = 0.67
+    curvatureScale = 0.054
+    albedoScale = 0.089
+    albedoSeed = 84
+    curvatureRoughness = 0.26
+    curvatureMetallic = 0.42
+    cavityColor = 18 42 33
+}
+
+node
+{
+name = "quartz"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.54
+    roughness = 0.48
+    multipleScattering = 1
+    diffuseSigma = 0.38
+    sandGrainSize = 0.0021
+    sandQuartzFraction = 0.2
+    sandRelief = 0.34
+    sandSeed = 319
+    albedoVariation = 0.21
+    albedoScale = 0.49
+    albedoSeed = 213
+    albedoColor = 84.7896502 84.7896502 84.7896502
+}
+
+node
+{
+name = "sand"
+type = "vxHeightField"
+active = "true"
+    filePath = "drifts.vxh"
+    size = 30 50
+    heightScale = 1
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 15 1]
+    shader = "quartz"
+    color = 106.70702750000001 106.70702750000001 106.70702750000001
+}
+
+node
+{
+name = "gallery"
+type = "vxGeometry"
+active = "true"
+    filePath = "gallery.ply"
+    shader = "cement"
+    color = 102 102 98
+}
+
+node
+{
+name = "piers"
+type = "vxGeometry"
+active = "true"
+    filePath = "piers.ply"
+    shader = "cement"
+    color = 82 83 82
+}
+
+node
+{
+name = "stair"
+type = "vxGeometry"
+active = "true"
+    filePath = "stair.ply"
+    shader = "cement"
+    color = 121 117 107
+}
+
+node
+{
+name = "venus"
+type = "vxGeometry"
+active = "true"
+    filePath = "../garden/venus.ply"
+    shader = "copper"
+    transform = [-2.0771494322895134 0 -0.10885878898532261 0 0 2.08 0 0 0.10885878898532261 0 -2.0771494322895134 0 -1.6 -2.8985788750590844 2.5 1]
+    smoothAngle = 55
+    color = 37 61 51
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../../../../HDRI/kloofendal_48d_partly_cloudy_puresky_8k.exr"
+    gain = 0
+    gamma = 1
+}
+
+node
+{
+name = "sunlight"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    radius = 1000
+    intensity = 1
+    yaw = 198
+    lightClamp = 0
+}

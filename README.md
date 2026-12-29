@@ -285,7 +285,7 @@ Every queue run automatically writes checkpoints beside the queue file. For exam
 ```
 
 - Jobs run in list order. Keep their positions stable or append new jobs. A normal run without `--resume` renders again and updates the checkpoints.
-- vxR publishes a completion record by renaming a temporary file after writing all requested outputs. It checks the job position, scene path and contents, external density file contents, render options, and the paths, sizes and modification times of the output files. This includes the NPY, EXR, display image and any requested stats file. Changing the worker count alone is fine.
+- vxR publishes a completion record by renaming a temporary file after writing all requested outputs. It checks the job position, scene path and contents, external density and height file contents, render options, and the paths, sizes and modification times of the output files. This includes the NPY, EXR, display image and any requested stats file. Changing the worker count alone is fine.
 - An interrupted still restarts from sample one unless its job uses [a still checkpoint](#resuming-an-interrupted-still). Dolly frames have individual checkpoints. Refusing to overwrite an existing EXR leaves its checkpoint intact. Other animations replay the whole job because simulation state depends on previous frames. Multi-frame clocks with an explicit display output write numbered frames and sidecars, for example `shot.0000.png`, `shot.0000.exr` and `shot.0000.npy`. Give each explicitly named output one active render settings node.
 - Queue-level `--resume` requires checkpoints. It cannot infer completion from older stills. For existing dolly EXRs without checkpoints, the separate per-line `--resume` option trusts nonempty frames as described in [camera dolly and EXR sequences](#camera-dolly-and-exr-sequences). Use a fresh output folder for a changed shot. vxR protects existing dolly EXRs from replacement.
 - The queue directory must be writable. Run one instance per queue and give each job its own output paths. The queue checks PLY contents for prototypes and textured jobs. Start a fresh run after changing other external meshes, HDRIs or the renderer itself.
@@ -321,12 +321,47 @@ Common types:
 | `vxGridGeometry` | PLY surface voxelized into a [named grid](#smooth-mesh-normals-and-physical-bevels) or all grids. |
 | `vxGridCut` | [Ellipsoidal cut](#carving-the-voxel-tiger) into a named grid after voxelization and filling. |
 | `vxGeometry` | PLY triangle mesh with optional [smooth shading](#smooth-mesh-normals-and-physical-bevels) and [emission](#incandescent-garden). |
+| `vxHeightField` | [Displaced terrain](#height-fields-and-sun-court) from a rectangular map of signed heights. |
 | `vxFractureCloud` | [Laser microfractures](#glass-microfractures) imported from a PLY point set. |
 | `vxInstance` | A placement of a shared [mesh prototype](#geometry-instancing) with its own transform, color and shader. |
 | `vxSphere`, `vxCylinder`, `vxPlane` | Analytic primitives. A sphere with `shadowTransmit = 1` lets shadow rays pass, so a glass host can light what sits inside it. |
 | `vxDome` | Optional `yaw` in degrees rotates the background, sampled sky and sun together about +Y. `imageNode` is the background, `lightImageNode` is the light. Optional `intensity` and `lightClamp`. A compact bright disk in the light image casts shadows. |
 | `vxAreaLight`, `vxPointLight`, `vxSphereLight`, `vxSunLight`, `vxDirectLight`, `vxAmbientLight`, `vxIBLight` | Lights. |
 | `vxImage` | Image for a dome or an image-based light. `.exr` is read as linear HDR. JPEG, PNG, and the other formats stb_image supports are read as 8-bit. `gamma` and `gain` are applied when the image is sampled; use `gamma = 1.0` for an EXR sky. |
+
+## Height fields and Sun Court
+
+In [Sun Court](scenes/brutalist/court.vx), a 30 × 50 metre sand bed buries the lower half of the Garden Venus and spills across the first steps. A single Kloofendal HDR panorama supplies both the sun and the sky. Light reaches the interior through the open bays and roof slots. The [Garden 44i](data/lenses/garden-44i.lens) camera uses 1,000 mm per scene unit, a 3 mm curved seven-blade iris between the second and third elements, and focus at the depth of the face.
+
+The [queue](queues/brutalist.queue) uses 640 × 360 and 64 samples per pixel. Supply `../../HDRI/kloofendal_48d_partly_cloudy_puresky_8k.exr` relative to the checkout root, or edit the image path. The remaining assets are in the repository. Run from the checkout root.
+
+```sh
+./build/vxR --queue queues/brutalist.queue --resume --threads 2 --accel bvh --seed 271828 --rng path --quiet
+python3 -B tools/test_height_field.py
+```
+
+Open the [comparison slider](scenes/brutalist/compare.html) after rendering. The four matched views use the same lens, camera position, exposure, seed and sky. `direct` samples the visible HDRI at the first surface, `court` allows up to ten more surface interactions and `neutral` keeps that depth while replacing both sand pigments with greys of matching linear luminance. The quartz mixture stays the same. `gusts` changes only the foreground terrain relative to `court`. Use the unfiltered RGB64 NPY arrays in `images/brutalist/` for measurements. The other three views vary the camera and sky orientation.
+
+```text
+node
+{
+name = "sand"
+type = "vxHeightField"
+active = "true"
+    filePath = "drifts.vxh"
+    size = 30 50
+    heightScale = 1
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 15 1]
+    shader = "quartz"
+    color = 161 98 33
+}
+```
+
+The file starts with an ASCII line `VXH1 columns rows\n` followed immediately by one finite little-endian binary64 value per sample. Use at least two rows and two columns. A row runs from −X to +X, successive rows from −Z to +Z. `size` gives the width and length between the outer samples, centred on the local origin. The optional `heightScale` multiplies the signed Y values before the object transform and defaults to 1. UVs cover the unit square.
+
+The loader builds two triangles per cell using the shorter local diagonal. Camera rays, shadows and indirect paths intersect the same one-sided surface facing local +Y. Shading normals use the height gradient in physical units. The map defines neither a bottom nor overhangs. Memory scales with the sample count.
+
+To regenerate the maps, cast concrete texture, meshes and seven scenes, run `python3 -B tools/brutalist.py` with NumPy. This overwrites the generated assets in `scenes/brutalist/`. The generator shapes banks and ripples and relaxes steep slopes toward a 33° target. The wind patterns are procedural. The [quartz shader](#dry-quartz-and-a-physical-triplet) handles individual grain appearance.
 
 ## Glass microfractures
 
