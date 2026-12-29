@@ -25,6 +25,7 @@
 #include "Denoise.h"
 #include "Grid.h"
 #include "ImageProperties.h"
+#include "LiveView.h"
 #include "Mis.h"
 #include "PathRng.h"
 #include "PathTrace.h"
@@ -187,6 +188,30 @@ Status::code RenderProcess::execute()
 	// uneven path lengths, including images narrower than the worker count.
 	const unsigned workers = activeThreads();
 	const unsigned span = checkpoint ? StillCheckpoint::span : std::clamp(count / workers / 8, 1u, 64u);
+	std::unique_ptr<LiveView> live;
+	if (!m_liveViewPath.empty())
+	{
+		if (!m_seeded || checkpoint || PathTrace::enabled())
+		{
+			std::cerr << "Live view requires seeded pixels without checkpoints or path diagnostics\n";
+			return Status::code::kError;
+		}
+		try
+		{
+			live = std::make_unique<LiveView>(m_liveViewPath, m_properties->rx(), m_properties->ry());
+		}
+		catch (const std::exception &error)
+		{
+			std::cerr << "Live view failed: " << error.what() << '\n';
+			return Status::code::kError;
+		}
+	}
+	const auto limit = live ? live->size() : count;
+	const auto increment = live ? 1u : span;
+	auto report = [&] {
+		std::cout << "\t\tRender progress " << progress() << "%\n" << std::flush;
+		if (live) live->publish(m_contactBuffer);
+	};
 	std::atomic<std::size_t> next{0};
 	auto work = [&](unsigned worker) {
 		Sampler sampler(m_samples);
@@ -195,16 +220,17 @@ Status::code RenderProcess::execute()
 		auto lastReport = std::chrono::steady_clock::now();
 		for (;;)
 		{
-			const auto index = next.fetch_add(span, std::memory_order_relaxed);
-			if (index >= count || (checkpoint && checkpoint->failed()))
+			const auto index = next.fetch_add(increment, std::memory_order_relaxed);
+			if (index >= limit || (checkpoint && checkpoint->failed()))
 				break;
-			const auto begin = static_cast<unsigned>(index);
+			const auto [begin, length] = live ? live->span(index) :
+				LiveView::Span{unsigned(index), std::min(span, count - unsigned(index))};
 			if (checkpoint && checkpoint->restored(begin)) continue;
-			const auto length = std::min(span, count - begin);
 			StatArray before;
 			if (checkpoint && PerfStats::enabled()) before = PerfStats::local();
-			const auto [samples, guarded] = renderSpan(begin, begin + length, *camera, sampler);
+			const auto [samples, guarded] = renderSpan(begin, length, *camera, sampler, live ? LiveView::stride : 1);
 			if (checkpoint) checkpoint->save(begin, samples, guarded, before);
+			if (live) live->complete(index);
 			m_completedPixels.fetch_add(length, std::memory_order_relaxed);
 			// A one-worker render runs inline, without the future wait loop.
 			if (workers == 1)
@@ -212,7 +238,7 @@ Status::code RenderProcess::execute()
 				const auto now = std::chrono::steady_clock::now();
 				if (now-lastReport >= std::chrono::seconds(1))
 				{
-					std::cout << "\t\tRender progress " << progress() << "%\n" << std::flush;
+					report();
 					lastReport = now;
 				}
 			}
@@ -239,10 +265,11 @@ Status::code RenderProcess::execute()
 			for (auto &task : tasks)
 			{
 				while (task.wait_for(std::chrono::seconds(1)) == std::future_status::timeout)
-					std::cout << "\t\tRender progress " << progress() << "%\n" << std::flush;
+					report();
 				task.get();
 			}
 		}
+		if (live) live->publish(m_contactBuffer);
 	}
 	catch (const std::exception &error)
 	{
@@ -1337,8 +1364,8 @@ Color RenderProcess::weightDomeSample(const v3s &normal, const v3s &dir,
 	return radiance * w;
 }
 
-std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, unsigned end, const Camera &camera,
-							   Sampler &sampler)
+std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, unsigned length, const Camera &camera,
+							   Sampler &sampler, unsigned stride)
 {
 	const unsigned width = m_properties->rx();
 	const unsigned height = m_properties->ry();
@@ -1346,8 +1373,9 @@ std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, uns
 		m_samples > AdaptivePilot::trials + AdaptivePilot::minimum ? AdaptivePilot::trials : 0;
 	std::uint64_t spanSamples = 0;
 	unsigned guarded = 0;
-	for (unsigned id = begin; id < end; ++id)
+	for (unsigned i = 0; i < length; ++i)
 	{
+		const unsigned id = begin + i * stride;
 		RadianceSum radiance;
 		std::optional<PathPixel> parts;
 		if (m_separatePaths) parts.emplace();

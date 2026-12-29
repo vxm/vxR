@@ -33,6 +33,7 @@ class RenderProcess : public Process
 private:
 	friend class StillCheckpoint;
 	std::string m_checkpointPath;
+	std::string m_liveViewPath;
 	std::uint64_t m_checkpointKey = 0;
 	unsigned m_restoredPixels = 0;
 	std::int64_t m_restoredNs = 0;
@@ -102,9 +103,9 @@ private:
 	std::atomic<std::int64_t> m_renderNs{0};
 	int m_pathTraceFrame = 0;
 
-	/// One worker owns all samples for each pixel in [begin, end).
-	std::pair<std::uint64_t, unsigned> renderSpan(unsigned begin, unsigned end,
-		const Camera &camera, Sampler &sampler);
+	/// One worker owns all samples at each of the span's pixel addresses.
+	std::pair<std::uint64_t, unsigned> renderSpan(unsigned begin, unsigned length,
+		const Camera &camera, Sampler &sampler, unsigned stride);
 
 	///
 	/// \brief applyDenoise
@@ -120,6 +121,7 @@ public:
 	virtual ~RenderProcess() {}
 
 	virtual Status::code execute();
+	void setLiveView(const std::string &file) { m_liveViewPath = file; }
 	void setCheckpoint(const std::string &file, std::uint64_t key)
 	{
 		m_checkpointPath = file;

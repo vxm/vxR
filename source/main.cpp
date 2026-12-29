@@ -317,6 +317,7 @@ struct RunOptions
 	bool quiet{false};
 	bool resume{false};
 	std::string stillCheckpoint;
+	std::string liveView;
 	bool denoise{true};
 	bool mis{true};
 	bool splitGlass{false};
@@ -346,7 +347,7 @@ static int renderOptionArgs(const char *arg)
 {
 	for (const auto *name : {"--accel", "--seed", "--threads", "--stats-out",
 							 "--out", "--res", "--samples", "--adaptive", "--detail", "--start-frame", "--frame-count",
-							 "--path-trace", "--path-trace-rect", "--rng", "--checkpoint"})
+							 "--path-trace", "--path-trace-rect", "--rng", "--checkpoint", "--live-view"})
 	{
 		if (name == std::string(arg))
 		{
@@ -446,6 +447,13 @@ static bool parseRunOptions(const std::vector<std::string> &args, RunOptions &op
 		{
 			ok = !value.empty() && value.rfind("--", 0) != 0 && opt.stillCheckpoint.empty();
 			opt.stillCheckpoint = value;
+		}
+		else if (arg == "--live-view")
+		{
+			// A sidecar belongs to one standalone process, never a queue or a sequence.
+			ok = !strict && opt.liveView.empty() && value.rfind("--", 0) != 0 &&
+				 fs::path(value).extension() == ".vxlive";
+			opt.liveView = value;
 		}
 		else if (arg == "--out")
 		{
@@ -644,12 +652,12 @@ static void checkStillDestinations(const RunOptions &o, const fs::path &display)
 			files.emplace_back(stem + "." + name + ".npy");
 		files.emplace_back(stem + ".reconstructed.npy");
 	}
-	for (const auto &extra : {o.statsOut, o.stillCheckpoint})
+	for (const auto &extra : {o.statsOut, o.stillCheckpoint, o.liveView})
 	{
 		if (extra.empty()) continue;
 		for (const auto &file : files)
 			if (sameDestination(extra, file))
-				throw std::runtime_error("Checkpoint, stats and image outputs must be distinct: " + extra);
+				throw std::runtime_error("Checkpoint, stats, live view and image outputs must be distinct: " + extra);
 		files.emplace_back(extra);
 	}
 }
@@ -876,6 +884,12 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 	// The scene build draws random numbers too (Grid::createRandom).
 	const bool seeded = opt.seeded || stableSamples || pathRng;
 	const bool recoverable = !opt.stillCheckpoint.empty();
+	if (!opt.liveView.empty() && (!seeded || dolly || settings.size() != 1 || frameEnd - frameStart != 1 ||
+				recoverable || checkpoint || !opt.temporalInput.empty() || !opt.pathTrace.empty() || opt.traceRect))
+	{
+		std::cerr << "--live-view needs a single seeded still without checkpoints, a dolly or path diagnostics\n";
+		return 1;
+	}
 	if (recoverable && (!seeded || dolly || settings.size() != 1 || frameEnd - frameStart != 1 ||
 						!opt.temporalInput.empty() || !opt.pathTrace.empty() || opt.traceRect))
 	{
@@ -1008,6 +1022,22 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			const auto rayDepth = renderSettings->getInt("rayDepth");
 			const auto giMultiplier = renderSettings->getScalar("giMultiplier");
 
+			if (!opt.liveView.empty())
+			{
+				try
+				{
+					checkStillDestinations(opt, fileName);
+					if (fs::symlink_status(opt.liveView).type() != fs::file_type::not_found)
+						throw std::runtime_error("Choose a new .vxlive path: " + opt.liveView);
+					if (!ensureParentDir(fs::absolute(opt.liveView), pathError))
+						throw std::runtime_error(pathError);
+				}
+				catch (const std::exception &error)
+				{
+					std::cerr << "Cannot prepare --live-view: " << error.what() << '\n';
+					return 1;
+				}
+			}
 			std::uint64_t stillKey = 0;
 			if (recoverable)
 			{
@@ -1035,6 +1065,7 @@ static int renderScene(std::string scenePath, const RunOptions &opt,
 			auto renderProperties =
 				std::make_shared<ImageProperties>(width, height);
 			render rp(renderProperties, samples);
+			rp.setLiveView(opt.liveView);
 			if (recoverable)
 				rp.setCheckpoint(opt.stillCheckpoint, stillKey);
 			if (const auto *field = renderSettings->attribute("meshLightSamples"))
@@ -1532,6 +1563,7 @@ int printHelp()
 			  << "\t                     Also writes raw float64 RGB .npy and float32 .exr." << std::endl
 			  << "\t   --resume            resume a saved queue or skip completed dolly EXRs" << std::endl
 			  << "\t   --checkpoint <file> save and restore a seeded still (per job in queues)" << std::endl
+			  << "\t   --live-view <new.vxlive> publish completed pixels and linear Y for one seeded still" << std::endl
 			  << "\t   --start-frame N     begin at absolute dolly frame N without retiming the shot" << std::endl
 			  << "\t   --frame-count N     render N dolly frames (default: through the clock end)" << std::endl
 			  << "\t   --stats             print counters, timings and sanity checks" << std::endl

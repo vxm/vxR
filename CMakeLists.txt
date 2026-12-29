@@ -80,6 +80,7 @@ set(VXR_SOURCES
 	source/Ray.cpp
 	source/RayEmitter.cpp
 	source/RenderProcess.cpp
+	source/LiveView.cpp
 	source/StillCheckpoint.cpp
 	source/Sampler.cpp
 	source/Scene.cpp
