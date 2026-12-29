@@ -150,6 +150,8 @@ The mean absolute error in adjacent-frame changes fell 64.1% after subtracting t
 
 Use the raw RGB64 arrays with weights (0.2126729, 0.7151522, 0.0721750). The three patches in row, column order are `[99:120,393:411]`, `[166:188,401:433]` and `[220:240,349:372]`. On the copper the mean RGB changes from (0.16622, 0.11616, 0.10406) with neutral sand to (0.20395, 0.11199, 0.07364) with golden sand. The bounce comparison includes every reflecting surface. The pigment control isolates the effect of sand colour at this viewpoint.
 
+**Weathered Gusts.** The [4K scene](README.md#weathered-sun-court-in-4k) uses a 961 × 1601 height map with 3,072,000 triangles. Compared at the original sample locations, the finer ripples and slope relaxation change the bed by 3.1 mm RMS. The camera, Venus and single HDR dome keep their original transforms. Mesh chips break up the concrete edges. A common wear pattern changes both reflected colour and roughness.
+
 **Open.** Test convergence at larger depths and across seeds. Compare the [broken crests](scenes/brutalist/gusts.vx) with measured ripple spacing in a real sheltered site. The current drift shapes use procedural waves with slope relaxation. A wind and sediment simulation and explicit scattering between grains remain separate research questions.
 
 ### Caustics through meshes and multiple interfaces

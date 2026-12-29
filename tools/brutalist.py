@@ -44,9 +44,13 @@ def dunes(x, z, gusts=False):
 def ground(gusts=False):
     x, z = np.meshgrid(np.linspace(-15, 15, 481), np.linspace(-10, 40, 801))
     height = dunes(x, z, gusts)
+    write_ground(OUT / ("gusts.vxh" if gusts else "drifts.vxh"), height, x[0,1] - x[0,0])
+
+
+def write_ground(path, height, spacing):
     # Redistribute material between steep neighbours without adding or
     # removing sand. This relaxation is a modelling aid for dry slopes.
-    limit = np.tan(np.deg2rad(33)) * (x[0,1] - x[0,0])
+    limit = np.tan(np.deg2rad(33)) * spacing
     for _ in range(24):
         change = np.zeros_like(height)
         for step in (1, -1):
@@ -62,8 +66,8 @@ def ground(gusts=False):
             delta[1:,:-1] -= dz
             delta[:-1,1:] -= dx
         height += change
-    with (OUT / ("gusts.vxh" if gusts else "drifts.vxh")).open("wb") as out:
-        out.write(f"VXH1 {x.shape[1]} {x.shape[0]}\n".encode("ascii"))
+    with path.open("wb") as out:
+        out.write(f"VXH1 {height.shape[1]} {height.shape[0]}\n".encode("ascii"))
         out.write(height.astype("<f8").tobytes())
 
 
@@ -140,8 +144,8 @@ class Concrete:
         return node(name, "Geometry", filePath=name+".ply", shader="cement", color=color)
 
 
-def hall():
-    shell, fins, stairs = Concrete(), Concrete(), Concrete()
+def hall(concrete=Concrete):
+    shell, fins, stairs = concrete(), concrete(), concrete()
     # The stair rises to the upper gallery. Sand can bury any number of treads.
     z = 2.1
     for step in range(32):

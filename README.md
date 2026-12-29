@@ -363,6 +363,21 @@ The loader builds two triangles per cell using the shorter local diagonal. Camer
 
 To regenerate the maps, cast concrete texture, meshes and seven scenes, run `python3 -B tools/brutalist.py` with NumPy. This overwrites the generated assets in `scenes/brutalist/`. The generator shapes banks and ripples and relaxes steep slopes toward a 33° target. The wind patterns are procedural. The [quartz shader](#dry-quartz-and-a-physical-triplet) handles individual grain appearance.
 
+### Weathered Sun Court in 4K
+
+[Weathered Gusts](scenes/brutalist/weathered.vx) keeps the [Gusts](scenes/brutalist/gusts.vx) camera, copper Venus, exposure and Kloofendal sky. The scene defaults to 3840 × 2160, 256 fixed samples per pixel, depth 10 and two workers. Run it separately from the preview queue.
+
+```sh
+mkdir -p images/brutalist
+./build/vxR -r -scene scenes/brutalist/weathered.vx --accel bvh --seed 271828 --rng path --quiet \
+  --out brutalist/weathered-4k.png --stats-out images/brutalist/weathered-4k.json \
+  --checkpoint images/brutalist/weathered-4k.vxcp
+```
+
+Use the [same executable](#resuming-an-interrupted-still) to resume. The EXR and PNG use the display denoiser. The NPY keeps unfiltered binary64 samples averaged per pixel. For a quick preview use a different output name, omit the checkpoint and add `--res 640x360 --samples 32`.
+
+The chipped stair noses and pier corners are geometry. Concrete staining and aggregate use paired albedo and roughness maps. The sand bed has 31.25 mm sample spacing, with smaller irregularities supplied by the shader. The [generator](tools/brutalist_weather.py) rebuilds this variant from the original Gusts scene and geometry routines. Run `python3 -B tools/brutalist_weather.py` with NumPy only when regenerating the included assets.
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.
