@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace studio {
@@ -28,6 +29,8 @@ public:
     }
 
     bool set(std::size_t index, const std::string &key, const std::string &rawValue);
+    // Validate and apply all fields of one node as a single undoable edit.
+    bool setMany(std::size_t index, const std::vector<std::pair<std::string, std::string>> &changes);
     void validate(std::size_t index, const std::string &key, const std::string &rawValue) const;
     std::size_t append(const std::string &block);
     std::size_t duplicate(std::size_t index);

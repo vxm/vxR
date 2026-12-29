@@ -1,4 +1,5 @@
 #import "Viewport.h"
+#import "GizmoOverlay.h"
 #include <OpenGL/gl3.h>
 #include <algorithm>
 #include <iostream>
@@ -7,6 +8,8 @@
 
 using namespace studio;
 namespace {
+using Grip=studio::Handle;
+enum class Gesture { Idle, Pick, Pan, Translate, Orbit, Transform };
 const char *vertex=R"gl(#version 150
 in vec3 position, normal;
 uniform mat4 vp, model, light;
@@ -105,8 +108,9 @@ struct Renderer {
     std::unordered_map<std::string,Buffer> buffers;
     std::vector<Item> scene;
     Camera camera, saved;
+    Drag drag;
     Vec direction{-.63,.74,-.31}, delta{};
-    bool dirty=true;
+    bool dirty=true, solo=false;
     int width=1,height=1,x=0,y=0;
     size_t missing=0,triangles=0,drawables=0;
     Matrix sunlight;
@@ -217,11 +221,13 @@ struct Renderer {
         glUniform1i(pass,mode);
         GLuint last=0;
         for (const auto &obj:scene) {
+            if (solo && NSInteger(obj.node)!=index) continue;
             const auto &b=buffers.at(obj.key);
             if (!b.count) continue;
             const bool focus=NSInteger(obj.node)==index;
             Matrix m=obj.model;
-            if (focus) m.set(3,m.axis(3)+delta);
+            if (focus && drag.active()) m=drag.preview;
+            else if (focus) m.set(3,m.axis(3)+delta);
             matrix(model,m);
             if (mode==1) {
                 const auto id=obj.node+1;
@@ -291,7 +297,9 @@ struct Renderer {
 @implementation Viewport {
     Renderer _gl;
     NSPoint _start, _last;
-    NSInteger _gesture;
+    Gesture _gesture;
+    GizmoOverlay *_overlay;
+    NSTrackingArea *_tracking;
     NSString *_error;
 }
 
@@ -307,12 +315,13 @@ struct Renderer {
     return self;
 }
 - (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [self.openGLContext makeCurrentContext];
     _gl.close();
 }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (NSSize)drawable { return [self convertRectToBacking:self.bounds].size; }
-- (void)reshape { [super reshape]; self.needsDisplay=YES; }
+- (void)reshape { [super reshape]; [self cancelDrag:nil]; self.needsDisplay=YES; }
 - (NSString *)summary {
     if (_error) return _error;
     NSString *extra=_gl.missing?[NSString stringWithFormat:@"    ·    %zu unavailable",_gl.missing]:@"";
@@ -320,6 +329,7 @@ struct Renderer {
         [NSNumberFormatter localizedStringFromNumber:@(_gl.triangles) numberStyle:NSNumberFormatterDecimalStyle],extra];
 }
 - (void)load:(const Document &)doc directory:(const std::filesystem::path &)dir reset:(BOOL)reset {
+    [self cancelDrag:nil];
     [self.openGLContext makeCurrentContext];
     try {
         _gl.start();
@@ -333,10 +343,11 @@ struct Renderer {
     self.needsDisplay=YES;
 }
 - (void)drawRect:(NSRect)dirty {
-    if (!_gl.program || _error) return;
+    if (!_gl.program || _error) { _overlay.hidden=YES; return; }
     [self.openGLContext makeCurrentContext];
     _gl.draw(self.drawable,_selected,_wireframe,false);
     [self.openGLContext flushBuffer];
+    [self refreshGizmo];
 }
 - (BOOL)snapshot:(NSString *)path {
     if (!_gl.program || _error || !_gl.drawables) return NO;
@@ -353,26 +364,149 @@ struct Renderer {
         memcpy(rep.bitmapData+4*w*i,pixels.data()+4*w*(h-1-i),4*w);
     return [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
 }
-- (void)frameSelection:(id)sender { _gl.frame(_selected); self.needsDisplay=YES; }
-- (void)cameraView:(id)sender { _gl.camera=_gl.saved; self.needsDisplay=YES; }
+- (void)attachOverlay {
+    _overlay=[[GizmoOverlay alloc] initWithFrame:self.frame];
+    _overlay.autoresizingMask=self.autoresizingMask;
+    _overlay.wantsLayer=YES;
+    _overlay->highlight=Grip::None;
+    [self.superview addSubview:_overlay positioned:NSWindowAbove relativeTo:self];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(cancelDrag:)
+        name:NSWindowDidResignKeyNotification object:self.window];
+}
+- (const Item *)selection {
+    if (_error || !_gl.program) return nullptr;
+    for (const auto &obj:_gl.scene)
+        if (NSInteger(obj.node)==_selected && _gl.buffers.at(obj.key).count) return &obj;
+    return nullptr;
+}
+- (Vec)selectionCenter {
+    const auto *obj=[self selection];
+    return obj?_gl.buffers.at(obj->key).center:Vec{};
+}
+- (Gizmo)project:(const Item &)obj {
+    NSRect gate=[self convertRectFromBacking:NSMakeRect(_gl.x,_gl.y,_gl.width,_gl.height)];
+    return Gizmo::project(obj,_gl.buffers.at(obj.key).center,_gl.camera,
+        gate.origin.x,gate.origin.y,gate.size.width,gate.size.height,_tool);
+}
+- (void)refreshGizmo {
+    if (!_overlay) return;
+    auto &g=_overlay->widget;
+    auto &d=_gl.drag;
+    const auto *obj=[self selection];
+    NSString *message=nil;
+    g={};
+    if (d.active()) {
+        g=d.gizmo;
+        _overlay->highlight=d.handle;
+        NSString *axis=d.handle==Grip::Center?@"XYZ":@[@"X",@"Y",@"Z"][int(d.handle)];
+        if (_tool==Tool::Move) {
+            Item moving=*obj;
+            moving.model=d.preview;
+            g=[self project:moving];
+            if (d.handle==Grip::Center) axis=@"in view";
+            message=[NSString stringWithFormat:@"Move %@    %+.3f",axis,d.value];
+        } else if (_tool==Tool::Rotate) {
+            message=[NSString stringWithFormat:@"Rotate %@    %+.1f°",axis,d.value*180/M_PI];
+        } else {
+            if (g.cylinder && (d.handle==Grip::X || d.handle==Grip::Z)) axis=@"radius";
+            message=[NSString stringWithFormat:@"Scale %@    %.3f×",axis,d.value];
+        }
+        message=[message stringByAppendingString:@"      ⇧ Snap    Esc Cancel"];
+    } else if (obj && _tool!=Tool::Select && _gesture!=Gesture::Translate) {
+        g=[self project:*obj];
+        if (obj->type=="vxPlane") message=@"Edit the plane in the inspector";
+        else if (_tool==Tool::Rotate && (obj->type=="vxSphere" || obj->type=="vxCylinder" || obj->type=="vxGrid"))
+            message=@"This primitive supports Move and Scale";
+        else if (!g.visible()) message=@"Pivot outside view    ·    F to frame";
+        else if (_tool==Tool::Scale && !g.axes[0].visible) message=@"Drag the white square to resize";
+        auto p=[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+        _overlay->highlight=g.hit({p.x,p.y});
+    }
+    _overlay->readout=message;
+    _overlay.hidden=!g.visible() && !message;
+    _overlay.needsDisplay=YES;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_tracking) [self removeTrackingArea:_tracking];
+    _tracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved|
+        NSTrackingMouseEnteredAndExited|NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:_tracking];
+}
+- (void)mouseMoved:(NSEvent *)e {
+    if (!_overlay || _gesture!=Gesture::Idle) return;
+    auto p=[self convertPoint:e.locationInWindow fromView:nil];
+    [_overlay hover:_overlay->widget.hit({p.x,p.y})];
+}
+- (void)mouseExited:(NSEvent *)e { if (!_gl.drag.active()) [_overlay hover:Grip::None]; }
+- (void)cancelDrag:(id)sender {
+    if (_gesture==Gesture::Idle) return;
+    if (_gl.drag.active() || _gesture==Gesture::Translate) _gl.dirty=true;
+    _gesture=Gesture::Idle; _gl.drag={}; _gl.delta={};
+    self.needsDisplay=YES;
+}
+- (void)cancelOperation:(id)sender { [self cancelDrag:sender]; }
+- (void)setSelected:(NSInteger)selected {
+    [self cancelDrag:nil];
+    if (_gl.solo && selected!=_selected) _gl.dirty=true;
+    _selected=selected;
+    self.needsDisplay=YES;
+}
+- (BOOL)canSolo { return [self selection]!=nullptr; }
+- (BOOL)solo { return _gl.solo; }
+- (void)setSolo:(BOOL)solo {
+    [self cancelDrag:nil];
+    _gl.solo=solo && self.canSolo;
+    _gl.dirty=true;
+    self.needsDisplay=YES;
+}
+- (void)setTool:(Tool)tool {
+    [self cancelDrag:nil];
+    _tool=tool;
+    self.needsDisplay=YES;
+}
+- (void)frameSelection:(id)sender { [self cancelDrag:nil]; _gl.frame(_selected); self.needsDisplay=YES; }
+- (void)cameraView:(id)sender { [self cancelDrag:nil]; _gl.camera=_gl.saved; self.needsDisplay=YES; }
 - (void)applyView:(id)sender { [self.editor storeCamera:_gl.camera.placement()]; }
+- (BOOL)handleShortcut:(NSEvent *)e {
+    if (e.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagOption)) return NO;
+    NSString *key=e.charactersIgnoringModifiers.lowercaseString;
+    if (e.keyCode==53) [self cancelDrag:nil];
+    else if ([key isEqual:@"s"]) { if (!e.isARepeat) [self.editor toggleSolo:nil]; }
+    else if ([key isEqual:@"f"]) [self frameSelection:nil];
+    else if ([key isEqual:@"c"]) [self cameraView:nil];
+    else {
+        auto index=[@[@"q",@"w",@"e",@"r"] indexOfObject:key];
+        if (index!=NSNotFound) [self.editor chooseTool:Tool(index)];
+        else return NO;
+    }
+    return YES;
+}
 - (void)keyDown:(NSEvent *)e {
-    if ([e.charactersIgnoringModifiers.lowercaseString isEqual:@"f"]) [self frameSelection:nil];
-    else if ([e.charactersIgnoringModifiers.lowercaseString isEqual:@"c"]) [self cameraView:nil];
-    else [super keyDown:e];
+    if (![self handleShortcut:e]) [super keyDown:e];
 }
 - (void)mouseDown:(NSEvent *)e {
     if (![self.window makeFirstResponder:self] || !_gl.program || _error) return;
+    [self cancelDrag:nil];
     _start=_last=[self convertPoint:e.locationInWindow fromView:nil];
-    _gesture=1;
-    if (e.buttonNumber==1 || (e.modifierFlags & NSEventModifierFlagShift)) _gesture=2;
-    else if (e.modifierFlags & NSEventModifierFlagOption) {
-        _gesture=0;
-        for (const auto &obj:_gl.scene)
-            if (NSInteger(obj.node)==_selected && obj.type!="vxPlane" && _gl.buffers.at(obj.key).count)
-                _gesture=3;
-        if (!_gesture) NSBeep();
+    if (e.buttonNumber==1) { _gesture=Gesture::Pan; return; }
+    const auto *obj=[self selection];
+    if (obj && !(e.modifierFlags & NSEventModifierFlagOption)) {
+        const auto g=[self project:*obj];
+        studio::Point p{_start.x,_start.y};
+        auto handle=g.hit(p);
+        if (handle!=Grip::None) {
+            _gesture=Gesture::Transform;
+            _gl.drag.begin(g,handle,p,obj->model,[self selectionCenter]);
+            [self refreshGizmo];
+            return;
+        }
     }
+    if (e.modifierFlags & NSEventModifierFlagShift) _gesture=Gesture::Pan;
+    else if (e.modifierFlags & NSEventModifierFlagOption) {
+        if (obj && obj->type!="vxPlane") _gesture=Gesture::Translate;
+        else NSBeep();
+    } else _gesture=Gesture::Pick;
 }
 - (void)selectAtStart {
         auto p=[self convertPointToBacking:_start];
@@ -384,28 +518,51 @@ struct Renderer {
         if (index>=0) [self.editor pick:index];
         self.needsDisplay=YES;
 }
+- (void)updateTransform:(NSPoint)p flags:(NSEventModifierFlags)flags {
+    if (NSEqualPoints(_start,_last) && std::hypot(p.x-_start.x,p.y-_start.y)<2) return;
+    _last=p;
+    _gl.drag.update({p.x,p.y},flags & NSEventModifierFlagShift);
+    _gl.dirty=true;
+    self.needsDisplay=YES;
+}
+- (void)flagsChanged:(NSEvent *)e {
+    if (_gesture==Gesture::Transform) [self updateTransform:_last flags:e.modifierFlags];
+    else [super flagsChanged:e];
+}
 - (void)mouseDragged:(NSEvent *)e {
     const auto p=[self convertPoint:e.locationInWindow fromView:nil];
+    if (_gesture==Gesture::Idle) return;
+    if (_gesture==Gesture::Transform) {
+        [self updateTransform:p flags:e.modifierFlags];
+        return;
+    }
     auto &c=_gl.camera;
     const double width=[self convertSizeFromBacking:NSMakeSize(_gl.width,1)].width;
     const double scale=2*c.tanX*c.distance/std::max(1.,width);
-    const auto base=_gesture==3?_start:_last;
+    const auto base=_gesture==Gesture::Translate?_start:_last;
     const double dx=p.x-base.x, dy=p.y-base.y;
     const auto offset=(c.right()*dx+c.right().cross(c.forward)*dy)*scale;
-    if (_gesture==1) {
+    if (_gesture==Gesture::Pick) {
         if (std::hypot(p.x-_start.x,p.y-_start.y)<3) return;
-        _gesture=4;
+        _gesture=Gesture::Orbit;
     }
-    if (_gesture==2) c.pivot=c.pivot-offset;
-    else if (_gesture==3) { _gl.delta=offset; _gl.dirty=true; }
-    else if (_gesture==4) c.orbit(.006*dx,.006*dy);
+    if (_gesture==Gesture::Pan) c.pivot=c.pivot-offset;
+    else if (_gesture==Gesture::Translate) { _gl.delta=offset; _gl.dirty=true; }
+    else if (_gesture==Gesture::Orbit) c.orbit(.006*dx,.006*dy);
     _last=p;
     self.needsDisplay=YES;
 }
 - (void)mouseUp:(NSEvent *)e {
-    if (_gesture==1) [self selectAtStart];
+    if (_gesture==Gesture::Transform) {
+        [self updateTransform:[self convertPoint:e.locationInWindow fromView:nil] flags:e.modifierFlags];
+        const auto d=_gl.drag;
+        [self cancelDrag:nil];
+        if (d.initial.m!=d.preview.m) [self.editor commitTransform:d.preview tool:d.gizmo.tool];
+        return;
+    }
+    if (_gesture==Gesture::Pick) [self selectAtStart];
     const auto delta=_gl.delta;
-    _gl.delta={}; _gesture=0;
+    _gl.delta={}; _gesture=Gesture::Idle;
     if (delta.length()>0) {
         _gl.dirty=true;
         [self.editor moveSelection:delta];
@@ -416,6 +573,7 @@ struct Renderer {
 - (void)rightMouseDragged:(NSEvent *)e { [self mouseDragged:e]; }
 - (void)rightMouseUp:(NSEvent *)e { [self mouseUp:e]; }
 - (void)scrollWheel:(NSEvent *)e {
+    if (_gesture!=Gesture::Idle) return;
     const double speed=e.hasPreciseScrollingDeltas?.007:.11;
     _gl.camera.distance=std::clamp(_gl.camera.distance*std::exp(-e.scrollingDeltaY*speed),.001,1e6);
     self.needsDisplay=YES;

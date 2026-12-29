@@ -154,19 +154,38 @@ void Document::validate(std::size_t index, const std::string &key, const std::st
 }
 
 bool Document::set(std::size_t index, const std::string &key, const std::string &rawValue) {
-    validate(index, key, rawValue);
-    const std::string value(trim(rawValue));
+    return setMany(index, {{key, rawValue}});
+}
+
+bool Document::setMany(std::size_t index,
+                       const std::vector<std::pair<std::string, std::string>> &changes) {
     const auto range = ranges_.at(index);
     const auto &fields = nodes_[index].fields;
-    const auto it = std::find_if(fields.begin(), fields.end(), [&](const Field &f) { return f.key == key; });
     auto before = text_.substr(range.offset, range.length);
     auto after = before;
-    if (it == fields.end()) {
-        after.insert(after.rfind('}'), "    " + key + " = " + value + newline(before));
-    } else {
-        if (it->value == value) return false;
-        after.replace(it->offset, it->value.size(), value);
+    struct Replacement {
+        std::size_t offset, length;
+        View value;
+    };
+    std::vector<Replacement> replacements;
+    std::unordered_set<View> keys;
+    for (const auto &[key, rawValue] : changes) {
+        if (!keys.insert(key).second) throw std::invalid_argument("Duplicate field " + key);
+        validate(index, key, rawValue);
+        const auto value = trim(rawValue);
+        const auto it = std::find_if(fields.begin(), fields.end(),
+                                     [wanted = View(key)](const Field &f) { return f.key == wanted; });
+        if (it == fields.end()) {
+            after.insert(after.rfind('}'), "    " + key + " = " + std::string(value) + newline(before));
+        } else if (it->value != value) {
+            replacements.push_back({it->offset, it->value.size(), value});
+        }
     }
+    // Work backwards so all byte offsets still refer to the original text.
+    std::sort(replacements.begin(), replacements.end(),
+              [](const Replacement &a, const Replacement &b) { return a.offset > b.offset; });
+    for (const auto &r : replacements) after.replace(r.offset, r.length, r.value);
+    if (after == before) return false;
     commit({index, range.offset, std::move(before), std::move(after)});
     return true;
 }

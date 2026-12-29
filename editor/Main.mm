@@ -77,6 +77,15 @@ NSString *symbol(const std::string &type) {
 - (BOOL)isFlipped { return YES; }
 @end
 
+@interface SceneList : NSTableView
+@property(nonatomic, weak) Viewport *viewport;
+@end
+@implementation SceneList
+- (void)keyDown:(NSEvent *)event {
+    if (![self.viewport handleShortcut:event]) [super keyDown:event];
+}
+@end
+
 @interface Studio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSTableViewDataSource,NSTableViewDelegate,
                                 NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate>
 @property(nonatomic,copy) NSString *initialPath;
@@ -86,11 +95,12 @@ NSString *symbol(const std::string &type) {
 @implementation Studio {
     NSWindow *_window;
     Viewport *_viewport;
-    NSTableView *_tree;
+    NSSegmentedControl *_tools;
+    SceneList *_tree;
     NSSearchField *_search;
     NSScrollView *_properties;
     NSTextField *_info, *_count, *_title, *_feedback;
-    NSButton *_undo, *_redo, *_render;
+    NSButton *_undo, *_redo, *_render, *_solo;
     NSTask *_task;
     std::vector<size_t> _rows;
     NSInteger _selection;
@@ -141,7 +151,7 @@ NSString *symbol(const std::string &type) {
     _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,w,h)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
-    _window.delegate=self; _window.releasedWhenClosed=NO; _window.minSize=NSMakeSize(1090,640);
+    _window.delegate=self; _window.releasedWhenClosed=NO; _window.minSize=NSMakeSize(1180,640);
     auto host=_window.contentView;
     background(host,0x1c2026);
     const auto top=NSViewMinYMargin, bottom=NSViewMaxYMargin, trailing=NSViewMinXMargin;
@@ -169,7 +179,7 @@ NSString *symbol(const std::string &type) {
     NSScrollView *list=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,base+48,left,h-bar-78-base-48)];
     list.autoresizingMask=NSViewHeightSizable;
     list.hasVerticalScroller=YES; list.drawsBackground=NO;
-    _tree=[[NSTableView alloc] initWithFrame:list.bounds];
+    _tree=[[SceneList alloc] initWithFrame:list.bounds];
     auto col=[[NSTableColumn alloc] initWithIdentifier:@"item"];
     col.width=left-5; [_tree addTableColumn:col];
     _tree.rowHeight=41; _tree.headerView=nil; _tree.backgroundColor=NSColor.clearColor;
@@ -183,18 +193,34 @@ NSString *symbol(const std::string &type) {
     if (!_viewport) { NSLog(@"Cannot create an accelerated OpenGL 3.2 context"); exit(2); }
     _viewport.autoresizingMask=NSViewHeightSizable|NSViewWidthSizable;
     _viewport.editor=self; [host addSubview:_viewport];
+    _tree.viewport=_viewport;
+    [_viewport attachOverlay];
+    _tools=[NSSegmentedControl segmentedControlWithLabels:@[@"Select",@"Move",@"Rotate",@"Scale"]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(changeTool:)];
+    _tools.frame=NSMakeRect(left+8,h-bar-36,243,28); _tools.autoresizingMask=top;
+    for (int i=0;i<4;i++)
+        [_tools setToolTip:@[@"Select only (Q)",@"Move on world axes (W)",@"Rotate around world axes (E)",
+            @"Scale along local axes (R)"][i] forSegment:i];
+    [host addSubview:_tools];
+    _tools.selectedSegment=int(Tool::Move); _viewport.tool=Tool::Move;
     auto modes=[NSSegmentedControl segmentedControlWithLabels:@[@"Solid",@"Wire"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(mode:)];
     modes.selectedSegment=0;
-    modes.frame=NSMakeRect(left+8,h-bar-36,116,28); modes.autoresizingMask=top; [host addSubview:modes];
-    button(host,@"Frame",NSMakeRect(left+134,h-bar-37,71,30),_viewport,@selector(frameSelection:)).autoresizingMask=top;
-    button(host,@"Camera",NSMakeRect(left+204,h-bar-37,82,30),_viewport,@selector(cameraView:)).autoresizingMask=top;
-    button(host,@"Use View as Camera",NSMakeRect(left+285,h-bar-37,155,30),_viewport,@selector(applyView:)).autoresizingMask=top;
+    modes.frame=NSMakeRect(left+261,h-bar-36,101,28); modes.autoresizingMask=top; [host addSubview:modes];
+    _solo=[NSButton checkboxWithTitle:@"Solo" target:self action:@selector(toggleSolo:)];
+    _solo.frame=NSMakeRect(left+377,h-bar-34,59,24); _solo.autoresizingMask=top;
+    _solo.enabled=NO;
+    _solo.toolTip=@"Show only the selection in OpenGL (S). Renders still use the full scene.";
+    [host addSubview:_solo];
+    button(host,@"Frame",NSMakeRect(w-right-238,h-bar-37,65,30),_viewport,@selector(frameSelection:)).autoresizingMask=top|trailing;
+    button(host,@"Camera",NSMakeRect(w-right-174,h-bar-37,73,30),_viewport,@selector(cameraView:)).autoresizingMask=top|trailing;
+    auto setView=button(host,@"Set Camera",NSMakeRect(w-right-102,h-bar-37,98,30),_viewport,@selector(applyView:));
+    setView.autoresizingMask=top|trailing; setView.toolTip=@"Use the current view as the scene camera";
     _title=label(host,@"INSPECTOR",NSMakeRect(w-right+15,h-bar-34,right-30,21),11,YES);
     _title.autoresizingMask=trailing|top;
     _properties=[[NSScrollView alloc] initWithFrame:NSMakeRect(w-right,base,right,h-bar-base-43)];
     _properties.hasVerticalScroller=YES; _properties.drawsBackground=NO;
     _properties.autoresizingMask=trailing|NSViewHeightSizable; [host addSubview:_properties];
-    auto hints=label(host,@"Drag to orbit     ⇧ drag to pan     Scroll to dolly     ⌥ drag to move     F  Frame     C  Camera",
+    auto hints=label(host,@"Q W E R   Tools     ⇧ Snap     Esc Cancel     Drag to orbit     ⇧ drag to pan     Scroll to dolly     F Frame     C Camera",
                      NSMakeRect(16,6,w-440,20),11);
     hints.autoresizingMask=bottom|NSViewWidthSizable;
     _info=label(host,@"",NSMakeRect(w-427,6,410,20),11);
@@ -297,7 +323,7 @@ NSString *symbol(const std::string &type) {
     if (_search.stringValue.length && std::find(_rows.begin(),_rows.end(),index)==_rows.end()) _search.stringValue=@"";
     [self reloadList]; [self inspector];
     _viewport.selected=index;
-    _viewport.needsDisplay=YES;
+    [self syncSolo];
 }
 - (NSTextField *)field:(NSView *)view key:(NSString *)key value:(NSString *)value rect:(NSRect)rect {
     auto input=[[NSTextField alloc] initWithFrame:rect];
@@ -371,6 +397,8 @@ NSString *symbol(const std::string &type) {
     if (![self hasSelection]) _selection=NSInteger(_doc.nodes().size())-1;
     [_viewport load:_doc directory:_path.parent_path() reset:reset];
     _viewport.selected=_selection;
+    if (reset) _viewport.solo=NO;
+    [self syncSolo];
     [self reloadList]; [self inspector]; [self status];
 }
 - (BOOL)control:(NSControl *)control textShouldEndEditing:(NSText *)editor {
@@ -410,6 +438,7 @@ NSString *symbol(const std::string &type) {
         if (!_doc.set(_selection,key,raw)) return;
         const bool camera=node.type=="vxCamera";
         [_viewport load:_doc directory:_path.parent_path() reset:NO];
+        [self syncSolo];
         if (camera && key=="transform") [_viewport cameraView:nil];
         [self status];
         input.toolTip=input.stringValue;
@@ -442,6 +471,7 @@ NSString *symbol(const std::string &type) {
 - (void)adjust:(NSButton *)sender {
     if (![_window makeFirstResponder:_viewport]) return;
     Matrix m=Matrix::from(_doc.nodes()[_selection]);
+    const auto center=[_viewport selectionCenter], pivot=m.point(center);
     for (int i=0;i<3;++i) {
         const auto a=m.axis(i);
         if (sender.tag<=2) {
@@ -450,7 +480,28 @@ NSString *symbol(const std::string &type) {
             m.set(i,{a.x*c+a.z*s,a.y,a.z*c-a.x*s});
         } else m.set(i,a*(sender.tag==3?.9:1.1));
     }
+    m.set(3,m.axis(3)+(pivot-m.point(center)));
     [self change:"transform" to:m.str()];
+}
+- (void)changeTool:(NSSegmentedControl *)sender { [self chooseTool:Tool(sender.selectedSegment)]; }
+- (void)syncSolo {
+    _solo.enabled=_viewport.canSolo;
+    if (!_solo.enabled) _viewport.solo=NO;
+    _solo.state=_viewport.solo ? NSControlStateValueOn : NSControlStateValueOff;
+}
+- (void)toggleSolo:(id)sender {
+    if ([_window makeFirstResponder:_viewport] && _viewport.canSolo) _viewport.solo=!_viewport.solo;
+    [self syncSolo];
+}
+- (void)chooseTool:(Tool)tool {
+    if ([_window makeFirstResponder:_viewport]) _viewport.tool=tool;
+    _tools.selectedSegment=int(_viewport.tool);
+}
+- (void)commitTransform:(const Matrix &)model tool:(Tool)tool {
+    if (![self hasSelection]) return;
+    try {
+        if (_doc.setMany(_selection,editsFor(_doc.nodes()[_selection],model,tool))) [self sync:NO];
+    } catch (const std::exception &e) { alert(ns(e.what())); }
 }
 - (void)moveSelection:(Vec)delta {
     if (![self hasSelection] || !movable(_doc.nodes()[_selection])) return;

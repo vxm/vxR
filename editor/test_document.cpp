@@ -29,6 +29,34 @@ void roundTrip(const std::string &text) {
     }
 }
 
+void multiFieldEdits() {
+    const std::string start = "#vxR scene\r\n#format ascii 1.0\r\nnode\r\n{\r\n"
+        "name = \"A\"\r\ntype = \"vxCylinder\"\r\n\tradius = ";
+    const std::string middle = "  \r\n# keep this\r\nheight = ";
+    const std::string end = "}\r\nnode\n{\nname = \"B\"\ntype = \"vxGeometry\"\n}";
+    const auto original = start + "1" + middle + "2.50\r\n" + end;
+    auto doc = Document::parse(original);
+    const std::vector<std::pair<std::string, std::string>> changes = {
+        {"radius", " 1.0000000000000002 "}, {"active", "\"true\""},
+        {"height", "7e-8"}, {"segments", "32"}
+    };
+    const auto expected = start + "1.0000000000000002" + middle + "7e-8\r\n"
+        "    active = \"true\"\r\n    segments = 32\r\n" + end;
+    check(doc.setMany(0, changes) && doc.serialize() == expected, "Multi-field text or precision lost");
+    const auto &next = doc.nodes()[1].fields.front();
+    check(doc.valueOffset(1, next) == expected.find("\"B\""), "Offset after multi-field edit");
+    check(!doc.setMany(0, changes), "Repeated changes must be a no-op");
+    check(doc.undo() && doc.serialize() == original && !doc.canUndo(), "Expected a single undo");
+    check(!doc.setMany(0, {}) && !doc.setMany(0, {{"height", "2.50"}, {"radius", "1"}}),
+          "Empty or unchanged batch must be a no-op");
+    reject([&] { doc.setMany(0, {{"radius", "3"}, {"height", "4 5"}}); });
+    reject([&] { doc.setMany(0, {{"radius", "3"}, {"radius", "4"}}); });
+    reject([&] { doc.setMany(0, {{"active", "\"true\""}, {"name", "\"B\""}}); });
+    check(doc.serialize() == original && !doc.canUndo() && doc.nodes()[0].get("radius") == "1",
+          "Failed multi-field edit must be atomic");
+    check(doc.redo() && doc.serialize() == expected && !doc.canRedo(), "Multi-field redo lost");
+}
+
 void edits() {
     const std::string header = "#vxR scene\r\n#format ascii 1.0\r\n// intro\r\n";
     const std::string item = "node\r\n{\r\nname = \"A\"\r\ntype = \"vxUnknown\"\r\n"
@@ -90,6 +118,7 @@ void edits() {
 int main(int argc, char **argv) {
     try {
         edits();
+        multiFieldEdits();
         for (int i = 1; i < argc; ++i) {
             std::ifstream file(argv[i], std::ios::binary);
             if (!file) throw std::runtime_error("Cannot open " + std::string(argv[i]));
