@@ -99,7 +99,45 @@ The viewport uses approximate materials and a directional key that rotates with 
 
 To see HDR illumination, bounce light and traced optics, build the main renderer at `build/vxR` using the [repository instructions](../README.md). The preview button runs a single-frame, single-settings scene at 640 × 360, 16 samples per pixel, seed 271828 and two workers. Each run writes a unique folder under `images/editor/` containing the scene snapshot, log, display PNG, float32 EXR and unfiltered float64 RGB NPY. **Reveal Files** opens that folder. Sun Court uses the local Kloofendal 8K EXR specified in its scene file. Sequence rendering stays in the main renderer.
 
-The [Studio A/B testing roadmap](../ROADMAP.md#vxr-studio-and-ab-testing) describes planned side-by-side experiments, starting with the two linked statues in [Copper Court](examples/Copper-Court.vx). Today you can render each variant separately and inspect its files through **Reveal Files**.
+## A/B workspace
+
+### Try Copper Court
+
+1. Build the renderer and Studio, then choose **File → Open Copper Court**. The [example](examples/Copper-Court.vx) uses the local Kloofendal sky, Garden 44i lens, Venus mesh and Sun Court assets.
+2. Click **Linked pair** in Saved Groups, then **A/B · Pin A** (⌘B). Studio freezes the current scene, including unsaved edits. You can also select one geometry or several active objects sharing a GGX shader.
+3. Leave **Local copy** selected. The two placements get their own copper shader in B. **Shared shader** shows all four affected nodes, including the original Venus and the invisible mesh prototype. Check the list before running.
+4. Set B to **0.48** and write a prediction in the bottom left. A stays at **0.33**. Click **Run A/B**. Both sides use the full scene and its stored camera, even if Solo is on in OpenGL.
+5. Once A appears, Shift-click the center statue's highlight, the original's cheek on the right and the sand. Shift-click an existing marker to remove it. Use **Clear marks** to start over.
+6. Drag the wipe, click **A** or **B**, or hold Space on the canvas to see the other side. **Signed Δ** shows linear luminance change from A to B. Blue means darker, gold means brighter and gray means zero. The color scale saturates at ±0.05. Hover to read the unclamped linear RGB values.
+7. **Keep A** closes the trial without editing the scene. **Apply B** transfers the tested material edit to the matching open scene. Undo reverses it in one step. Use **Save** separately to write the scene. Changing the proposed roughness or scope disables Apply until the settings match the tested result again.
+
+### What runs and what is saved
+
+Studio runs one vxR process at a time with two workers, BVH acceleration, 640 × 360 pixels, 16 samples per pixel and seed 271828. First it renders A twice. Local mode also renders a copied shader at A's original roughness. Both controls must match A's raw RGB64 pixels bit for bit before B renders. Shared mode skips the copy control. **Stop** cancels the active process. An incomplete trial cannot be applied. Times include startup, loading and export.
+
+Each run has its own folder under `images/editor/ab/`. **Files** reveals the recipe. **File → Reopen Last A/B Trial** (⇧⌘B) recalls the last completed run. Use **Open Trial…** to choose an earlier `trial.json`. Opening a trial leaves the current scene in place. To apply a result, open the same source with the same edits as the pin. Asset files stay at their original locations.
+
+| File | Contents |
+| --- | --- |
+| `trial.json`, `pinned.vx` | Original scene path, exact pinned text, selected names, prediction, roughness, scope, preview options and SHA-256 fingerprints of the pin, renderer and recognized assets |
+| `A.vx`, `Binding.vx` (local only), `B.vx` | Renderable snapshots with relative asset paths adjusted for the trial folder. Repeat reuses A. |
+| Per-render PNG, EXR, NPY and log | Display preview, float32 export, unfiltered binary64 master and renderer log |
+| `results.json` | Completed output fingerprints and elapsed process times |
+| `marks.json` | Zero-based pixel centers from the top left, 9 × 9 means clipped at frame edges, signed changes, full-image linear RGB RMSE and largest absolute channel change |
+
+Patch luminance uses weights (0.2126, 0.7152, 0.0722). Pixel and patch measurements use the NPY files. A nonzero RMSE between two materials measures the size of the change. Deciding which material looks more convincing still requires looking at the images.
+
+### Replay a trial
+
+Run this from the repository root, replacing the example path with the path revealed by **Files**.
+
+~~~sh
+editor/build/vxRStudio.app/Contents/MacOS/vxRStudio --replay-ab /path/to/trial.json
+~~~
+
+Replay checks the pinned scenes, renderer, preview settings and recognized assets. It writes to a fresh folder. For a completed trial it also validates the saved outputs and checks the new A and B NPY files byte for byte against the originals. A stopped trial restarts from A. Pin a new trial after changing the renderer or assets.
+
+The first workspace varies base roughness. See the [Studio testing roadmap](../ROADMAP.md#vxr-studio-and-ab-testing) for additional parameters, sampling studies and optical tests.
 
 ## Tests
 
