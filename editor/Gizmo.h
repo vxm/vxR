@@ -51,7 +51,21 @@ struct Drag {
     void update(Point position, bool snap);
 };
 
+// Cache one world-space pivot for the entire gesture. Each selected placement
+// contributes its bounds center once, regardless of vertex count or mesh size.
+struct Group {
+    size_t count=0;
+    bool uniformOnly=false;
+    void add(const Item &obj, Vec localCenter);
+    Vec pivot() const;
+    Item widget() const;
+    Matrix preview(const Item &obj, const Matrix &widgetPreview, Tool tool) const;
+private:
+    Vec sum{}, correction{};
+};
+
 using Fields = std::vector<std::pair<std::string,std::string>>;
 // Convert the preview back into attributes supported by the selected vxR node.
 Fields editsFor(const Node &node, const Matrix &preview, Tool tool);
+Fields groupEditsFor(const Node &node, const Matrix &preview, Tool tool);
 } // namespace studio

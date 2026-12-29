@@ -104,6 +104,8 @@ NSString *symbol(const std::string &type) {
     NSTask *_task;
     std::vector<size_t> _rows;
     NSInteger _selection;
+    NSIndexSet *_group;
+    NSButton *_duplicate;
     bool _building, _closed;
     NSPanel *_resultPanel;
     NSString *_previewPath;
@@ -138,6 +140,7 @@ NSString *symbol(const std::string &type) {
     [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     [edit addItem:[NSMenuItem separatorItem]];
     [edit addItemWithTitle:@"Duplicate Node" action:@selector(duplicate:) keyEquivalent:@"d"].target=self;
+    [edit addItemWithTitle:@"New Mesh Instance" action:@selector(newInstance:) keyEquivalent:@"D"].target=self;
     [edit addItemWithTitle:@"Delete Node…" action:@selector(remove:) keyEquivalent:@"\x7f"].target=self;
     NSApp.mainMenu=main;
 }
@@ -182,12 +185,13 @@ NSString *symbol(const std::string &type) {
     _tree=[[SceneList alloc] initWithFrame:list.bounds];
     auto col=[[NSTableColumn alloc] initWithIdentifier:@"item"];
     col.width=left-5; [_tree addTableColumn:col];
+    _tree.allowsMultipleSelection=YES;
     _tree.rowHeight=41; _tree.headerView=nil; _tree.backgroundColor=NSColor.clearColor;
     _tree.style=NSTableViewStyleSourceList;
     _tree.delegate=self; _tree.dataSource=self; list.documentView=_tree; [host addSubview:list];
     button(host,@"＋ Mesh",NSMakeRect(5,base+8,67,30),self,@selector(addMesh:)).autoresizingMask=bottom;
     button(host,@"Sphere",NSMakeRect(73,base+8,60,30),self,@selector(addSphere:)).autoresizingMask=bottom;
-    button(host,@"Duplicate",NSMakeRect(134,base+8,77,30),self,@selector(duplicate:)).autoresizingMask=bottom;
+    _duplicate=button(host,@"Duplicate",NSMakeRect(134,base+8,77,30),self,@selector(duplicate:)); _duplicate.autoresizingMask=bottom;
 
     _viewport=[[Viewport alloc] initWithFrame:NSMakeRect(left,base,mid,h-bar-base-44)];
     if (!_viewport) { NSLog(@"Cannot create an accelerated OpenGL 3.2 context"); exit(2); }
@@ -200,7 +204,7 @@ NSString *symbol(const std::string &type) {
     _tools.frame=NSMakeRect(left+8,h-bar-36,243,28); _tools.autoresizingMask=top;
     for (int i=0;i<4;i++)
         [_tools setToolTip:@[@"Select only (Q)",@"Move on world axes (W)",@"Rotate around world axes (E)",
-            @"Scale along local axes (R)"][i] forSegment:i];
+            @"Scale on local axes or group world axes (R)"][i] forSegment:i];
     [host addSubview:_tools];
     _tools.selectedSegment=int(Tool::Move); _viewport.tool=Tool::Move;
     auto modes=[NSSegmentedControl segmentedControlWithLabels:@[@"Solid",@"Wire"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(mode:)];
@@ -220,7 +224,7 @@ NSString *symbol(const std::string &type) {
     _properties=[[NSScrollView alloc] initWithFrame:NSMakeRect(w-right,base,right,h-bar-base-43)];
     _properties.hasVerticalScroller=YES; _properties.drawsBackground=NO;
     _properties.autoresizingMask=trailing|NSViewHeightSizable; [host addSubview:_properties];
-    auto hints=label(host,@"Q W E R   Tools     ⇧ Snap     Esc Cancel     Drag to orbit     ⇧ drag to pan     Scroll to dolly     F Frame     C Camera",
+    auto hints=label(host,@"⌘ Click to group     Q W E R   Tools     ⇧ Snap     Esc Cancel     Drag to orbit     ⇧ drag to pan     Scroll to dolly     F Frame     C Camera",
                      NSMakeRect(16,6,w-440,20),11);
     hints.autoresizingMask=bottom|NSViewWidthSizable;
     _info=label(host,@"",NSMakeRect(w-427,6,410,20),11);
@@ -272,6 +276,7 @@ NSString *symbol(const std::string &type) {
 - (void)reloadList {
     _building=true;
     _rows.clear();
+    NSMutableIndexSet *selected=[NSMutableIndexSet indexSet];
     NSInteger row=-1;
     auto search=_search.stringValue;
     for (size_t i=0;i<_doc.nodes().size();++i) {
@@ -279,14 +284,13 @@ NSString *symbol(const std::string &type) {
         if (search.length && ![ns(n.name) localizedCaseInsensitiveContainsString:search] &&
             ![ns(n.type) localizedCaseInsensitiveContainsString:search]) continue;
         if (_selection==NSInteger(i)) row=_rows.size();
+        if (_selection==NSInteger(i) || [_group containsIndex:i]) [selected addIndex:_rows.size()];
         _rows.push_back(i);
     }
     _count.stringValue=[NSString stringWithFormat:@"%zu nodes",_rows.size()];
     [_tree reloadData];
-    if (row>=0) {
-        [_tree selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-        [_tree scrollRowToVisible:row];
-    } else [_tree deselectAll:nil];
+    [_tree selectRowIndexes:selected byExtendingSelection:NO];
+    if (row>=0) [_tree scrollRowToVisible:row];
     _building=false;
 }
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return _rows.size(); }
@@ -306,24 +310,104 @@ NSString *symbol(const std::string &type) {
     cell.imageView.contentTintColor=rgb(n.type=="vxShader"?0xe4af78:0x8edecb);
     cell.textField.stringValue=ns(n.name);
     cell.toolTip=ns(n.name);
-    ((NSTextField *)[cell viewWithTag:21]).stringValue=ns(n.type);
+    ((NSTextField *)[cell viewWithTag:21]).stringValue=number(n,"prototype")?@"Mesh prototype":ns(n.type);
     cell.alphaValue=n.active()?1:.38;
     return cell;
 }
+- (NSIndexSet *)selectionIndexes {
+    if (_group) return _group;
+    return [self hasSelection] ? [NSIndexSet indexSetWithIndex:_selection] : [NSIndexSet indexSet];
+}
+- (void)selectNodes:(NSIndexSet *)nodes primary:(NSUInteger)primary updateList:(BOOL)update {
+    if (_window.firstResponder==[_window fieldEditor:NO forObject:nil] && ![_window makeFirstResponder:_viewport]) {
+        [self reloadList];
+        return;
+    }
+    _group=nodes.count>1 ? [nodes copy] : nil;
+    _selection=nodes.count ? NSInteger([nodes containsIndex:primary]?primary:nodes.lastIndex) : -1;
+    _viewport.selectionIndexes=nodes;
+    if (update) {
+        if (_search.stringValue.length && _selection>=0 &&
+            std::find(_rows.begin(),_rows.end(),_selection)==_rows.end()) _search.stringValue=@"";
+        [self reloadList];
+    }
+    [self syncSolo];
+    [self inspector];
+}
 - (void)tableViewSelectionDidChange:(NSNotification *)note {
-    if (!_building && _tree.selectedRow>=0) [self pick:_rows.at(_tree.selectedRow)];
+    if (_building) return;
+    auto rows=_tree.selectedRowIndexes;
+    NSMutableIndexSet *nodes=[NSMutableIndexSet indexSet];
+    NSUInteger primary=NSNotFound;
+    for (auto r=rows.firstIndex;r!=NSNotFound;r=[rows indexGreaterThanIndex:r]) {
+        const auto node=_rows.at(r);
+        if (rows.count>1 && ![_viewport canGroup:node]) continue;
+        if (NSInteger(r)==_tree.clickedRow) primary=node;
+        [nodes addIndex:node];
+    }
+    // Only drawable geometry participates in a range. Preserve AppKit's
+    // anchor for ordinary shift-clicks by leaving valid row selections alone.
+    [self selectNodes:nodes primary:primary updateList:nodes.count!=rows.count];
 }
 - (void)controlTextDidChange:(NSNotification *)note {
     if (note.object==_search) [self reloadList];
 }
-- (void)pick:(NSInteger)index {
-    if (index<0 || size_t(index)>=_doc.nodes().size()) return;
-    if (_window.firstResponder==[_window fieldEditor:NO forObject:nil] && ![_window makeFirstResponder:_viewport]) return;
-    _selection=index;
-    if (_search.stringValue.length && std::find(_rows.begin(),_rows.end(),index)==_rows.end()) _search.stringValue=@"";
-    [self reloadList]; [self inspector];
-    _viewport.selected=index;
-    [self syncSolo];
+- (void)selectGeometry:(id)sender {
+    auto nodes=[NSMutableIndexSet indexSet];
+    for (auto i:_rows) if ([_viewport canGroup:i]) [nodes addIndex:i];
+    if (nodes.count) [self selectNodes:nodes primary:nodes.lastIndex updateList:YES];
+}
+- (void)pick:(NSInteger)index { [self pick:index extending:NO]; }
+- (void)pick:(NSInteger)index extending:(BOOL)extending {
+    if (index>=0 && size_t(index)>=_doc.nodes().size()) return;
+    NSMutableIndexSet *nodes=[NSMutableIndexSet indexSet];
+    if (extending) {
+        if (index<0 || ![_viewport canGroup:index]) return;
+        if ([self hasSelection] && [_viewport canGroup:_selection]) [nodes addIndexes:[self selectionIndexes]];
+        if ([nodes containsIndex:index]) [nodes removeIndex:index];
+        else [nodes addIndex:index];
+    } else if (index>=0) [nodes addIndex:index];
+    [self selectNodes:nodes primary:index>=0?NSUInteger(index):NSNotFound updateList:YES];
+}
+- (void)removeFromGroup:(NSButton *)sender { [self pick:sender.tag extending:YES]; }
+- (void)inspectOne:(NSButton *)sender { [self pick:sender.tag]; }
+- (void)inspectGroup:(NSView *)v width:(CGFloat)width {
+    _title.stringValue=@"INSPECTOR    /    SELECTION";
+    label(v,[NSString stringWithFormat:@"%lu objects selected",(unsigned long)_group.count],
+        NSMakeRect(15,3,width,25),18,YES);
+    label(v,@"Shared pivot in world units",NSMakeRect(15,41,width,19),12,YES);
+    auto center=[_viewport groupPivot];
+    double coords[]={center.x,center.y,center.z};
+    for (int i=0;i<3;++i) {
+        CGFloat x=15+i*(width+6)/3;
+        label(v,@[@"X",@"Y",@"Z"][i],NSMakeRect(x,66,60,16),11,YES).textColor=rgb((unsigned[]){0xe69488,0x8bd5bc,0x8bb3ee}[i]);
+        auto value=label(v,[NSString stringWithFormat:@"%.5g",coords[i]],NSMakeRect(x,85,(width-12)/3,21),13);
+        value.toolTip=coordinateString(coords[i]);
+    }
+    const BOOL uniform=[_viewport uniformGroup];
+    label(v,uniform?@"Uniform scale for this selection":@"Scale along world axes or uniformly",NSMakeRect(15,119,width,20),12);
+    if (uniform) label(v,@"Primitive axes stay fixed during rotation",NSMakeRect(15,140,width,20),12);
+    CGFloat y=uniform?180:160;
+    label(v,@"MEMBERS",NSMakeRect(15,y,width,19),11,YES);
+    y+=27;
+    NSUInteger shown=0;
+    for (auto i=_group.firstIndex;i!=NSNotFound && shown<12;i=[_group indexGreaterThanIndex:i],++shown) {
+        const auto &n=_doc.nodes()[i];
+        auto one=button(v,ns(n.name),NSMakeRect(12,y,width-30,28),self,@selector(inspectOne:));
+        one.tag=i;
+        one.toolTip=[NSString stringWithFormat:@"Select only %@ (%@)",ns(n.name),ns(n.type)];
+        auto remove=button(v,@"−",NSMakeRect(15+width-32,y,33,28),self,@selector(removeFromGroup:));
+        remove.tag=i;
+        remove.toolTip=@"Remove from selection";
+        y+=31;
+    }
+    if (_group.count>shown) {
+        label(v,[NSString stringWithFormat:@"+ %lu more in the scene list",(unsigned long)(_group.count-shown)],
+              NSMakeRect(15,y,width,22),12);
+        y+=28;
+    }
+    label(v,@"⌘ click to add or remove objects",NSMakeRect(15,y+9,width,22),12);
+    [v setFrameSize:NSMakeSize(width+20,y+45)];
 }
 - (NSTextField *)field:(NSView *)view key:(NSString *)key value:(NSString *)value rect:(NSRect)rect {
     auto input=[[NSTextField alloc] initWithFrame:rect];
@@ -342,7 +426,14 @@ NSString *symbol(const std::string &type) {
     const CGFloat width=NSWidth(_properties.bounds)-30;
     InspectorView *v=[[InspectorView alloc] initWithFrame:NSMakeRect(0,0,width+20,1)];
     _properties.documentView=v;
-    if (![self hasSelection]) { _building=false; return; }
+    _duplicate.enabled=[self hasSelection] && !_group;
+    if (![self hasSelection]) {
+        _title.stringValue=@"INSPECTOR";
+        label(v,@"Select an object to inspect it",NSMakeRect(15,12,width,25),13);
+        [v setFrameSize:NSMakeSize(width+20,60)];
+        _building=false; return;
+    }
+    if (_group) { [self inspectGroup:v width:width]; _building=false; return; }
     const auto &n=_doc.nodes()[_selection];
     _title.stringValue=[@"INSPECTOR    /    " stringByAppendingString:ns(n.type)];
     label(v,ns(n.name),NSMakeRect(15,3,width,25),18,YES);
@@ -352,7 +443,17 @@ NSString *symbol(const std::string &type) {
     [v addSubview:check];
     if (!n.get("shader").empty())
         button(v,@"Edit Shader",NSMakeRect(142,27,125,30),self,@selector(shader:));
+    else if (n.type=="vxInstance")
+        button(v,@"Show Prototype",NSMakeRect(136,27,135,30),self,@selector(showPrototype:));
     CGFloat y=70;
+    if (n.type=="vxGeometry" || n.type=="vxInstance") {
+        auto add=button(v,@"＋ Instance",NSMakeRect(12,y,121,29),self,@selector(newInstance:));
+        add.enabled=n.active();
+        add.toolTip=@"Create a linked placement at this position (⇧⌘D)";
+        if (n.type=="vxInstance" || number(n,"prototype"))
+            button(v,@"Select Instances",NSMakeRect(135,y,138,29),self,@selector(selectInstances:));
+        y+=39;
+    }
     if (movable(n)) {
         const auto p=Matrix::from(n).axis(3);
         const auto coord=@[coordinateString(p.x),coordinateString(p.y),coordinateString(p.z)];
@@ -394,9 +495,17 @@ NSString *symbol(const std::string &type) {
 }
 
 - (void)sync:(BOOL)reset {
-    if (![self hasSelection]) _selection=NSInteger(_doc.nodes().size())-1;
+    if (reset) _group=nil;
+    if (_selection>=NSInteger(_doc.nodes().size())) _selection=NSInteger(_doc.nodes().size())-1;
     [_viewport load:_doc directory:_path.parent_path() reset:reset];
-    _viewport.selected=_selection;
+    if (_group) {
+        auto valid=[NSMutableIndexSet indexSet];
+        for (auto i=_group.firstIndex;i!=NSNotFound;i=[_group indexGreaterThanIndex:i])
+            if ([_viewport canGroup:i]) [valid addIndex:i];
+        if (_selection<0 || ![valid containsIndex:_selection]) _selection=valid.count ? NSInteger(valid.lastIndex) : -1;
+        _group=valid.count>1 ? valid : nil;
+    }
+    _viewport.selectionIndexes=[self selectionIndexes];
     if (reset) _viewport.solo=NO;
     [self syncSolo];
     [self reloadList]; [self inspector]; [self status];
@@ -497,16 +606,20 @@ NSString *symbol(const std::string &type) {
     if ([_window makeFirstResponder:_viewport]) _viewport.tool=tool;
     _tools.selectedSegment=int(_viewport.tool);
 }
-- (void)commitTransform:(const Matrix &)model tool:(Tool)tool {
-    if (![self hasSelection]) return;
+- (void)commitTransforms:(const PlacementEdits &)placements tool:(Tool)tool {
+    NSIndexSet *expected=[self selectionIndexes];
+    if (!expected.count || expected.count!=placements.size()) return;
     try {
-        if (_doc.setMany(_selection,editsFor(_doc.nodes()[_selection],model,tool))) [self sync:NO];
+        std::vector<NodeEdit> changes;
+        changes.reserve(placements.size());
+        for (const auto &[index,model]:placements) {
+            if (![expected containsIndex:index]) return;
+            const auto &node=_doc.nodes().at(index);
+            auto fields=_group?groupEditsFor(node,model,tool):editsFor(node,model,tool);
+            if (!fields.empty()) changes.push_back({index,std::move(fields)});
+        }
+        if (_doc.setBatch(changes)) [self sync:NO];
     } catch (const std::exception &e) { alert(ns(e.what())); }
-}
-- (void)moveSelection:(Vec)delta {
-    if (![self hasSelection] || !movable(_doc.nodes()[_selection])) return;
-    Matrix m=Matrix::from(_doc.nodes()[_selection]); m.set(3,m.axis(3)+delta);
-    [self change:"transform" to:m.str()];
 }
 - (void)storeCamera:(const Matrix &)pose {
     if (![_window makeFirstResponder:_viewport]) return;
@@ -531,17 +644,79 @@ NSString *symbol(const std::string &type) {
     alert(@"The referenced shader is missing.");
 }
 - (void)mode:(NSSegmentedControl *)s { _viewport.wireframe=s.selectedSegment==1; _viewport.needsDisplay=YES; }
+- (void)changeHistory:(BOOL)redo {
+    // A structural undo can shift indices. Never silently retarget a group.
+    const auto count=_doc.nodes().size();
+    std::unordered_set<std::string> names;
+    auto selected=[self selectionIndexes];
+    for (auto i=selected.firstIndex;i!=NSNotFound;i=[selected indexGreaterThanIndex:i])
+        names.insert(_doc.nodes()[i].name);
+    if (!(redo?_doc.redo():_doc.undo())) return;
+    if (count!=_doc.nodes().size()) {
+        auto kept=[NSMutableIndexSet indexSet];
+        for (size_t i=0;i<_doc.nodes().size();++i)
+            if (names.count(_doc.nodes()[i].name)) [kept addIndex:i];
+        _group=kept.count>1 ? kept : nil;
+        _selection=kept.count ? NSInteger(kept.lastIndex) : -1;
+    }
+    [self sync:NO];
+}
 - (void)undo:(id)sender {
     if (![_window makeFirstResponder:_viewport]) return;
-    if (_doc.undo()) [self sync:NO];
+    [self changeHistory:NO];
 }
 - (void)redo:(id)sender {
     if (![_window makeFirstResponder:_viewport]) return;
-    if (_doc.redo()) [self sync:NO];
+    [self changeHistory:YES];
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action==@selector(duplicate:) || item.action==@selector(remove:)) return [self hasSelection] && !_group;
+    if (item.action==@selector(newInstance:)) {
+        if (_group || ![self hasSelection]) return NO;
+        const auto &n=_doc.nodes()[_selection];
+        return n.active() && (n.type=="vxGeometry" || n.type=="vxInstance");
+    }
+    return YES;
+}
+- (void)newInstance:(id)sender {
+    if (![_window makeFirstResponder:_viewport] || ![self hasSelection] || _group) return;
+    try {
+        _selection=addInstance(_doc,_selection);
+        _search.stringValue=@"";
+        [self sync:NO];
+        [self chooseTool:Tool::Move];
+        _feedback.stringValue=@"Instance created    ·    Drag to position";
+    } catch(const std::exception &e) { alert(ns(e.what())); }
+}
+- (void)selectInstances:(id)sender {
+    if (![_window makeFirstResponder:_viewport] || ![self hasSelection] || _group) return;
+    const auto &n=_doc.nodes()[_selection];
+    const auto source=n.type=="vxInstance"?unquote(n.get("source")):n.name;
+    auto nodes=[NSMutableIndexSet indexSet];
+    for (size_t i=0;i<_doc.nodes().size();++i) {
+        const auto &other=_doc.nodes()[i];
+        if (other.type=="vxInstance" && [_viewport canGroup:i] && unquote(other.get("source"))==source)
+            [nodes addIndex:i];
+    }
+    if (!nodes.count) { _feedback.stringValue=@"No visible instances of this mesh"; return; }
+    _search.stringValue=@"";
+    [self selectNodes:nodes primary:_selection updateList:YES];
+}
+- (void)showPrototype:(id)sender {
+    if (![_window makeFirstResponder:_viewport] || ![self hasSelection] || _group) return;
+    const auto source=unquote(_doc.nodes()[_selection].get("source"));
+    for (size_t i=0;i<_doc.nodes().size();++i) {
+        const auto &node=_doc.nodes()[i];
+        if (node.name==source && node.type=="vxGeometry" && number(node,"prototype")) {
+            [self pick:i];
+            return;
+        }
+    }
+    alert(@"This instance has no matching mesh prototype.");
 }
 - (void)duplicate:(id)sender {
     if (![_window makeFirstResponder:_viewport]) return;
-    if (![self hasSelection]) return;
+    if (![self hasSelection] || _group) return;
     try {
         _selection=_doc.duplicate(_selection); _search.stringValue=@""; [self sync:NO];
         _feedback.stringValue=@"Duplicate created at the original position";
@@ -549,7 +724,7 @@ NSString *symbol(const std::string &type) {
 }
 - (void)remove:(id)sender {
     if (![_window makeFirstResponder:_viewport]) return;
-    if (![self hasSelection]) return;
+    if (![self hasSelection] || _group) return;
     NSAlert *a=[NSAlert new];
     a.messageText=[NSString stringWithFormat:@"Delete %@?",ns(_doc.nodes()[_selection].name)];
     a.informativeText=@"References from other nodes will remain. You can undo this edit.";
@@ -592,7 +767,7 @@ NSString *symbol(const std::string &type) {
         } else block+="    radius = 0.5\n";
         if (!shader.empty()) block+="    shader = \""+shader+"\"\n";
         block+="    color = 196 168 104\n}\n";
-        _selection=_doc.append(block); _search.stringValue=@""; [self sync:NO];
+        _selection=_doc.append(block); _group=nil; _search.stringValue=@""; [self sync:NO];
     } catch(const std::exception &e) { alert(ns(e.what())); }
 }
 - (void)addField:(id)sender {
@@ -618,7 +793,7 @@ NSString *symbol(const std::string &type) {
         _selection=0;
         for (size_t i=0;i<_doc.nodes().size();++i) {
             const auto &n=_doc.nodes()[i];
-            if (n.type=="vxGeometry" && !number(n,"prototype") && n.active()) _selection=i;
+            if ((n.type=="vxInstance" || (n.type=="vxGeometry" && !number(n,"prototype"))) && n.active()) _selection=i;
         }
         _search.stringValue=@"";
         [self sync:YES];
@@ -677,8 +852,12 @@ NSString *symbol(const std::string &type) {
         const auto path=fs::path(str(panel.URL.path)).lexically_normal();
         if (path==_path) { [self save]; return; }
         const auto text=copyInDirectory(_doc,_path.parent_path(),path.parent_path());
-        Document::parse(text);
-        writeFile(path,text); [self openPath:panel.URL.path];
+        auto copy=Document::parse(text);
+        auto selected=[self selectionIndexes];
+        const auto primary=_selection;
+        writeFile(path,text);
+        [self showDocument:std::move(copy) path:path];
+        [self selectNodes:selected primary:primary updateList:YES];
         _feedback.stringValue=@"Editing the saved copy";
     } catch(const std::exception &e) { alert(ns(e.what())); }
 }
@@ -765,7 +944,7 @@ NSString *symbol(const std::string &type) {
             return NO;
         }
         if (movable(_doc.nodes()[_selection])) {
-            [self moveSelection:{.1,0,0}];
+            [_viewport translateSelection:{.1,0,0}];
             if (_doc.serialize()==before) return NO;
             writeFile(copy,copyInDirectory(_doc,_path.parent_path(),copy.parent_path()));
             [self undo:nil];

@@ -72,8 +72,7 @@ GLuint compile(GLenum type,const char *text) {
 struct Buffer {
     GLuint vao=0,vbo=0,ibo=0;
     GLsizei count=0;
-    Vec center{};
-    double radius=1;
+    Vec center{}, halfSize{};
     void upload(const Mesh &m) {
         if (m.vertices.empty() || m.indices.empty()) throw std::runtime_error("empty mesh");
         Vec lo{1e30,1e30,1e30}, hi=lo*(-1);
@@ -81,7 +80,7 @@ struct Buffer {
             lo={std::min(lo.x,double(v.x)),std::min(lo.y,double(v.y)),std::min(lo.z,double(v.z))};
             hi={std::max(hi.x,double(v.x)),std::max(hi.y,double(v.y)),std::max(hi.z,double(v.z))};
         }
-        center=(lo+hi)*.5; radius=(hi-lo).length()*.5;
+        center=(lo+hi)*.5; halfSize=(hi-lo)*.5;
         count=static_cast<GLsizei>(m.indices.size());
         glGenVertexArrays(1,&vao); glBindVertexArray(vao);
         glGenBuffers(1,&vbo); glBindBuffer(GL_ARRAY_BUFFER,vbo);
@@ -177,7 +176,11 @@ struct Renderer {
             it->second.release(); it=buffers.erase(it);
         }
         missing=triangles=drawables=0;
+        // Count unresolved placements even when no valid mesh could be loaded.
+        for (const auto &node:doc.nodes())
+            if (node.active() && node.type=="vxInstance") ++missing;
         for (const auto &obj:scene) {
+            if (doc.nodes()[obj.node].type=="vxInstance") --missing;
             auto [it,added]=buffers.try_emplace(obj.key);
             if (added) {
                 try { it->second.upload(obj.load()); }
@@ -190,6 +193,9 @@ struct Renderer {
             if (!count) ++missing;
             else { triangles+=count/3; ++drawables; }
         }
+        drawableIndex.assign(doc.nodes().size(),scene.size());
+        for (size_t i=0;i<scene.size();i++)
+            if (buffers.at(scene[i].key).count) drawableIndex[scene[i].node]=i;
         const auto previous=saved.placement();
         saved=Camera{};
         direction=Vec{-.63,.74,-.31}.unit({0,1,0});
@@ -207,28 +213,81 @@ struct Renderer {
         else { camera.tanX=saved.tanX; camera.tanY=saved.tanY; }
         dirty=true;
     }
-    double radius(const Item &o,const Buffer &b) const {
-        return b.radius*std::max({o.model.axis(0).length(),o.model.axis(1).length(),o.model.axis(2).length()});
+    // Indices refer to document nodes, not mesh buffers. Placements sharing
+    // one buffer still have independent picking IDs and transforms.
+    std::vector<size_t> drawableIndex, members;
+    std::vector<bool> marked;
+    Group group;
+    Item widget;
+    const Item *drawable(size_t node) const {
+        if (node>=drawableIndex.size() || drawableIndex[node]>=scene.size()) return nullptr;
+        return &scene[drawableIndex[node]];
     }
-    void frame(NSInteger index) {
-        for (const auto &obj:scene) if (NSInteger(obj.node)==index) {
-            const auto &b=buffers.at(obj.key);
-            camera.pivot=obj.model.point(b.center);
-            camera.distance=std::max(.01,1.05*radius(obj,b)/std::min(camera.tanX,camera.tanY));
+    void select(NSIndexSet *nodes) {
+        if (solo) dirty=true;
+        marked.assign(drawableIndex.size(),false);
+        members.clear();
+        group={};
+        for (auto i=nodes.firstIndex;i!=NSNotFound;i=[nodes indexGreaterThanIndex:i]) {
+            auto obj=drawable(i);
+            if (!obj || (nodes.count>1 && obj->type=="vxPlane")) continue;
+            members.push_back(i);
+            marked[i]=true;
+            group.add(*obj,buffers.at(obj->key).center);
         }
+        if (group.count>1) widget=group.widget();
     }
-    void geometry(int mode,NSInteger index) {
+    const Item *target() const {
+        if (members.empty()) return nullptr;
+        return members.size()>1 ? &widget : drawable(members.front());
+    }
+    Vec localCenter() const {
+        return members.size()==1 ? buffers.at(target()->key).center : Vec{};
+    }
+    void frame() {
+        if (members.empty()) return;
+        camera.pivot=group.pivot();
+        const Vec right=camera.right(), up=right.cross(camera.forward);
+        double fit=.01;
+        for (auto i:members) {
+            const auto &obj=*drawable(i);
+            const auto &b=buffers.at(obj.key);
+            // Fit the eight transformed corners against the actual camera gate.
+            // This includes perspective depth and handles rotated, sheared meshes.
+            for (unsigned mask=0;mask<8;++mask) {
+                const auto r=b.halfSize;
+                const Vec corner{mask&1?r.x:-r.x,mask&2?r.y:-r.y,mask&4?r.z:-r.z};
+                const Vec p=obj.model.point(b.center+corner)-camera.pivot;
+                const double depth=p.dot(camera.forward);
+                const double extent=std::max(std::abs(p.dot(right))/camera.tanX,
+                                             std::abs(p.dot(up))/camera.tanY);
+                fit=std::max({fit,1.08*extent-depth,.001-1.001*depth});
+            }
+        }
+        camera.distance=fit;
+    }
+    Matrix preview(const Item &obj) const {
+        if (drag.active())
+            return members.size()>1 ? group.preview(obj,drag.preview,drag.gizmo.tool) : drag.preview;
+        Matrix m=obj.model;
+        m.set(3,m.axis(3)+delta);
+        return m;
+    }
+    PlacementEdits changes() const {
+        PlacementEdits edits;
+        edits.reserve(members.size());
+        for (auto i:members) edits.emplace_back(i,preview(*drawable(i)));
+        return edits;
+    }
+    void geometry(int mode) {
         glUniform1i(pass,mode);
         GLuint last=0;
         for (const auto &obj:scene) {
-            if (solo && NSInteger(obj.node)!=index) continue;
+            const bool focus=marked[obj.node];
+            if (solo && !focus) continue;
             const auto &b=buffers.at(obj.key);
             if (!b.count) continue;
-            const bool focus=NSInteger(obj.node)==index;
-            Matrix m=obj.model;
-            if (focus && drag.active()) m=drag.preview;
-            else if (focus) m.set(3,m.axis(3)+delta);
-            matrix(model,m);
+            matrix(model,focus?preview(obj):obj.model);
             if (mode==1) {
                 const auto id=obj.node+1;
                 glUniform3f(albedo,(id&255)/255.f,((id>>8)&255)/255.f,((id>>16)&255)/255.f);
@@ -242,7 +301,7 @@ struct Renderer {
         }
         glBindVertexArray(0);
     }
-    void shadows(NSInteger index) {
+    void shadows() {
         Camera key;
         key.forward=direction*(-1);
         key.pivot=saved.pivot;
@@ -259,14 +318,14 @@ struct Renderer {
         matrix(vp,sunlight);
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.5,2);
-        geometry(2,index);
+        geometry(2);
         glDisable(GL_POLYGON_OFFSET_FILL);
         glBindFramebuffer(GL_FRAMEBUFFER,0);
         dirty=false;
     }
-    void draw(NSSize size, NSInteger index, bool wire, bool pick) {
+    void draw(NSSize size, bool wire, bool pick) {
         glUseProgram(program);
-        if (dirty && !pick) shadows(index);
+        if (dirty && !pick) shadows();
         const double aspect=camera.tanX/camera.tanY;
         width=std::max(1,int(std::min(size.width,size.height*aspect)));
         height=std::max(1,int(std::min(size.height,size.width/aspect)));
@@ -287,7 +346,7 @@ struct Renderer {
         vector(eye,camera.eye()); vector(lamp,direction);
         glBindTexture(GL_TEXTURE_2D,shadow);
         if (wire && !pick) glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);
-        geometry(pick?1:0,index);
+        geometry(pick?1:0);
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
         glUseProgram(0);
     }
@@ -298,6 +357,7 @@ struct Renderer {
     Renderer _gl;
     NSPoint _start, _last;
     Gesture _gesture;
+    BOOL _extendPick, _panOnDrag;
     GizmoOverlay *_overlay;
     NSTrackingArea *_tracking;
     NSString *_error;
@@ -311,7 +371,7 @@ struct Renderer {
     NSOpenGLPixelFormat *format=[[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
     if (!format) return nil;
     self=[super initWithFrame:rect pixelFormat:format];
-    if (self) { _selected=-1; self.wantsBestResolutionOpenGLSurface=YES; }
+    if (self) { _selectionIndexes=[NSIndexSet indexSet]; self.wantsBestResolutionOpenGLSurface=YES; }
     return self;
 }
 - (void)dealloc {
@@ -334,6 +394,7 @@ struct Renderer {
     try {
         _gl.start();
         _gl.load(doc,dir,reset);
+        _gl.select(_selectionIndexes);
         _error=nil;
     } catch (const std::exception &e) {
         _gl.close();
@@ -345,14 +406,14 @@ struct Renderer {
 - (void)drawRect:(NSRect)dirty {
     if (!_gl.program || _error) { _overlay.hidden=YES; return; }
     [self.openGLContext makeCurrentContext];
-    _gl.draw(self.drawable,_selected,_wireframe,false);
+    _gl.draw(self.drawable,_wireframe,false);
     [self.openGLContext flushBuffer];
     [self refreshGizmo];
 }
 - (BOOL)snapshot:(NSString *)path {
     if (!_gl.program || _error || !_gl.drawables) return NO;
     [self.openGLContext makeCurrentContext];
-    _gl.draw(self.drawable,_selected,_wireframe,false);
+    _gl.draw(self.drawable,_wireframe,false);
     const auto w=_gl.width, h=_gl.height;
     std::vector<unsigned char> pixels(size_t(w)*h*4);
     glReadPixels(_gl.x,_gl.y,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
@@ -374,19 +435,22 @@ struct Renderer {
         name:NSWindowDidResignKeyNotification object:self.window];
 }
 - (const Item *)selection {
-    if (_error || !_gl.program) return nullptr;
-    for (const auto &obj:_gl.scene)
-        if (NSInteger(obj.node)==_selected && _gl.buffers.at(obj.key).count) return &obj;
-    return nullptr;
+    return _error || !_gl.program ? nullptr : _gl.target();
 }
-- (Vec)selectionCenter {
-    const auto *obj=[self selection];
-    return obj?_gl.buffers.at(obj->key).center:Vec{};
+- (BOOL)canGroup:(NSUInteger)node {
+    auto obj=_gl.drawable(node);
+    return !_error && obj && obj->type!="vxPlane";
 }
+- (Vec)selectionCenter { return [self selection]?_gl.localCenter():Vec{}; }
+- (Vec)groupPivot { return _gl.group.pivot(); }
+- (BOOL)uniformGroup { return _gl.group.count>1 && _gl.group.uniformOnly; }
 - (Gizmo)project:(const Item &)obj {
     NSRect gate=[self convertRectFromBacking:NSMakeRect(_gl.x,_gl.y,_gl.width,_gl.height)];
-    return Gizmo::project(obj,_gl.buffers.at(obj.key).center,_gl.camera,
+    auto g=Gizmo::project(obj,_gl.localCenter(),_gl.camera,
         gate.origin.x,gate.origin.y,gate.size.width,gate.size.height,_tool);
+    if (_tool==Tool::Scale && [self uniformGroup])
+        for (auto &a:g.axes) a.visible=false;
+    return g;
 }
 - (void)refreshGizmo {
     if (!_overlay) return;
@@ -422,6 +486,10 @@ struct Renderer {
         auto p=[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
         _overlay->highlight=g.hit({p.x,p.y});
     }
+    if (_gl.group.count>1) {
+        NSString *count=[NSString stringWithFormat:@"%zu selected",_gl.group.count];
+        message=message ? [count stringByAppendingFormat:@"    ·    %@",message] : count;
+    }
     _overlay->readout=message;
     _overlay.hidden=!g.visible() && !message;
     _overlay.needsDisplay=YES;
@@ -446,10 +514,10 @@ struct Renderer {
     self.needsDisplay=YES;
 }
 - (void)cancelOperation:(id)sender { [self cancelDrag:sender]; }
-- (void)setSelected:(NSInteger)selected {
+- (void)setSelectionIndexes:(NSIndexSet *)nodes {
     [self cancelDrag:nil];
-    if (_gl.solo && selected!=_selected) _gl.dirty=true;
-    _selected=selected;
+    _selectionIndexes=[nodes copy];
+    if (_gl.program && !_error) _gl.select(_selectionIndexes);
     self.needsDisplay=YES;
 }
 - (BOOL)canSolo { return [self selection]!=nullptr; }
@@ -465,7 +533,7 @@ struct Renderer {
     _tool=tool;
     self.needsDisplay=YES;
 }
-- (void)frameSelection:(id)sender { [self cancelDrag:nil]; _gl.frame(_selected); self.needsDisplay=YES; }
+- (void)frameSelection:(id)sender { [self cancelDrag:nil]; _gl.frame(); self.needsDisplay=YES; }
 - (void)cameraView:(id)sender { [self cancelDrag:nil]; _gl.camera=_gl.saved; self.needsDisplay=YES; }
 - (void)applyView:(id)sender { [self.editor storeCamera:_gl.camera.placement()]; }
 - (BOOL)handleShortcut:(NSEvent *)e {
@@ -485,13 +553,17 @@ struct Renderer {
 - (void)keyDown:(NSEvent *)e {
     if (![self handleShortcut:e]) [super keyDown:e];
 }
+- (void)selectAll:(id)sender { [self.editor selectGeometry:sender]; }
 - (void)mouseDown:(NSEvent *)e {
     if (![self.window makeFirstResponder:self] || !_gl.program || _error) return;
     [self cancelDrag:nil];
     _start=_last=[self convertPoint:e.locationInWindow fromView:nil];
     if (e.buttonNumber==1) { _gesture=Gesture::Pan; return; }
     const auto *obj=[self selection];
-    if (obj && !(e.modifierFlags & NSEventModifierFlagOption)) {
+    _panOnDrag=(e.modifierFlags & NSEventModifierFlagShift)!=0;
+    _extendPick=_panOnDrag || (e.modifierFlags & NSEventModifierFlagCommand);
+    // Command always picks through the handles. Shift on a handle snaps.
+    if (obj && !(e.modifierFlags & (NSEventModifierFlagOption|NSEventModifierFlagCommand))) {
         const auto g=[self project:*obj];
         studio::Point p{_start.x,_start.y};
         auto handle=g.hit(p);
@@ -502,8 +574,7 @@ struct Renderer {
             return;
         }
     }
-    if (e.modifierFlags & NSEventModifierFlagShift) _gesture=Gesture::Pan;
-    else if (e.modifierFlags & NSEventModifierFlagOption) {
+    if (e.modifierFlags & NSEventModifierFlagOption) {
         if (obj && obj->type!="vxPlane") _gesture=Gesture::Translate;
         else NSBeep();
     } else _gesture=Gesture::Pick;
@@ -511,11 +582,11 @@ struct Renderer {
 - (void)selectAtStart {
         auto p=[self convertPointToBacking:_start];
         [self.openGLContext makeCurrentContext];
-        _gl.draw(self.drawable,_selected,false,true);
+        _gl.draw(self.drawable,false,true);
         unsigned char rgb[4]={};
         glReadPixels(int(p.x),int(p.y),1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);
         NSInteger index=rgb[0]+256*rgb[1]+65536*rgb[2]-1;
-        if (index>=0) [self.editor pick:index];
+        if (index>=0 || (!_extendPick && !_gl.solo)) [self.editor pick:index extending:_extendPick];
         self.needsDisplay=YES;
 }
 - (void)updateTransform:(NSPoint)p flags:(NSEventModifierFlags)flags {
@@ -544,7 +615,7 @@ struct Renderer {
     const auto offset=(c.right()*dx+c.right().cross(c.forward)*dy)*scale;
     if (_gesture==Gesture::Pick) {
         if (std::hypot(p.x-_start.x,p.y-_start.y)<3) return;
-        _gesture=Gesture::Orbit;
+        _gesture=_panOnDrag?Gesture::Pan:Gesture::Orbit;
     }
     if (_gesture==Gesture::Pan) c.pivot=c.pivot-offset;
     else if (_gesture==Gesture::Translate) { _gl.delta=offset; _gl.dirty=true; }
@@ -552,22 +623,29 @@ struct Renderer {
     _last=p;
     self.needsDisplay=YES;
 }
+- (void)translateSelection:(Vec)delta {
+    if (!(_gl.target() && delta.length()>0)) return;
+    _gl.delta=delta;
+    const auto changes=_gl.changes();
+    _gl.delta={};
+    _gl.dirty=true;
+    [self.editor commitTransforms:changes tool:Tool::Move];
+    self.needsDisplay=YES;
+}
 - (void)mouseUp:(NSEvent *)e {
     if (_gesture==Gesture::Transform) {
         [self updateTransform:[self convertPoint:e.locationInWindow fromView:nil] flags:e.modifierFlags];
-        const auto d=_gl.drag;
+        const auto &d=_gl.drag;
+        const auto tool=d.gizmo.tool;
+        const auto changes=d.initial.m!=d.preview.m ? _gl.changes() : PlacementEdits{};
         [self cancelDrag:nil];
-        if (d.initial.m!=d.preview.m) [self.editor commitTransform:d.preview tool:d.gizmo.tool];
+        if (!changes.empty()) [self.editor commitTransforms:changes tool:tool];
         return;
     }
     if (_gesture==Gesture::Pick) [self selectAtStart];
     const auto delta=_gl.delta;
     _gl.delta={}; _gesture=Gesture::Idle;
-    if (delta.length()>0) {
-        _gl.dirty=true;
-        [self.editor moveSelection:delta];
-        self.needsDisplay=YES;
-    }
+    if (delta.length()>0) [self translateSelection:delta];
 }
 - (void)rightMouseDown:(NSEvent *)e { [self mouseDown:e]; }
 - (void)rightMouseDragged:(NSEvent *)e { [self mouseDragged:e]; }

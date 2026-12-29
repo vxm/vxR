@@ -2,18 +2,24 @@
 #import <AppKit/AppKit.h>
 #include "Gizmo.h"
 
+namespace studio { using PlacementEdits=std::vector<std::pair<std::size_t,Matrix>>; }
+
 @protocol ViewportDelegate <NSObject>
-- (void)pick:(NSInteger)node;
-- (void)moveSelection:(studio::Vec)shift;
+- (void)pick:(NSInteger)node extending:(BOOL)extending;
+- (void)selectGeometry:(id)sender;
 - (void)chooseTool:(studio::Tool)tool;
 - (void)toggleSolo:(id)sender;
-- (void)commitTransform:(const studio::Matrix &)model tool:(studio::Tool)tool;
+- (void)commitTransforms:(const studio::PlacementEdits &)placements tool:(studio::Tool)tool;
 - (void)storeCamera:(const studio::Matrix &)pose;
 @end
 
 @interface Viewport : NSOpenGLView
 @property(nonatomic, weak) id<ViewportDelegate> editor;
-@property(nonatomic) NSInteger selected;
+@property(nonatomic,copy) NSIndexSet *selectionIndexes;
+- (BOOL)canGroup:(NSUInteger)node;
+- (studio::Vec)groupPivot;
+- (BOOL)uniformGroup;
+- (void)translateSelection:(studio::Vec)delta;
 @property(nonatomic) studio::Tool tool;
 @property(nonatomic) BOOL solo;
 @property(nonatomic, readonly) BOOL canSolo;

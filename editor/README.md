@@ -31,10 +31,13 @@ The app expects this checkout to remain at its build location. If macOS requests
 | Control | Action |
 | --- | --- |
 | Click / drag away from a handle | Select a visible surface / orbit |
+| ⌘ click in the viewport or scene list | Add or remove a geometry from the selection |
+| Shift-click in the list | Select a range of geometries |
+| ⌘A in the viewport | Select the editable geometries matching the scene filter |
 | Q | Select without showing handles |
 | W | Move along world X, Y or Z. Drag the white center in the view plane. |
 | E | Rotate around a world axis by dragging its ring |
-| R | Scale along a local axis. Drag the white center right or up to enlarge uniformly, left or down to shrink. |
+| R | Scale along a local axis for one mesh or a world axis for a group. Drag the white center right or up to enlarge uniformly, left or down to shrink. |
 | Shift while dragging a handle | Snap the change to 0.1 scene units, 15° or 0.1× |
 | Esc during a drag | Cancel the edit |
 | S | Toggle **Solo** to isolate the selection in OpenGL |
@@ -44,6 +47,7 @@ The app expects this checkout to remain at its build location. If macOS requests
 | F / C | Frame the selection / return to the scene camera |
 | ⌘I | Reference an ASCII PLY mesh at the camera focus point in its original units |
 | ⌘D | Duplicate with a unique name at the same position. Move the copy to separate it. |
+| ⇧⌘D | Create a linked mesh instance and switch to Move |
 | ⌘Z / ⇧⌘Z | Undo / redo a scene edit |
 | ⌘O / ⌘S / ⇧⌘S | Open / save / save a copy |
 | ⌘R | Start or stop a preview |
@@ -55,6 +59,22 @@ Use the toolbar or press **Q W E R** with the viewport or scene list focused. X 
 Meshes, mesh instances and height fields support all three tools. Rotation and scale use the center of the local bounding box, including for the inspector buttons. A mesh with an offset origin can therefore change its position fields while turning in place. Press **F** if the pivot is outside the view. Editing a mesh instance changes only that instance.
 
 Spheres and grid bounds use the center scale handle to edit radius and size respectively. Cylinders use X or Z for radius, Y for height and the center for both. These primitives support translation and scaling. Moving a grid does not move separate carving nodes. Use the inspector for planes.
+
+### Editing several objects
+
+Select Venus, then ⌘ click the stairs. The inspector shows the selection and its shared pivot. Click a member name to inspect just that object, or **−** to remove it from the selection. In the viewport, ⌘ click picks through the gizmo. Shift-click also toggles a surface away from the handles. **Frame** and **Solo** work on the entire selection.
+
+Move, rotate and scale operate on all selected placements in one undo step. Each object contributes its transformed bounding-box center once to the shared pivot. Rotation turns the objects and their positions around this point. Scale changes their sizes and spacing. Groups containing a sphere, cylinder or grid use uniform scale. Those primitives move around the pivot during rotation and retain their fixed orientations. Planes, inactive geometry, missing meshes and hidden prototypes are excluded from group transforms.
+
+### Linked mesh instances
+
+Select a mesh and click **＋ Instance**. The new object starts at the same position, so drag an arrow to separate it. The original mesh stays independent. Studio creates or reuses an invisible `vxGeometry` prototype, then adds a `vxInstance` referencing it. Creating both nodes takes one undo step. Repeat **＋ Instance** on a placement to reuse its prototype and any per-placement material overrides. New instances from a prototype start at identity. Emissive meshes must remain standalone.
+
+**Show Prototype** on an inheriting placement opens the shared source. **Select Instances** on a prototype or placement selects all drawable placements that reference it. Each has its own transform. Editing the shared mesh or its default material affects inheriting placements.
+
+**Save** stores transforms and prototype references in the regular `.vx` file. **Save a Copy** rebases relative asset paths and keeps the selection. The selection itself is temporary. After opening a saved scene, use **Select Instances** or ⌘ click to rebuild a selection.
+
+## Inspector
 
 The scene list searches names and types, including inactive nodes. Text fields use scene syntax with quoted strings, space-separated numbers and bracketed 4 × 4 matrices. **＋ Attribute** accepts a line such as `roughnessVariation = 0.1`. The inspector checks value syntax and shape. Semantic constraints are still checked by vxR. Name and type are read-only. Removing or disabling a referenced node can leave unresolved references.
 

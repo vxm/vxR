@@ -19,14 +19,19 @@ void reject(F attempt) {
     throw std::runtime_error("Accepted an invalid edit or scene");
 }
 
-void roundTrip(const std::string &text) {
-    auto doc = Document::parse(text);
-    check(doc.serialize() == text, "Serialization changed unedited text");
+void checkOffsets(const Document &doc) {
+    const auto text = doc.serialize();
     for (std::size_t i = 0; i < doc.nodes().size(); ++i) {
         for (const auto &f : doc.nodes()[i].fields)
             check(text.compare(doc.valueOffset(i, f), f.value.size(), f.value) == 0,
                   "Field offset does not point to the value");
     }
+}
+
+void roundTrip(const std::string &text) {
+    auto doc = Document::parse(text);
+    check(doc.serialize() == text, "Serialization changed unedited text");
+    checkOffsets(doc);
 }
 
 void multiFieldEdits() {
@@ -55,6 +60,54 @@ void multiFieldEdits() {
     check(doc.serialize() == original && !doc.canUndo() && doc.nodes()[0].get("radius") == "1",
           "Failed multi-field edit must be atomic");
     check(doc.redo() && doc.serialize() == expected && !doc.canRedo(), "Multi-field redo lost");
+}
+
+void groupEdits() {
+    const std::string prefix = "#vxR scene\r\n#format ascii 1.0\r\n"
+        "node\r\n{\r\nname = \"A\"\r\ntype = \"vxCylinder\"\r\nheight = ";
+    const std::string middle = "\r\n}\r\n// untouched\r\nnode\n{\nname = \"B\"\ntype = \"vxGeometry\"\n}\n"
+        "node\n{\nname = \"C\"\ntype = \"vxGeometry\"\n";
+    const std::string suffix = "}\nnode\n{\nname = \"D\"\ntype = \"vxShader\"\n}";
+    const std::string matrix = "[1 0 0 0 0 1 0 0 0 0 1 0 1.0000000000000002 2 3 1]";
+    const auto original = prefix + "1234.56789" + middle + suffix;
+    auto doc = Document::parse(original);
+    const std::vector<studio::NodeEdit> changes = {
+        {2, {{"transform", matrix}}}, {1, {{"name", "\"B\""}}}, {0, {{"height", "1"}, {"radius", "2"}}}
+    };
+    const auto expected = prefix + "1\r\n    radius = 2" + middle + "    transform = " + matrix + "\n" + suffix;
+    check(doc.setBatch(changes) && doc.serialize() == expected, "Unsorted group changes lost precision or comments");
+    checkOffsets(doc);
+    check(!doc.setBatch(changes) && !doc.setBatch({}), "Empty or identical group edit");
+    check(doc.undo() && !doc.canUndo() && doc.serialize() == original, "Group must undo in one step");
+    checkOffsets(doc);
+    reject([&] { doc.setBatch({{0, {{"height", "7"}}}, {2, {{"transform", "1 2"}}}}); });
+    reject([&] { doc.setBatch({{0, {{"height", "7"}}}, {0, {{"radius", "3"}}}}); });
+    reject([&] { doc.setBatch({{0, {{"height", "7"}}}, {2, {{"name", "\"D\""}}}}); });
+    reject([&] { doc.setBatch({{0, {{"name", "\"F\""}}}, {2, {{"name", "\"F\""}}}}); });
+    check(doc.serialize() == original && !doc.canUndo() && doc.nodes()[0].get("height") == "1234.56789",
+          "Invalid group edit partially committed");
+    check(doc.redo() && !doc.canRedo() && doc.serialize() == expected, "Group redo lost");
+    checkOffsets(doc);
+    const std::string prototype = "node\n{\nname = \"mesh\"\ntype = \"vxGeometry\"\nprototype = 1\n}";
+    const std::string instance = "node\n{\nname = \"copy\"\ntype = \"vxInstance\"\nsource = \"mesh\"\n}";
+    check(doc.appendBatch({prototype, instance}) == 5, "Wrong appended instance index");
+    const auto extended = expected + "\r\n\r\n" + prototype + "\r\n\r\n" + instance + "\r\n";
+    check(doc.serialize() == extended && doc.nodes()[5].name == "copy", "Incorrect batch append");
+    checkOffsets(doc);
+    check(doc.undo() && doc.serialize() == expected && doc.nodes().size() == 4, "Partial batch undo");
+    reject([&] { doc.appendBatch({}); });
+    reject([&] { doc.appendBatch({prototype, prototype}); });
+    reject([&] { doc.appendBatch({prototype, "node\n{\nname = \"A\"\ntype = \"vxGeometry\"\n}"}); });
+    reject([&] { doc.appendBatch({prototype, "node\n{"}); });
+    check(doc.serialize() == expected && doc.nodes().size() == 4, "Partial batch append");
+    check(doc.redo() && doc.serialize() == extended && !doc.canRedo(), "Batch append redo lost");
+    checkOffsets(doc);
+    doc.setBatch({{5, {{"transform", matrix}}}, {0, {{"height", "100"}}}});
+    doc.erase(2);
+    check(doc.undo() && doc.undo() && doc.serialize() == extended, "Deletion disturbed group offsets");
+    checkOffsets(doc);
+    check(doc.undo() && doc.undo() && doc.serialize() == original, "Batch edits changed source");
+    check(doc.setBatch(changes) && !doc.canRedo(), "Group edit kept stale redo");
 }
 
 void edits() {
@@ -119,6 +172,7 @@ int main(int argc, char **argv) {
     try {
         edits();
         multiFieldEdits();
+        groupEdits();
         for (int i = 1; i < argc; ++i) {
             std::ifstream file(argv[i], std::ios::binary);
             if (!file) throw std::runtime_error("Cannot open " + std::string(argv[i]));

@@ -197,6 +197,59 @@ void Drag::update(Point p,bool snap) {
     preview.set(3,initial.axis(3)+(initial.point(localCenter)-preview.point(localCenter)));
 }
 
+void Group::add(const Item &obj,Vec localCenter) {
+    const auto p=obj.model.point(localCenter);
+    // Compensate cancellation, e.g. a small placement between distant ones.
+    auto accumulate=[](double &sum,double &error,double x) {
+        const double next=sum+x;
+        error+=std::abs(sum)>=std::abs(x) ? (sum-next)+x : (x-next)+sum;
+        sum=next;
+    };
+    accumulate(sum.x,correction.x,p.x);
+    accumulate(sum.y,correction.y,p.y);
+    accumulate(sum.z,correction.z,p.z);
+    uniformOnly|=primitive(obj.type);
+    ++count;
+}
+
+Vec Group::pivot() const {
+    if (!count) return {};
+    const auto p=sum+correction;
+    return {p.x/count,p.y/count,p.z/count};
+}
+
+Item Group::widget() const {
+    Item item{};
+    item.type="vxGeometry";
+    item.model.set(3,pivot());
+    return item;
+}
+
+Matrix Group::preview(const Item &obj,const Matrix &m,Tool tool) const {
+    Matrix result=obj.model;
+    if (count==0 || obj.type=="vxPlane" || tool==Tool::Select) return result;
+    const auto center=pivot(), origin=obj.model.axis(3);
+    if (tool==Tool::Move) {
+        result.set(3,origin+(m.axis(3)-center));
+        return result;
+    }
+    // The widget starts with identity axes. Apply its linear transform in
+    // world space to every basis and to each offset from the common pivot.
+    // Use the change in offset to keep untouched coordinates bit-exact.
+    const auto offset=origin-center;
+    const auto change=(m.axis(0)-world[0])*offset.x+(m.axis(1)-world[1])*offset.y+
+                      (m.axis(2)-world[2])*offset.z;
+    result.set(3,origin+change);
+    // Primitive axes encode sizes. Their centers can orbit, but their
+    // orientations remain fixed by the renderer.
+    if (tool==Tool::Rotate && primitive(obj.type)) return result;
+    for (int i=0;i<3;++i) {
+        const auto v=obj.model.axis(i);
+        result.set(i,m.axis(0)*v.x+m.axis(1)*v.y+m.axis(2)*v.z);
+    }
+    return result;
+}
+
 Fields editsFor(const Node &node,const Matrix &preview,Tool tool) {
     if (!node.active() || !movable(node) || node.type=="vxPlane") return {};
     for (double v:preview.m) if (!std::isfinite(v))
@@ -220,5 +273,26 @@ Fields editsFor(const Node &node,const Matrix &preview,Tool tool) {
         return {{node.type=="vxGrid"?"size":"radius",dimension(width)}};
     }
     return {{"transform",preview.str()}};
+}
+
+Fields groupEditsFor(const Node &node,const Matrix &preview,Tool tool) {
+    if (tool==Tool::Select || !node.active() || !movable(node) || node.type=="vxPlane") return {};
+    const auto saved=Matrix::from(node);
+    if (!primitive(node.type))
+        return saved.m==preview.m ? Fields{} : editsFor(node,preview,tool);
+
+    // Group scaling may change both position and dimensions. Preserve the
+    // source transform's basis instead of serializing the preview proxy axes.
+    Fields fields;
+    const auto from=saved.axis(3), to=preview.axis(3);
+    if (from.x!=to.x || from.y!=to.y || from.z!=to.z)
+        fields=editsFor(node,preview,Tool::Move);
+    const auto *sizeKey=node.type=="vxGrid"?"size":"radius";
+    if (tool==Tool::Scale && (node.type=="vxCylinder" ||
+        number(node,sizeKey,1.)!=preview.axis(0).length())) {
+        auto dimensions=editsFor(node,preview,Tool::Scale);
+        for (auto &field:dimensions) fields.push_back(std::move(field));
+    }
+    return fields;
 }
 } // namespace studio

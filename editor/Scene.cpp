@@ -2,7 +2,9 @@
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -127,17 +129,125 @@ bool movable(const Node &node) {
            node.type=="vxInstance" || node.type=="vxCamera" || (!node.get("transform").empty() && !number(node,"prototype"));
 }
 
+namespace {
+// Match vxR's reciprocal-basis test in MeshInstance::updateBoundingBox. Shear
+// and mirrored placements are both valid, but a singular placement is not.
+bool affinePlacement(const Matrix &m) {
+    if (m.m[3]!=0 || m.m[7]!=0 || m.m[11]!=0 || m.m[15]!=1) return false;
+    const auto a=m.axis(0), b=m.axis(1), c=m.axis(2);
+    const auto det=a.dot(b.cross(c));
+    return std::isfinite(det) && std::abs(det)>32*std::numeric_limits<double>::epsilon()*
+        a.length()*b.length()*c.length();
+}
+
+bool hasMeshPath(const Node &n) {
+    const auto path=n.get("filePath");
+    return path.size()>2 && path.front()=='"' && path.back()=='"';
+}
+
+bool prototype(const Node &n) {
+    return n.type=="vxGeometry" && n.active() && n.get("prototype")=="1" &&
+           hasMeshPath(n) && Matrix::from(n).m==Matrix{}.m;
+}
+
+bool emissive(const Node &n) {
+    for (const auto &f:n.fields)
+        if (f.key=="interiorEmission" || f.key.rfind("emission",0)==0) return true;
+    return false;
+}
+
+std::string fields(const Node &n,std::initializer_list<const char *> keys) {
+    std::string result;
+    for (const auto key:keys) {
+        const auto value=n.get(key);
+        if (!value.empty()) result+="    "+std::string(key)+" = "+value+"\n";
+    }
+    return result;
+}
+} // namespace
+
+size_t addInstance(Document &doc,size_t selected) {
+    const auto &n=doc.nodes().at(selected);
+    const bool placement=n.type=="vxInstance";
+    if (!n.active() || (!placement && n.type!="vxGeometry"))
+        throw std::invalid_argument("Select an active mesh, prototype or instance.");
+    std::unordered_map<std::string,const Node *> names;
+    for (const auto &other:doc.nodes()) names.emplace(other.name,&other);
+    auto unique=[&](const std::string &base) {
+        std::string name=base;
+        for (size_t i=1;names.count(name);++i) name=base+"_"+std::to_string(i);
+        return name;
+    };
+    const Node *source=&n;
+    if (placement) {
+        auto it=names.find(unquote(n.get("source")));
+        if (it==names.end() || !prototype(*it->second))
+            throw std::invalid_argument("The instance needs an active, untransformed mesh prototype.");
+        source=it->second;
+        if (n.get("transform").empty() || !n.get("glassAbsorption").empty())
+            throw std::invalid_argument("An instance needs a transform. Glass absorption belongs on its prototype.");
+    }
+    const auto flag=source->get("prototype","0");
+    if (!hasMeshPath(*source) || (flag!="0" && !prototype(*source)))
+        throw std::invalid_argument("Check the mesh file and prototype flag. Prototypes require an identity transform.");
+    if (emissive(*source) || emissive(n))
+        throw std::invalid_argument("vxR supports emission only on standalone meshes.");
+    if (!affinePlacement(Matrix::from(n)))
+        throw std::invalid_argument("An instance needs an invertible affine transform.");
+    if (!source->get("glassAbsorption").empty() &&
+        (!source->get("smoothAngle").empty() || !source->get("shadowTransmit").empty() ||
+         (placement && (!n.get("shader").empty() || !n.get("shadowTransmit").empty()))))
+        throw std::invalid_argument("Glass instances inherit a flat-shaded dielectric from the prototype.");
+    for (const Node *material:{source,&n}) {
+        if (material->get("shader").empty()) continue;
+        const auto it=names.find(unquote(material->get("shader")));
+        if (it==names.end() || !it->second->active() || it->second->type!="vxShader")
+            throw std::invalid_argument("Unknown or inactive shader on "+material->name);
+    }
+
+    std::vector<std::string> blocks;
+    auto sourceName=source->name;
+    if (flag=="0") {
+        // Never repurpose the visible mesh: other nodes can refer to it by name.
+        // Reuse only prototypes with the same shape, shading and optical fields.
+        auto meshFields=[](const Node &mesh) {
+            return fields(mesh,{"filePath","smoothAngle","shader","color","glassAbsorption","shadowTransmit"});
+        };
+        const auto signature=meshFields(n);
+        auto it=std::find_if(doc.nodes().begin(),doc.nodes().end(),[&](const Node &other) {
+            return prototype(other) && !emissive(other) && meshFields(other)==signature;
+        });
+        if (it!=doc.nodes().end()) sourceName=it->name;
+        else {
+            sourceName=unique(n.name+"_proto");
+            blocks.push_back("node\n{\nname = \""+sourceName+"\"\ntype = \"vxGeometry\"\n"
+                             "active = \"true\"\n    prototype = 1\n"+signature+"}\n");
+        }
+    }
+    auto base=source->name;
+    if (base.size()>6 && base.compare(base.size()-6,6,"_proto")==0) base.resize(base.size()-6);
+    auto name=unique(base+"_instance");
+    blocks.push_back("node\n{\nname = \""+name+"\"\ntype = \"vxInstance\"\nactive = \"true\"\n"
+                     "    source = \""+sourceName+"\"\n    transform = "+n.get("transform",Matrix{}.str())+"\n"+
+                     (placement ? fields(n,{"color","shader","shadowTransmit"}) : "")+"}\n");
+    return doc.appendBatch(blocks);
+}
+
 std::vector<Item> items(const Document &doc, const fs::path &dir) {
-    std::unordered_map<std::string,const Node*> active;
-    for (const auto &n:doc.nodes()) if (n.active()) active[n.name]=&n;
+    // Resolve mesh prototypes once, including for scenes with thousands of placements.
+    std::unordered_map<std::string,const Node*> shaders,prototypes;
+    for (const auto &n:doc.nodes()) {
+        if (n.type=="vxShader" && n.active()) shaders[n.name]=&n;
+        if (prototype(n) && !emissive(n)) prototypes[n.name]=&n;
+    }
     std::vector<Item> result;
     for (size_t i=0; i<doc.nodes().size(); ++i) {
         const auto &node=doc.nodes()[i];
-        if (!node.active() || number(node,"prototype")) continue;
+        if (!node.active() || (node.type=="vxGeometry" && number(node,"prototype"))) continue;
         const auto *src=&node;
         if (node.type=="vxInstance") {
-            auto it=active.find(unquote(node.get("source")));
-            if (it==active.end()) continue;
+            auto it=prototypes.find(unquote(node.get("source")));
+            if (it==prototypes.end()) continue;
             src=it->second;
         }
         Item o{};
@@ -145,6 +255,7 @@ std::vector<Item> items(const Document &doc, const fs::path &dir) {
         o.key=o.type;
         o.node=i;
         o.model=Matrix::from(node);
+        if (node.type=="vxInstance" && (node.get("transform").empty() || !affinePlacement(o.model))) continue;
         if (o.type=="vxGeometry" || o.type=="vxHeightField") {
             o.path=(dir/unquote(src->get("filePath"))).lexically_normal();
             o.smooth=number(*src,"smoothAngle")>0;
@@ -176,8 +287,8 @@ std::vector<Item> items(const Document &doc, const fs::path &dir) {
             o.model.set(3,p);
         } else continue;
         o.color=vector(node,"color",vector(*src,"color",{145,145,145}))*(1./256);
-        auto shader=active.find(unquote(node.get("shader",src->get("shader"))));
-        if (shader!=active.end()) {
+        auto shader=shaders.find(unquote(node.get("shader",src->get("shader"))));
+        if (shader!=shaders.end()) {
             const auto &s=*shader->second;
             const auto conductor=unquote(s.get("conductor"));
             o.roughness=number(s,"roughness",.6);

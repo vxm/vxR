@@ -113,6 +113,14 @@ std::string newline(View text) {
     const auto pos = text.find('\n');
     return pos != View::npos && pos && text[pos-1] == '\r' ? "\r\n" : "\n";
 }
+
+Node replacementNode(const std::string &text, std::size_t start) {
+    if (start == std::string::npos) throw std::invalid_argument("Expected a node block");
+    auto pos = start;
+    Node replacement = readNode(text, pos);
+    if (pos != text.size()) throw std::invalid_argument("Expected exactly one node block");
+    return replacement;
+}
 } // namespace
 
 std::string Node::get(const std::string &key, const std::string &fallback) const {
@@ -159,6 +167,30 @@ bool Document::set(std::size_t index, const std::string &key, const std::string 
 
 bool Document::setMany(std::size_t index,
                        const std::vector<std::pair<std::string, std::string>> &changes) {
+    auto edit = prepare(index, changes);
+    if (edit.before == edit.after) return false;
+    commit(std::move(edit));
+    return true;
+}
+
+bool Document::setBatch(const std::vector<NodeEdit> &changes) {
+    Batch batch;
+    batch.reserve(changes.size());
+    std::unordered_set<std::size_t> indices;
+    indices.reserve(changes.size());
+    for (const auto &change : changes) {
+        if (!indices.insert(change.index).second) throw std::invalid_argument("Duplicate node in edit");
+        auto edit = prepare(change.index, change.fields);
+        if (edit.before != edit.after) batch.push_back(std::move(edit));
+    }
+    if (batch.empty()) return false;
+    std::sort(batch.begin(), batch.end(), [](const Edit &a, const Edit &b) { return a.index < b.index; });
+    commit(std::move(batch));
+    return true;
+}
+
+Document::Edit Document::prepare(std::size_t index,
+                                const std::vector<std::pair<std::string, std::string>> &changes) const {
     const auto range = ranges_.at(index);
     const auto &fields = nodes_[index].fields;
     auto before = text_.substr(range.offset, range.length);
@@ -185,19 +217,29 @@ bool Document::setMany(std::size_t index,
     std::sort(replacements.begin(), replacements.end(),
               [](const Replacement &a, const Replacement &b) { return a.offset > b.offset; });
     for (const auto &r : replacements) after.replace(r.offset, r.length, r.value);
-    if (after == before) return false;
-    commit({index, range.offset, std::move(before), std::move(after)});
-    return true;
+    return {index, range.offset, std::move(before), std::move(after)};
 }
 
 std::size_t Document::append(const std::string &block) {
+    return appendBatch({block});
+}
+
+std::size_t Document::appendBatch(const std::vector<std::string> &blocks) {
+    if (blocks.empty()) throw std::invalid_argument("Expected a node block");
     const auto nl = newline(text_);
-    std::string after = text_.back() == '\n' ? nl : nl + nl;
-    const auto begin = block.find_first_not_of("\r\n");
-    if (begin == std::string::npos) throw std::invalid_argument("Expected a node block");
-    after += block.substr(begin, block.find_last_not_of("\r\n") - begin + 1);
-    after += nl;
-    commit({nodes_.size(), text_.size(), {}, std::move(after)});
+    Batch batch;
+    batch.reserve(blocks.size());
+    auto offset = text_.size();
+    for (const auto &block : blocks) {
+        std::string after = batch.empty() && text_.back() != '\n' ? nl + nl : nl;
+        const auto begin = block.find_first_not_of("\r\n");
+        if (begin == std::string::npos) throw std::invalid_argument("Expected a node block");
+        after += block.substr(begin, block.find_last_not_of("\r\n") - begin + 1);
+        after += nl;
+        batch.push_back({nodes_.size() + batch.size(), offset, {}, std::move(after)});
+        offset += batch.back().after.size();
+    }
+    commit(std::move(batch));
     return nodes_.size() - 1;
 }
 
@@ -222,7 +264,7 @@ void Document::erase(std::size_t index) {
 
 // Only the affected node is reparsed. Offsets within other nodes stay valid.
 // Unedited parts of the file (including comments and line endings) stay verbatim.
-void Document::apply(const Edit &edit, bool forward) {
+void Document::applyOne(const Edit &edit, bool forward) {
     const auto &before = forward ? edit.before : edit.after;
     const auto &after = forward ? edit.after : edit.before;
     const auto index = edit.index;
@@ -231,10 +273,7 @@ void Document::apply(const Edit &edit, bool forward) {
         ranges_.erase(ranges_.begin() + index);
     } else {
         const auto start = after.find_first_not_of("\r\n");
-        if (start == std::string::npos) throw std::invalid_argument("Expected a node block");
-        auto pos = start;
-        Node replacement = readNode(after, pos);
-        if (pos != after.size()) throw std::invalid_argument("Expected exactly one node block");
+        Node replacement = replacementNode(after, start);
         if (forward && (before.empty() || replacement.name != nodes_[index].name)) {
             for (const auto &node : nodes_)
                 if (node.name == replacement.name)
@@ -245,17 +284,101 @@ void Document::apply(const Edit &edit, bool forward) {
             ranges_.insert(ranges_.begin() + index, Range{});
         }
         nodes_[index] = std::move(replacement);
-        ranges_[index] = {edit.offset + start, pos - start};
+        ranges_[index] = {edit.offset + start, after.size() - start};
     }
     text_.replace(edit.offset, before.size(), after);
     for (auto i = index + !after.empty(); i < ranges_.size(); ++i)
         ranges_[i].offset = ranges_[i].offset - before.size() + after.size();
 }
 
+void Document::applyAppend(const Batch &batch, bool forward) {
+    if (!forward) {
+        text_.resize(batch.front().offset);
+        ranges_.resize(batch.front().index);
+        nodes_.resize(batch.front().index);
+        return;
+    }
+    std::vector<Node> parsed;
+    parsed.reserve(batch.size());
+    std::unordered_set<View> names;
+    for (const auto &edit : batch) {
+        parsed.push_back(replacementNode(edit.after, edit.after.find_first_not_of("\r\n")));
+        if (!names.insert(parsed.back().name).second)
+            throw std::invalid_argument("A node named " + parsed.back().name + " already exists");
+    }
+    for (const auto &node : nodes_)
+        if (names.count(node.name))
+            throw std::invalid_argument("A node named " + node.name + " already exists");
+    text_.reserve(batch.back().offset + batch.back().after.size());
+    const auto count = nodes_.size() + batch.size();
+    if (count > nodes_.capacity()) nodes_.reserve(std::max(count, nodes_.capacity() * 2));
+    if (count > ranges_.capacity()) ranges_.reserve(std::max(count, ranges_.capacity() * 2));
+    for (const auto &edit : batch) {
+        const auto start = edit.after.find_first_not_of("\r\n");
+        nodes_.push_back(std::move(parsed[edit.index - batch.front().index]));
+        ranges_.push_back({edit.offset + start, edit.after.size() - start});
+        text_.append(edit.after);
+    }
+}
+
+void Document::apply(const Batch &batch, bool forward) {
+    if (batch.size() == 1) return applyOne(batch.front(), forward);
+    if (batch.front().before.empty()) return applyAppend(batch, forward);
+
+    // Prepare the entire replacement before touching the document. Copy intervening
+    // source bytes once rather than shifting the text and offsets per selected node.
+    std::vector<Node> parsed;
+    parsed.reserve(batch.size());
+    std::string text;
+    auto finalSize = text_.size();
+    for (const auto &edit : batch)
+        finalSize = finalSize - ranges_[edit.index].length + (forward ? edit.after : edit.before).size();
+    text.reserve(finalSize);
+    std::size_t copied = 0;
+    std::unordered_set<View> renamed;
+    for (const auto &edit : batch) {
+        const auto &after = forward ? edit.after : edit.before;
+        parsed.push_back(replacementNode(after, 0));
+        const auto &name = parsed.back().name;
+        if (forward && name != nodes_[edit.index].name && !renamed.insert(name).second)
+            throw std::invalid_argument("A node named " + name + " already exists");
+        const auto range = ranges_[edit.index];
+        text.append(text_, copied, range.offset - copied);
+        text.append(after);
+        copied = range.offset + range.length;
+    }
+    if (!renamed.empty()) {
+        for (const auto &node : nodes_)
+            if (renamed.count(node.name))
+                throw std::invalid_argument("A node named " + node.name + " already exists");
+    }
+    text.append(text_, copied);
+
+    std::size_t j = 0, removed = 0, inserted = 0;
+    for (auto i = batch.front().index; i < ranges_.size(); ++i) {
+        auto &range = ranges_[i];
+        range.offset = range.offset - removed + inserted;
+        if (j < batch.size() && batch[j].index == i) {
+            removed += range.length;
+            range.length = (forward ? batch[j].after : batch[j].before).size();
+            inserted += range.length;
+            nodes_[i] = std::move(parsed[j++]);
+        }
+    }
+    text_.swap(text);
+}
+
 void Document::commit(Edit edit) {
-    apply(edit, true);
+    Batch batch;
+    batch.push_back(std::move(edit));
+    commit(std::move(batch));
+}
+
+void Document::commit(Batch batch) {
+    if (cursor_ == history_.capacity()) history_.reserve(cursor_ ? cursor_ * 2 : 1);
+    apply(batch, true);
     history_.resize(cursor_);
-    history_.push_back(std::move(edit));
+    history_.push_back(std::move(batch));
     ++cursor_;
 }
 

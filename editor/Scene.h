@@ -57,6 +57,9 @@ std::string unquote(const std::string &s);
 double number(const Node &, const std::string &key, double fallback=0);
 std::vector<Item> items(const Document &, const std::filesystem::path &directory);
 bool movable(const Node &node);
+// Append a placement and, for a standalone mesh, an invisible prototype if needed.
+// The caller selects the returned placement index. Undo removes both in one step.
+std::size_t addInstance(Document &doc, std::size_t selected);
 std::string copyInDirectory(const Document &, const std::filesystem::path &from,
                             const std::filesystem::path &to);
 } // namespace studio
