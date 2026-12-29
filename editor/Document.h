@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -42,8 +43,9 @@ public:
     bool set(std::size_t index, const std::string &key, const std::string &rawValue);
     // Validate and apply all fields of one node as a single undoable edit.
     bool setMany(std::size_t index, const std::vector<std::pair<std::string, std::string>> &changes);
-    // One undo step for multiple nodes. All indices refer to the same input document.
-    bool setBatch(const std::vector<NodeEdit> &changes);
+    // One undo step. A clone, if given, appends an edited copy of an existing
+    // block. All indices and field offsets refer to the same input document.
+    bool setBatch(const std::vector<NodeEdit> &changes, std::optional<NodeEdit> clone = {});
     void validate(std::size_t index, const std::string &key, const std::string &rawValue) const;
     std::size_t append(const std::string &block);
     // Append all blocks as one undo step, returning the final node index.
@@ -74,7 +76,7 @@ private:
     };
     using Batch = std::vector<Edit>;
     struct Change {
-        Batch nodes, groups;
+        Batch nodes, groups, appended;
     };
     void readGroups();
     std::string groupName(const std::string &name, std::size_t except) const;
@@ -83,11 +85,12 @@ private:
     void applyGroups(const Batch &groups, bool forward);
     void applyChange(const Change &change, bool forward);
     Edit prepare(std::size_t index, const std::vector<std::pair<std::string, std::string>> &changes) const;
+    Batch prepareAppend(const std::vector<std::string> &blocks) const;
     void apply(const Batch &batch, bool forward);
     void applyOne(const Edit &edit, bool forward);
     void applyAppend(const Batch &batch, bool forward);
     void commit(Edit edit);
-    void commit(Batch batch, Batch groups = {});
+    void commit(Batch batch, Batch groups = {}, Batch appended = {});
 
     std::string text_ = "#vxR scene\n#format ascii 1.0\n";
     std::vector<Node> nodes_;

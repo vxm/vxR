@@ -335,7 +335,7 @@ bool Document::setMany(std::size_t index,
     return true;
 }
 
-bool Document::setBatch(const std::vector<NodeEdit> &changes) {
+bool Document::setBatch(const std::vector<NodeEdit> &changes, std::optional<NodeEdit> clone) {
     Batch batch;
     batch.reserve(changes.size());
     std::unordered_set<std::size_t> indices;
@@ -345,9 +345,11 @@ bool Document::setBatch(const std::vector<NodeEdit> &changes) {
         auto edit = prepare(change.index, change.fields);
         if (edit.before != edit.after) batch.push_back(std::move(edit));
     }
-    if (batch.empty()) return false;
+    if (batch.empty() && !clone) return false;
     std::sort(batch.begin(), batch.end(), [](const Edit &a, const Edit &b) { return a.index < b.index; });
-    commit(std::move(batch));
+    Batch appended;
+    if (clone) appended = prepareAppend({prepare(clone->index, clone->fields).after});
+    commit(std::move(batch), {}, std::move(appended));
     return true;
 }
 
@@ -387,6 +389,11 @@ std::size_t Document::append(const std::string &block) {
 }
 
 std::size_t Document::appendBatch(const std::vector<std::string> &blocks) {
+    commit({}, {}, prepareAppend(blocks));
+    return nodes_.size() - 1;
+}
+
+Document::Batch Document::prepareAppend(const std::vector<std::string> &blocks) const {
     if (blocks.empty()) throw std::invalid_argument("Expected a node block");
     const auto nl = newline(text_);
     Batch batch;
@@ -401,8 +408,7 @@ std::size_t Document::appendBatch(const std::vector<std::string> &blocks) {
         batch.push_back({nodes_.size() + batch.size(), offset, {}, std::move(after)});
         offset += batch.back().after.size();
     }
-    commit(std::move(batch));
-    return nodes_.size() - 1;
+    return batch;
 }
 
 std::size_t Document::duplicate(std::size_t index) {
@@ -495,7 +501,6 @@ void Document::applyAppend(const Batch &batch, bool forward) {
 
 void Document::apply(const Batch &batch, bool forward) {
     if (batch.size() == 1) return applyOne(batch.front(), forward);
-    if (batch.front().before.empty()) return applyAppend(batch, forward);
 
     // Prepare the entire replacement before touching the document. Copy intervening
     // source bytes once rather than shifting the text and offsets per selected node.
@@ -570,20 +575,30 @@ void Document::applyGroups(const Batch &groups, bool forward) {
 void Document::applyChange(const Change &change, bool forward) {
     // Node offsets refer to the original header, so restore it first on undo.
     if (!forward && !change.groups.empty()) applyGroups(change.groups, false);
+    // Appended blocks use the original file length. Add them before changing
+    // references and remove them only after restoring the previous references.
+    if (forward && !change.appended.empty()) applyAppend(change.appended, true);
     if (!change.nodes.empty()) {
-        apply(change.nodes, forward);
+        try {
+            apply(change.nodes, forward);
+        } catch (...) {
+            if (forward && !change.appended.empty()) applyAppend(change.appended, false);
+            throw;
+        }
         const auto &first = change.nodes.front();
         // Inserting or erasing the first node also moves the end of the
         // preamble, including the final newline in a comments-only file.
         if (first.index == 0 && (first.before.empty() || first.after.empty()) &&
             (!forward || change.groups.empty())) readGroups();
     }
+    if (!forward && !change.appended.empty()) applyAppend(change.appended, false);
+    if (!change.appended.empty() && change.appended.front().index == 0) readGroups();
     if (forward && !change.groups.empty()) applyGroups(change.groups, true);
 }
 
-void Document::commit(Batch batch, Batch groups) {
+void Document::commit(Batch batch, Batch groups, Batch appended) {
     if (cursor_ == history_.capacity()) history_.reserve(cursor_ ? cursor_ * 2 : 1);
-    Change change{std::move(batch), std::move(groups)};
+    Change change{std::move(batch), std::move(groups), std::move(appended)};
     applyChange(change, true);
     history_.resize(cursor_);
     history_.push_back(std::move(change));
