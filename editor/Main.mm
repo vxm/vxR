@@ -1079,7 +1079,7 @@ NSString *symbol(const std::string &type) {
                                                 timeStyle:NSDateFormatterShortStyle];
         NSString *status=@"";
         if (![files fileExistsAtPath:ns((run.directory/"results.json").string())])
-            status=run.progress().recent?@"   ·   Rendering":@"   ·   Incomplete";
+            status=run.progress().active?@"   ·   Rendering":@"   ·   Incomplete";
         auto title=[NSString stringWithFormat:@"%@    %@    %.4g → %.4g    ·    %@%@",
             [[info[@"source"] lastPathComponent] stringByDeletingPathExtension],uhd?@"4K":@"Preview",
             [info[@"baseline"] doubleValue],[info[@"roughness"] doubleValue],date,status];

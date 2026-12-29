@@ -9,7 +9,7 @@ struct ABPixels;
 struct ABProgress {
     int leg=0, count=0;
     double percent=0;
-    bool recent=false;
+    bool active=false, exporting=false;
     NSString *label=nil;
 };
 

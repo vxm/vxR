@@ -1,5 +1,6 @@
 #import "ABTrial.h"
 #import <CommonCrypto/CommonDigest.h>
+#include <chrono>
 #include <iostream>
 
 using namespace studio;
@@ -136,6 +137,28 @@ void resolution(const ABTrial &preview) {
     check(high.progress().leg==3,"Missing local binding stage");
     writeFile(high.directory/"B.log","Render progress 99%\n");
     check(high.progress().leg==4 && high.progress().percent==99,"Failed to identify B");
+    auto agedLog=[](const fs::path &log,int seconds) {
+        writeFile(log,"Render progress 99.9%\nFinished render : elapsed time is 13.21 minutes\n");
+        fs::last_write_time(log,fs::file_time_type::clock::now()-std::chrono::seconds(seconds));
+    };
+    agedLog(high.directory/"B.log",60);
+    check(high.progress().exporting && high.progress().active,"Lost a legacy run during quiet 4K export");
+    agedLog(high.directory/"B.log",3600);
+    check(!high.progress().active,"Stale legacy export still active");
+    // Observe a real runner from its first render callback, then stop before launching vxR.
+    ABRunner *worker=[ABRunner new];
+    auto live=high;
+    live.directory.clear();
+    ABTrial *watch=&live;
+    __block bool followed=false;
+    auto observe=^(NSString *,BOOL) {
+        if (watch->directory.empty()) return;
+        agedLog(watch->directory/"A.log",3600);
+        followed=watch->progress().active;
+        [worker cancel];
+    };
+    reject([&]{ [worker run:live progress:observe]; },"Cancelled runner completed");
+    check(followed && !live.progress().active,"Lost a live runner or followed it after cancellation");
     reject([&]{ high.verifyResults(); },"Progress alone allowed an incomplete result");
     // Valid hashes alone must not let a folder of preview files pass as a 4K result.
     results(high);

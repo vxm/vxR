@@ -82,7 +82,7 @@ NSString *selectionName(const ABTrial &trial) {
                                  std::clamp(NSHeight(screen)-95.,636.,875.))];
     [w center];
     if (!trial.directory.empty()) {
-        if (!std::filesystem::exists(trial.directory/"results.json") && trial.progress().recent) {
+        if (!std::filesystem::exists(trial.directory/"results.json") && trial.progress().active) {
             _observing=YES;
             [self setBusy:YES];
             [self watchProgress];
@@ -330,14 +330,15 @@ NSString *selectionName(const ABTrial &trial) {
     [self tick];
 }
 - (void)tick {
+    // Check for publication after probing the lock. A process may finish between the two.
+    auto p=_trial.progress();
     if (_observing && [NSFileManager.defaultManager fileExistsAtPath:ns((_trial.directory/"results.json").string())]) {
         [_timer invalidate]; _timer=nil;
         _observing=NO;
         [self loadComparison];
         return;
     }
-    auto p=_trial.progress();
-    if (_observing && !p.recent) {
+    if (_observing && !p.active) {
         [_timer invalidate]; _timer=nil; _observing=NO;
         [self setBusy:NO]; [self issue:@"No recent progress. Reopen to check this run."];
         return;
@@ -346,7 +347,8 @@ NSString *selectionName(const ABTrial &trial) {
     _progress.doubleValue=((p.leg-1)*100+p.percent)/p.count;
     _imageTitle.stringValue=_observing?@"FOLLOWING RUN":@"RENDERING";
     if (_run.enabled || _observing)
-        [self message:[NSString stringWithFormat:@"%d / %d    %@    ·    %.1f%%",p.leg,p.count,p.label,p.percent]];
+        [self message:[NSString stringWithFormat:@"%d / %d    %@    ·    %@",p.leg,p.count,p.label,
+                       p.exporting?@"Exporting…":[NSString stringWithFormat:@"%.1f%%",p.percent]]];
     if (p.leg>1 && !_baselineRequested) [self showBaseline];
 }
 - (void)showBaseline {

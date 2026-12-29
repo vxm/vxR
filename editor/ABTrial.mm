@@ -3,13 +3,30 @@
 #include "ABPixels.h"
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
+#include <fcntl.h>
 #include <sstream>
+#include <unistd.h>
 
 using namespace studio;
 namespace fs=std::filesystem;
 
 namespace {
+// Hold an advisory lock through all legs, including quiet stretches during
+// denoising, export and hashing. Closing or crashing releases it automatically.
+struct RunLock {
+    int fd;
+    explicit RunLock(const fs::path &directory)
+        : fd(::open((directory/"runner.lock").c_str(),
+                    O_CREAT|O_EXCL|O_WRONLY|O_EXLOCK|O_NONBLOCK|O_CLOEXEC,0600)) {
+        if (fd<0) throw std::runtime_error("Cannot create trial runner lock.");
+    }
+    RunLock(const RunLock &)=delete;
+    RunLock &operator=(const RunLock &)=delete;
+    ~RunLock() { ::close(fd); }
+};
+
 NSString *digest(const fs::path &path) {
     if (!fs::is_regular_file(path)) throw std::runtime_error("Missing file — "+path.string());
     std::ifstream input(path,std::ios::binary);
@@ -192,6 +209,10 @@ void ABTrial::saveMarks(NSArray *points,const ABPixels *displayed) {
 ABProgress ABTrial::progress() const {
     ABProgress p;
     if (directory.empty()) return p;
+    int fd=::open((directory/"runner.lock").c_str(),O_RDONLY|O_SHLOCK|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+    const bool legacy=fd<0 && errno==ENOENT;
+    p.active=fd<0 && errno==EWOULDBLOCK;
+    if (fd>=0) ::close(fd);
     p.count=local?4:3;
     for (NSString *name in @[@"B",@"Binding",@"Repeat",@"A"]) {
         if (!local && [name isEqual:@"Binding"]) continue;
@@ -200,11 +221,11 @@ ABProgress ABTrial::progress() const {
         if (!attr) continue;
         p.leg=[name isEqual:@"A"]?1:[name isEqual:@"Repeat"]?2:[name isEqual:@"Binding"]?3:p.count;
         p.label=[name isEqual:@"Repeat"]?@"A/A repeat":[name isEqual:@"Binding"]?@"Binding control":name;
-        p.recent=attr.fileModificationDate.timeIntervalSinceNow > -30;
         std::ifstream in(file.fileSystemRepresentation,std::ios::binary);
         if (attr.fileSize>4096) in.seekg(-4096,std::ios::end);
         const std::string tag="Render progress ";
         for (std::string line; std::getline(in,line);) {
+            if (line.find("Finished render :")!=std::string::npos) p.exporting=true;
             const auto start=line.find(tag);
             if (start==std::string::npos) continue;
             double n;
@@ -212,6 +233,8 @@ ABProgress ABTrial::progress() const {
             if (std::istringstream(line.substr(start+tag.size()))>>n>>symbol && symbol=='%' && n>=0 && n<=100)
                 p.percent=n;
         }
+        // Pre-lock runners can be silent for over 30 seconds during UHD output.
+        if (legacy) p.active=attr.fileModificationDate.timeIntervalSinceNow > (p.exporting ? -180 : -30);
         break;
     }
     return p;
@@ -300,6 +323,7 @@ NSString *ABTrial::png(const char *leg) const {
     progress(@"Checking scene and asset fingerprints…",NO);
     trial.prepare();
     auto dir=trial.directory;
+    RunLock running(dir);
     auto times=[NSMutableDictionary dictionary];
     unsigned i=0;
     for (const std::string leg:{"A","Repeat","Binding","B"}) {
