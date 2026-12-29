@@ -1,0 +1,21 @@
+#pragma once
+#import <AppKit/AppKit.h>
+#include "Scene.h"
+
+@protocol ViewportDelegate <NSObject>
+- (void)pick:(NSInteger)node;
+- (void)moveSelection:(studio::Vec)shift;
+- (void)storeCamera:(const studio::Matrix &)pose;
+@end
+
+@interface Viewport : NSOpenGLView
+@property(nonatomic, weak) id<ViewportDelegate> editor;
+@property(nonatomic) NSInteger selected;
+@property(nonatomic) BOOL wireframe;
+@property(nonatomic, readonly) NSString *summary;
+- (void)load:(const studio::Document &)doc directory:(const std::filesystem::path &)dir reset:(BOOL)reset;
+- (void)frameSelection:(id)sender;
+- (void)cameraView:(id)sender;
+- (void)applyView:(id)sender;
+- (BOOL)snapshot:(NSString *)path;
+@end
