@@ -99,6 +99,18 @@ The viewport uses approximate materials and a directional key that rotates with 
 
 To see HDR illumination, bounce light and traced optics, build the main renderer at `build/vxR` using the [repository instructions](../README.md). The preview button runs a single-frame, single-settings scene at 640 × 360, 16 samples per pixel, seed 271828 and two workers. Each run writes a unique folder under `images/editor/` containing the scene snapshot, log, display PNG, float32 EXR and unfiltered float64 RGB NPY. **Reveal Files** opens that folder. Sun Court uses the local Kloofendal 8K EXR specified in its scene file. Sequence rendering stays in the main renderer.
 
+### Watch and stop a render
+
+Rebuild both `build/vxR` and Studio when updating. **Render Preview** (⌘R) opens a live panel. In the A/B workspace, **Live render** follows the current stage. Once A finishes, **Inspect A** lets you zoom, pan and measure the baseline while rendering continues. Switch back to **Live render** to watch the next stage. The upper bar tracks one image and the lower bar tracks the whole experiment.
+
+The renderer traces interleaved positions across the frame. The first view is coarse. Studio fills empty blocks from nearby samples for display. A 4K run uses a 960 × 540 thumbnail and averages finished pixels in linear light within each 4 × 4 block before display mapping. The preview refreshes about once a second. The final comparison uses the full-resolution PNGs and RGB64 masters.
+
+**Mean** and **Peak** report the average and maximum scene-linear luminance Y of the completed full-resolution pixels, before denoising or display mapping. The weights are (0.2126, 0.7152, 0.0722). Each finished pixel has its full sample budget. Unfinished pixels and display fill contribute nothing to the statistics. Use the values to judge exposure. A rare bright path can raise the peak late, and these numbers do not measure total emitted energy.
+
+Click **Stop Render** in the preview or **Stop** in A/B to end the active job. You can also select a running Studio trial in **Trials** and click **Stop** there, including for a replay launched by the current command-line runner. An attached viewer sends a request to that trial's owner. Closing an attached viewer leaves the job running. A stopped comparison stays **Incomplete**, cannot be applied and starts from A if you run it again. Prior completed trials remain available.
+
+For a standalone seeded still, `--live-view /path/to/new.vxlive` enables the same monitor output. Choose a fresh filename. This option is separate from checkpoints, queues, sequences and path diagnostics. The local snapshot contains an 8-bit display thumbnail and binary64 luminance statistics. A snapshot is never accepted as a completed render.
+
 ## A/B workspace
 
 ### Try Copper Court
@@ -133,7 +145,7 @@ A 9 × 9 preview patch becomes 54 × 54 at 4K. The marker at (276, 148) maps to 
 
 ### What runs and what is saved
 
-Studio runs one vxR process at a time with two workers, BVH acceleration, 16 samples per pixel and seed 271828. First it renders A twice. Local mode also renders a copied shader at A's original roughness. Both controls must match A's raw RGB64 pixels bit for bit before B renders. Shared mode skips the copy control. **Stop** cancels a run started in Studio. An incomplete trial cannot be applied. Times include startup, loading and export.
+Studio runs one vxR process at a time with two workers, BVH acceleration, 16 samples per pixel and seed 271828. First it renders A twice. Local mode also renders a copied shader at A's original roughness. Both controls must match A's raw RGB64 pixels bit for bit before B renders. Shared mode skips the copy control. Times include startup, loading and export.
 
 Each run has its own folder under `images/editor/ab/`. **Files** reveals the recipe. **File → Reopen Last A/B Trial** (⇧⌘B) recalls the last completed comparison you viewed. **Trials** lists recent runs, including command-line renders. Select a running trial to follow its progress. Closing an attached viewer leaves the external process running. Choose **Open Trial…** to browse for another `trial.json`. Opening a trial leaves the current scene in place. To apply a result, open the same source with the same edits as the pin. Asset files stay at their original locations.
 
@@ -142,6 +154,7 @@ Each run has its own folder under `images/editor/ab/`. **Files** reveals the rec
 | `trial.json`, `pinned.vx` | Original scene path, exact pinned text, selected names, prediction, roughness, scope, preview options and SHA-256 fingerprints of the pin, renderer and recognized assets |
 | `A.vx`, `Binding.vx` (local only), `B.vx` | Renderable snapshots with relative asset paths adjusted for the trial folder. Repeat reuses A. |
 | Per-render PNG, EXR, NPY and log | Display preview, float32 export, unfiltered binary64 master and renderer log |
+| `*.vxlive`, `runner.lock`, optional `stop.request` | Latest monitoring snapshot for each stage, runner activity lock and any cancellation request |
 | `results.json` | Completed output fingerprints and elapsed process times |
 | `marks.json` | Zero-based coordinates from the top left, dimensions, patch size, means clipped at frame edges, signed changes, full-image linear RGB RMSE and largest absolute channel change |
 
@@ -165,6 +178,7 @@ The first workspace varies base roughness. See the [Studio testing roadmap](../R
 
 ~~~sh
 ctest --test-dir editor/build --output-on-failure
+python3 -B tools/test_live_view.py build/vxR
 find scenes -name '*.vx' -print0 | xargs -0 editor/build/test_document
 editor/build/vxRStudio.app/Contents/MacOS/vxRStudio scenes/brutalist/court.vx --smoke editor/build/check.png
 ~~~

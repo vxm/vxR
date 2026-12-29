@@ -10,7 +10,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), transform gizmos, linked instances, saved groups and [replayable A/B roughness tests](editor/README.md#ab-workspace) | More test parameters, 4K comparisons, sweeps, blind trials and regression tests |
+| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), transform gizmos, linked instances, saved groups, [live render monitoring](editor/README.md#watch-and-stop-a-render) and [paired 4K roughness tests](editor/README.md#compare-at-4k) | More test parameters, sweeps, blind trials and regression tests |
 | Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
@@ -197,7 +197,7 @@ The [interruption test](tools/test_still_checkpoint.py) stops two workers, simul
 
 **The aim** is to make a scene double as a repeatable experiment. An artist should be able to ask “If I roughen these two statues, does the glint on the third one change?”, try it without disturbing the scene, and hand someone else the exact test. Keep the result, the evidence and the decision together, including the beautiful ideas that failed.
 
-**Available today.** [Studio's A/B workspace](editor/README.md#ab-workspace) pins a scene and varies base GGX roughness on a selection or a shared shader. Studio lists affected nodes, runs matched previews, checks both controls in local mode, saves marks and allows a tested edit to be applied in one undo step. Trials reopen in Studio and replay from the command line. The [Wrangler](#render-wrangler), [build benchmarks](tools/ab_bench.py), [layer comparisons](tools/compare_light_paths.py) and [path diagnostics](tools/compare_path_trace.py) remain separate tools.
+**Available today.** [Studio's A/B workspace](editor/README.md#ab-workspace) pins a scene and varies base GGX roughness on a selection or a shared shader. Studio lists affected nodes, runs matched previews or native 4K renders, checks both controls in local mode, saves marks and allows a tested edit to be applied in one undo step. Trials reopen in Studio and replay from the command line. The [Wrangler](#render-wrangler), [build benchmarks](tools/ab_bench.py), [layer comparisons](tools/compare_light_paths.py) and [path diagnostics](tools/compare_path_trace.py) remain separate tools.
 
 **Group control.** Two [Copper Court](editor/examples/Copper-Court.vx) scene files differed only by the two saved-group comments. At 512 × 288, eight samples per pixel, seed 271828 and two workers, their unfiltered RGB64 NPY files matched byte for byte.
 
@@ -215,11 +215,25 @@ The four sequential 640 × 360 previews used 16 samples per pixel, seed 271828 a
 
 The smoother copper preserved sharper reflections in the folds. The rougher variant spread the highlight and softened the faces. The measurements use unclipped linear RGB64 with Y weights (0.2126, 0.7152, 0.0722). Repeating the same seed checks reproducibility. The small cheek and sand differences still need independent seed pairs before we can attribute them to indirect illumination.
 
+### Copper Court at native 4K
+
+We promoted the same pin to 3840 × 2160. Only resolution changed in the render settings. A took 779.9 s, the repeat 829.7 s, the unchanged local copy 742.7 s and B 834.8 s. The four processes took 53.1 minutes in total, including loading and export. Both controls matched A byte for byte in RGB64, EXR and PNG. The 54 × 54 regions cover the same part of the image as the preview marks.
+
+| Patch center from top left | A mean Y | B mean Y | B − A |
+| --- | ---: | ---: | ---: |
+| Central statue highlight (1659, 891) | 1.817344 | 1.196823 | −0.620522 |
+| Original Venus cheek (2415, 663) | 0.128071 | 0.128341 | +0.000271 |
+| Shaded sand (1413, 1581) | 0.062353 | 0.061014 | −0.001339 |
+
+We inspected the same crops side by side at 100% and 200%. B softened the glints across the face and reduced the marked highlight by 34.1%. A kept clearer reflections in the drapery. Whole-frame mean linear Y rose from 0.101038 to 0.103047. The sand difference changed sign from the preview, so keep the indirect-light question open until we have independent seed pairs.
+
+**Live rendering.** A subsequent test used interleaved pixels for early whole-frame feedback in Render Preview and A/B. Both 640 × 360 RGB64 variants matched the original previews byte for byte. The viewer showed the full composition by 5.5% in a separate 4K run. We stopped that test through an attached viewer and verified it stayed incomplete. The live mean and peak use finished RGB64 pixels, before display mapping. The peak can rise long after the mean appears stable.
+
 ### Next workspace milestones
 
 - **Expand the recipe.** Add lens, lighting, material and integrator overrides, a readable parameter diff, build options and the display transform. Import older renders for read-only comparison and flag unknown settings.
-- **Extend the comparator.** Add synchronized pan, zoom, exposure, channel isolation, path layers and 4K review. Preserve a common scale for both sides.
-- **Spend samples deliberately.** Send paired runs to Wrangler with a shared two-worker default, a disk estimate and resumable jobs. Screen ideas at preview size, promote interesting pairs to matched 4K and request independent references where needed. Draw a region to set `--detail`, which adds samples there while rendering the full frame. Report actual regional sample counts, elapsed time and peak memory. A detail region can outsample the nominal reference.
+- **Extend the comparator.** Add linked exposure, channel isolation and path layers to the synchronized pan and zoom controls.
+- **Spend samples deliberately.** Send paired runs to Wrangler with a shared two-worker default, a disk estimate and resumable jobs. Request independent references where needed. Draw a region to set `--detail`, which adds samples there while rendering the full frame. Report actual regional sample counts, elapsed time and peak memory. A detail region can outsample the nominal reference.
 - **Keep a decision record.** Save synchronized crops, measurements, a short verdict and a replay command. Search by scene, group, renderer revision or unresolved question. Turn a confirmed failure into a small regression test. Keep an inconclusive result open.
 
 ### Decide what evidence would change our minds
