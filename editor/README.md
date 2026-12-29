@@ -99,6 +99,8 @@ The viewport uses approximate materials and a directional key that rotates with 
 
 To see HDR illumination, bounce light and traced optics, build the main renderer at `build/vxR` using the [repository instructions](../README.md). The preview button runs a single-frame, single-settings scene at 640 × 360, 16 samples per pixel, seed 271828 and two workers. Each run writes a unique folder under `images/editor/` containing the scene snapshot, log, display PNG, float32 EXR and unfiltered float64 RGB NPY. **Reveal Files** opens that folder. Sun Court uses the local Kloofendal 8K EXR specified in its scene file. Sequence rendering stays in the main renderer.
 
+The [Studio A/B testing roadmap](../ROADMAP.md#vxr-studio-and-ab-testing) describes planned side-by-side experiments, starting with the two linked statues in [Copper Court](examples/Copper-Court.vx). Today you can render each variant separately and inspect its files through **Reveal Files**.
+
 ## Tests
 
 ~~~sh

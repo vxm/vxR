@@ -10,6 +10,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
+| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), transform gizmos, linked instances, saved groups and single-frame previews | Repeatable A/B experiments, synchronized image inspection, parameter sweeps and regression tests |
 | Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
@@ -189,6 +190,57 @@ The [interruption test](tools/test_still_checkpoint.py) stops two workers, simul
 - Extend pixel recovery to a dolly frame. An interruption at 93.5% of Garden frame 0088 required restarting that frame. Current dolly checkpoints cover completed frames only.
 - Measure checkpoint overhead in an isolated run and compare a resumed 4K render byte for byte with an uninterrupted control. Test disk exhaustion and power loss separately from a stopped process. Keep recovery opt-in while measuring storage and overhead.
 - Track all external dependencies in ordinary queues too. Explore live changes to a shared CPU budget across simultaneous jobs and filtering. Compare raw output against a fixed worker count. Consider a memory limit as well as a worker limit. Concurrent jobs duplicate the scene and each film can grow during filtering.
+
+## vxR Studio and A/B testing
+
+**The aim** is to make a scene double as a repeatable experiment. An artist should be able to ask “If I roughen these two statues, does the glint on the third one change?”, try it without disturbing the scene, and hand someone else the exact test. Keep the result, the evidence and the decision together, including the beautiful ideas that failed.
+
+**Available today.** [Studio](editor/README.md) edits scenes, recalls named groups of meshes and instances, and renders one snapshot at a time through vxR. The OpenGL view approximates the scene. Solo affects only that view. The [Wrangler](#render-wrangler), [build benchmarks](tools/ab_bench.py), [layer comparisons](tools/compare_light_paths.py) and [path diagnostics](tools/compare_path_trace.py) run outside Studio. The work below is proposed.
+
+**A control we have run.** Two [Copper Court](editor/examples/Copper-Court.vx) scene files differed only by the two saved-group comments. At 512 × 288, eight samples per pixel, seed 271828 and two workers, their unfiltered RGB64 NPY files matched byte for byte. This checks that adding groups left that render unchanged. It gives us a first fixture for the proposed comparison tool.
+
+### First milestone — one question in Copper Court
+
+1. Open Copper Court, recall **Linked pair** and **Pin A** from the current edits. Mark a highlight on one linked Venus, the cheek of the original and a patch of sand. Write the prediction before running B.
+2. In B, change base copper roughness from 0.33 to 0.48. Show every affected node before applying the edit. The original and the instance prototype share the copper shader. Offer a local copy assigned to just the two placements. Keep all the other shader parameters, geometry, camera and HDRI fixed.
+3. Render A and B in full context with the existing preview budget of 640 × 360, 16 samples per pixel, seed 271828 and two workers. Start with an identical A/A repeat. Also test assigning the copied shader at 0.33 before changing it, so a material binding bug cannot masquerade as a roughness effect.
+4. Blink between the images at 1:1, drag a wipe across the glint and inspect the signed difference on all three patches. Check the original's material binding separately. It can receive different reflected light even when its own material is unchanged.
+5. Keep A, promote just the B edit as one undoable action, or save both for review. Reopen the experiment after restarting Studio and replay it from the command line. The source scene must survive a discarded trial byte for byte.
+
+**First acceptance test.** On the same build and fixed inputs, require identical raw RGB64 for A/A. Show a visible error if a result is missing. Show a valid zero difference for identical images. Reopen the saved trial, recover the exact two placements and verify that the original still uses its original shader. Deliberately edit the shared shader in a test copy and check that Studio warns about the third statue.
+
+### Build the workflow in stages
+
+- **Save the experiment.** Store a small recipe beside the scene with the question, frozen A, explicit B edits, group membership, regions and expected outcome. Record the executable hash, build options, scene and asset hashes including the HDRI and lens, resolved settings, seeds, workers and display transform. Keep large results in separate run folders. Flag drift before replay. Allow older renders to enter as read-only comparisons and mark unknown settings.
+- **Make differences legible.** Synchronize pan, zoom, exposure and channel selection. Offer an unclipped linear RGB64 NPY readout, a signed difference with a labeled scale and a separately labeled display view. Distinguish the float32 EXR, PNG, filtered copy and raw master. Flag wrong frames, mismatched sizes, non-finite values and suspiciously black inputs. Preserve genuinely black controls. Never normalize the two sides independently.
+- **Spend samples deliberately.** Send paired runs to Wrangler with a shared two-worker default, a disk estimate and resumable jobs. Screen ideas at preview size, promote interesting pairs to matched 4K and request independent references where needed. Draw a region to set `--detail`, which adds samples there while rendering the full frame. Report actual regional sample counts, elapsed time and peak memory. A detail region can outsample the nominal reference.
+- **Keep a decision record.** Save synchronized crops, measurements, a short verdict and a replay command. Search by scene, group, renderer revision or unresolved question. Turn a confirmed failure into a small regression test. Keep an inconclusive result open.
+
+### Decide what evidence would change our minds
+
+| Question | How to test it |
+| --- | --- |
+| Should the images be identical? | Toggle group comments, vary worker count or resume a stopped still. Compare seeded RGB64 bytes and relevant counters. Check sums of separated light paths with a stated rounding tolerance. |
+| Is a sampling change better? | Compare estimators of the same image at equal samples and separately at equal time. Use independent high-sample references. Report linear RMSE, signed bias, worst affected patches and uncertainty across independent seed pairs. Shared seeds can help diagnosis but paths may diverge. |
+| Is a build faster? | Warm up, alternate A/B and B/A on an otherwise idle machine and repeat. Separate loading, acceleration build, sampling and export. Require the corresponding image checks to pass. |
+| Is the change visible or desirable? | Randomize the sides. In an ABX trial, ask which image matches an unlabeled X. In a separate trial, ask for a preference with a tie option. Include identical pairs. A preferred look alone cannot validate a physical model. |
+| Is the optics model closer to reality? | Compare point spread, falloff and focus shift with held-out measurements at fixed framing and exposure. A different lens or material changes the target image. Distance from the old render cannot rank its physical accuracy. |
+
+### Experiments you can draw in the viewport
+
+- **Paint what to protect.** Circle the engraving to keep it readable, mark the raven to preserve its highlights and brush the background where softer focus would help. Sweep focus distance and iris diameter. Lay out a contact sheet of the tradeoffs with the same crops under every frame. The brush defines where to measure. It never changes the light.
+- **Ask which knob matters here.** Click a dark fold on Venus. Render small positive and negative changes to roughness, patina and dome yaw one at a time. Show each response as a signed image beside its parameter step. Repeat with fresh seeds and gray out effects buried in noise. Warn when a silhouette or shadow edge moves across the probe.
+- **Find the cheapest convincing image.** Scrub a strip of actual renders at increasing sample budgets, then hide the costs and choose the first version whose grain, glints and engraving hold up at delivery size. Reveal time, memory and error against a reference. Test the chosen budget again in motion, where a still can hide crawling highlights.
+
+### Renderer studies to automate
+
+- **Follow one glint.** Click the [engraved bunny's eye](#light-paths-and-the-engraved-bunny) and see which of the seven camera-side layers changed. Trace matching samples in a small rectangle and stop at the first differing bounce, primitive or sampling decision. Add throughput, probability density and MIS weights to the trace. Test the suspected cause by changing one input again. The layer alone cannot identify the responsible object.
+- **Measure where the sand lights the building.** Complete the [Sun Court](queues/brutalist.queue) comparison with neutral sand at zero indirect bounces. Cross gold and equal-luminance neutral sand with depths 0 and 10. Map `(gold10 − neutral10) − (gold0 − neutral0)` on the ribs, face and shaded stairs. This isolates how the color effect changes with bounce depth. It does not identify individual paths.
+- **Find the light that breaks a shader.** Sweep HDRI yaw over sand, amber and brushed copper. Rank angles by rare bright errors against a reference for each angle. Recheck the worst cases on fresh seeds and nearby unseen angles. Save the smallest repeatable example with a bookmark to the offending pixel.
+- **Build an optical bench.** Put a grid of pinholes behind the subject. Plot center and corner highlights, clipped pupils and energy loss while moving the stop. Change aperture and pixel filtering in separate trials to resolve the ambiguity in the [Garden comparison](#open-garden-validation). Carry the measured settings back into the hero shot.
+- **Separate shimmer from camera motion.** Cross locked camera and dolly with stable and changing sample sequences. Render frames 0086–0094 to score 0088–0092 with two neighbors on either side. Compare each frame to its own reference and play the residuals. [Frame differences](#garden-dolly-and-temporal-stability) include genuine motion and moving reflections. First-hit matching cannot follow a bunny seen through glass.
+- **Ask what survived the transfer.** Hold brass, a new carving and a new sky out of [weathering experiments](#embedding-experiments). Give a simple baseline and the learned model the same inputs. Reveal the material names only after judging the images. Report agreement with synthetic targets separately from evidence about real corrosion.
+- **Shrink a failure into a test scene.** On a copy, remove groups, simplify shaders and reduce the frame range one step at a time. Keep each simplification only if the original failure still reproduces at the marked region. Confirm it with fresh seeds when statistical, then export the minimal scene, dependency list and check alongside the original evidence.
 
 ## Garden dolly and temporal stability
 
