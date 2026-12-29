@@ -10,5 +10,6 @@
 @interface ABWorkspace : NSWindowController <NSWindowDelegate,NSTextFieldDelegate>
 - (instancetype)initWithTrial:(const studio::ABTrial &)trial editor:(id<ABWorkspaceDelegate>)editor;
 @property(nonatomic,readonly) BOOL running;
+@property(nonatomic,readonly) BOOL ownsRun;
 - (void)stop;
 @end

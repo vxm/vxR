@@ -53,16 +53,19 @@ NSString *selectionName(const ABTrial &trial) {
     ABTrial _trial;
     ABRunner *_runner;
     ABCanvas *_canvas;
-    NSButton *_run,*_apply,*_reveal,*_keep,*_open;
-    NSSegmentedControl *_scope,*_mode;
+    NSButton *_run,*_apply,*_reveal,*_keep,*_open,*_clear;
+    NSSegmentedControl *_scope,*_mode,*_resolution;
+    NSTextField *_zoom,*_budget,*_hints;
+    NSProgressIndicator *_progress;
+    NSTimer *_timer;
     NSTextField *_amount,*_prediction,*_status,*_readout,*_scopeLabel,*_warning,*_imageTitle,*_timings;
     NSScrollView *_users;
     NSSlider *_slider;
-    BOOL _complete;
+    BOOL _complete,_observing,_loading,_closed,_baselineRequested;
 }
 - (instancetype)initWithTrial:(const ABTrial &)trial editor:(id<ABWorkspaceDelegate>)editor {
     auto w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1064,636)
-        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     if (!(self=[super initWithWindow:w])) return nil;
     w.releasedWhenClosed=NO;
@@ -73,27 +76,44 @@ NSString *selectionName(const ABTrial &trial) {
     [self build];
     [self updateScope];
     [self setBusy:NO];
+    w.contentMinSize=NSMakeSize(1064,636);
+    const auto screen=NSScreen.mainScreen.visibleFrame;
+    [w setContentSize:NSMakeSize(std::clamp(NSWidth(screen)-70.,1064.,1400.),
+                                 std::clamp(NSHeight(screen)-95.,636.,875.))];
     [w center];
     if (!trial.directory.empty()) {
-        try {
-            trial.verifyResults();
-            [self finishComparison];
-        } catch (const std::exception &e) { [self issue:ns(e.what())]; }
+        if (!std::filesystem::exists(trial.directory/"results.json") && trial.progress().recent) {
+            _observing=YES;
+            [self setBusy:YES];
+            [self watchProgress];
+        } else [self loadComparison];
     }
     return self;
 }
 
 - (void)build {
     auto v=self.window.contentView;
+    const auto top=NSViewMinYMargin, right=NSViewMinXMargin, grow=NSViewWidthSizable;
     fill(v,0x1c2027);
     auto lhs=[[NSView alloc] initWithFrame:NSMakeRect(0,62,302,514)];
     fill(lhs,0x232933); [v addSubview:lhs];
-    text(v,@"A/B",NSMakeRect(20,592,55,30),22,true).textColor=ink(0x75dec4);
-    text(v,[NSString stringWithFormat:@"%@    /    %@",ns(_trial.source.stem().string()),selectionName(_trial)],
-        NSMakeRect(80,593,475,24),16,true);
-    text(v,@"640 × 360    ·    16 spp    ·    Seed 271828    ·    2 workers",
-        NSMakeRect(568,593,350,22),12).alignment=NSTextAlignmentRight;
+    auto logo=text(v,@"A/B",NSMakeRect(20,592,55,30),22,true);
+    logo.textColor=ink(0x75dec4); logo.autoresizingMask=top;
+    auto title=text(v,[NSString stringWithFormat:@"%@    /    %@",ns(_trial.source.stem().string()),selectionName(_trial)],
+        NSMakeRect(80,593,277,24),16,true);
+    title.autoresizingMask=top|grow; title.toolTip=title.stringValue;
+    _resolution=[NSSegmentedControl segmentedControlWithLabels:@[@"Preview",@"4K UHD"]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(resolution:)];
+    _resolution.frame=NSMakeRect(366,588,184,32);
+    _resolution.selectedSegment=_trial.uhd()?1:0;
+    _resolution.autoresizingMask=top|right;
+    _resolution.toolTip=@"Choose the next run's resolution. Existing results stay at their original size.";
+    [v addSubview:_resolution];
+    _budget=text(v,@"",NSMakeRect(553,593,365,22),12);
+    _budget.alignment=NSTextAlignmentRight;
+    _budget.autoresizingMask=top|right;
     _open=button(v,@"Open Trial…",NSMakeRect(936,588,110,32),_editor,@selector(openTrial:));
+    _open.autoresizingMask=top|right;
 
     auto shader=ns(_trial.scene.nodes()[_trial.material.shader].name);
     text(lhs,@"A     PINNED",NSMakeRect(20,473,200,20),11,true).textColor=ink(0x75dec4);
@@ -126,20 +146,47 @@ NSString *selectionName(const ABTrial &trial) {
     _warning.usesSingleLineMode=NO;
     _warning.lineBreakMode=NSLineBreakByWordWrapping;
 
-    _imageTitle=text(v,@"COMPARE",NSMakeRect(324,538,220,21),11,true);
-    _mode=[NSSegmentedControl segmentedControlWithLabels:@[@"Wipe",@"A",@"B",@"Signed Δ"]
+    lhs.autoresizingMask=NSViewHeightSizable;
+    for (NSView *control in lhs.subviews) control.autoresizingMask=top;
+    _users.autoresizingMask=NSViewHeightSizable;
+    _timings.autoresizingMask=_warning.autoresizingMask=NSViewMaxYMargin;
+
+    _imageTitle=text(v,@"COMPARE",NSMakeRect(324,538,130,21),11,true);
+    _imageTitle.autoresizingMask=top;
+    _mode=[NSSegmentedControl segmentedControlWithLabels:@[@"Wipe",@"A",@"B",@"Signed Δ",@"Pair"]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(changeMode:)];
-    _mode.frame=NSMakeRect(547,534,275,30); _mode.selectedSegment=0;
+    _mode.frame=NSMakeRect(456,534,257,30); _mode.selectedSegment=0;
+    _mode.autoresizingMask=top;
+    _mode.font=[NSFont systemFontOfSize:12];
+    [_mode setToolTip:@"View A and B side by side with one pan and zoom" forSegment:4];
     [v addSubview:_mode];
-    button(v,@"Clear marks",NSMakeRect(935,533,113,30),self,@selector(clearMarks:));
+    auto zoomButton=[&](NSString *title,CGFloat x,CGFloat width,SEL action,NSString *hint) {
+        auto b=button(v,title,NSMakeRect(x,533,width,30),self,action);
+        b.autoresizingMask=top|right;
+        b.toolTip=hint;
+        return b;
+    };
+    zoomButton(@"−",720,36,@selector(zoomOut:),@"Zoom out (−)");
+    _zoom=text(v,@"—",NSMakeRect(757,538,57,20),12,true);
+    _zoom.alignment=NSTextAlignmentCenter; _zoom.autoresizingMask=top|right;
+    zoomButton(@"+",815,36,@selector(zoomIn:),@"Zoom in (+)");
+    zoomButton(@"Fit",854,44,@selector(fit:),@"Fit the whole frame (0)");
+    zoomButton(@"1:1",899,47,@selector(actual:),@"One image pixel per view point (1)");
+    _clear=zoomButton(@"Clear marks",947,102,@selector(clearMarks:),@"Remove all measurement patches");
     _canvas=[[ABCanvas alloc] initWithFrame:NSMakeRect(324,114,720,414)];
+    _canvas.autoresizingMask=grow|NSViewHeightSizable;
+    _canvas.points=_trial.marks;
     [v addSubview:_canvas];
     _readout=text(v,@"",NSMakeRect(325,92,720,18),11);
+    _readout.autoresizingMask=grow;
     _readout.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
-    text(v,@"Drag to wipe     ·     Hold Space to blink     ·     Shift-click up to 3 patches     ·     ΔY is mean B − A over 9 × 9 pixels",
-        NSMakeRect(325,68,720,19),11);
+    _hints=text(v,@"",NSMakeRect(325,68,720,19),11);
+    _hints.autoresizingMask=grow;
+    [self updateBudget];
+    [self patchHint:_trial.uhd()];
     __weak ABWorkspace *weak=self;
     _canvas.readout=^(NSString *s){ [weak readout:s]; };
+    _canvas.zoomChanged=^(NSString *s){ [weak zoomLabel:s]; };
     _canvas.pointsChanged=^(NSArray *points){ [weak marks:points]; };
     _prediction=[NSTextField textFieldWithString:_trial.prediction];
     _prediction.placeholderString=@"What do you expect to change?";
@@ -150,10 +197,38 @@ NSString *selectionName(const ABTrial &trial) {
     _run.bezelColor=ink(0x227a67);
     _reveal=button(v,@"Files",NSMakeRect(425,22,62,33),self,@selector(reveal:));
     _status=text(v,@"Ready to render both controls and B.",NSMakeRect(496,27,363,22),12);
+    _status.autoresizingMask=grow;
+    _progress=[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(496,12,350,8)];
+    _progress.indeterminate=NO;
+    _progress.autoresizingMask=grow;
+    _progress.hidden=YES;
+    [v addSubview:_progress];
     _keep=button(v,@"Keep A",NSMakeRect(861,22,85,33),self,@selector(close));
     _keep.toolTip=@"Close without changing the editor. Completed results stay on disk.";
     _apply=button(v,@"Apply B",NSMakeRect(946,22,102,33),self,@selector(promote:));
+    _keep.autoresizingMask=_apply.autoresizingMask=right;
     _apply.toolTip=@"Apply the tested edit to the unchanged source in one undo step.";
+}
+- (void)zoomLabel:(NSString *)s { _zoom.stringValue=s; }
+- (void)fit:(id)sender { [_canvas fitImage]; [self.window makeFirstResponder:_canvas]; }
+- (void)actual:(id)sender { [_canvas actualPixels]; [self.window makeFirstResponder:_canvas]; }
+- (void)zoomIn:(id)sender { [_canvas zoomIn]; [self.window makeFirstResponder:_canvas]; }
+- (void)zoomOut:(id)sender { [_canvas zoomOut]; [self.window makeFirstResponder:_canvas]; }
+- (void)patchHint:(BOOL)uhd {
+    _hints.stringValue=[NSString stringWithFormat:@"Scroll or pinch to zoom   ·   ⌥ drag to pan   ·   Space to blink   ·   ⇧ click marks %@   ·   Click a reading to jump",
+                        uhd?@"54 × 54":@"9 × 9"];
+}
+- (void)updateBudget {
+    _budget.stringValue=[NSString stringWithFormat:@"%@    ·    16 spp    ·    Seed 271828    ·    2 workers",
+                         _resolution.selectedSegment==1?@"3840 × 2160":@"640 × 360"];
+}
+- (void)resolution:(id)sender {
+    [self updateBudget];
+    [self draftChanged];
+    if (!_complete) {
+        [self patchHint:_resolution.selectedSegment==1];
+        [self message:_resolution.selectedSegment==1?@"4K will start a separate run with the same seed.":@"Ready for a preview."];
+    }
 }
 - (void)readout:(NSString *)value { _readout.stringValue=value; _readout.toolTip=value; }
 - (void)message:(NSString *)message {
@@ -194,8 +269,8 @@ NSString *selectionName(const ABTrial &trial) {
 }
 - (void)clearMarks:(id)sender { _canvas.points=@[]; [self marks:@[]]; }
 - (void)marks:(NSArray *)points {
-    if (_runner) return; // The current marks are saved when the worker finishes.
-    try { _trial.saveMarks(points); }
+    if (!_complete && (!_baselineRequested || _loading)) return;
+    try { _trial.saveMarks(points,[_canvas comparison]); }
     catch (const std::exception &e) { [self issue:ns(e.what())]; }
 }
 - (void)changeMode:(id)sender {
@@ -205,12 +280,13 @@ NSString *selectionName(const ABTrial &trial) {
 - (void)draftChanged {
     if (!_complete) return;
     BOOL matches=NO;
-    try { matches=[self roughness]==_trial.roughness && (_scope.selectedSegment==0)==_trial.local; }
+    try { matches=[self roughness]==_trial.roughness && (_scope.selectedSegment==0)==_trial.local &&
+                 (_resolution.selectedSegment==1)==_trial.uhd(); }
     catch (const std::exception &) {}
     _apply.enabled=matches;
     if (matches) [self describeResult];
     else {
-        _imageTitle.stringValue=@"PREVIOUS RESULT";
+        _imageTitle.stringValue=_trial.uhd()?@"PREVIOUS 4K":@"PREVIOUS PREVIEW";
         [self message:@"Run again to compare these settings."];
     }
 }
@@ -232,29 +308,100 @@ NSString *selectionName(const ABTrial &trial) {
         [self draftChanged];
     } else if (_complete) [self message:@"The prediction will be saved with the next run."];
 }
-- (BOOL)running { return _runner!=nil; }
+- (BOOL)running { return _runner!=nil || _observing; }
+- (BOOL)ownsRun { return _runner!=nil; }
 - (void)setBusy:(BOOL)busy {
-    _run.title=busy?@"Stop":@"Run A/B";
-    _run.enabled=YES;
-    _amount.enabled=_slider.enabled=_scope.enabled=_open.enabled=_keep.enabled=_prediction.enabled=!busy;
-    _reveal.enabled=!busy && !_trial.directory.empty();
+    _run.title=_runner?@"Stop":_observing?@"Following":_loading?@"Loading…":@"Run A/B";
+    _run.enabled=!busy || _runner!=nil;
+    _amount.enabled=_slider.enabled=_scope.enabled=_prediction.enabled=_resolution.enabled=!busy;
+    _open.enabled=_keep.enabled=!_runner;
+    _reveal.enabled=!_runner && !_trial.directory.empty();
     _apply.enabled=_mode.enabled=!busy && _complete;
+    _clear.enabled=_complete || _baselineRequested;
+    _progress.hidden=!self.running;
 }
-- (void)finishComparison {
+- (void)watchProgress {
+    __weak ABWorkspace *weak=self;
+    [_timer invalidate];
+    _timer=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer * _Nonnull __unused timer){
+        [weak tick];
+    }];
+    [self tick];
+}
+- (void)tick {
+    if (_observing && [NSFileManager.defaultManager fileExistsAtPath:ns((_trial.directory/"results.json").string())]) {
+        [_timer invalidate]; _timer=nil;
+        _observing=NO;
+        [self loadComparison];
+        return;
+    }
+    auto p=_trial.progress();
+    if (_observing && !p.recent) {
+        [_timer invalidate]; _timer=nil; _observing=NO;
+        [self setBusy:NO]; [self issue:@"No recent progress. Reopen to check this run."];
+        return;
+    }
+    if (!p.leg) return;
+    _progress.doubleValue=((p.leg-1)*100+p.percent)/p.count;
+    _imageTitle.stringValue=_observing?@"FOLLOWING RUN":@"RENDERING";
+    if (_run.enabled || _observing)
+        [self message:[NSString stringWithFormat:@"%d / %d    %@    ·    %.1f%%",p.leg,p.count,p.label,p.percent]];
+    if (p.leg>1 && !_baselineRequested) [self showBaseline];
+}
+- (void)showBaseline {
+    _baselineRequested=YES;
+    NSString *path=_trial.png("A");
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSString *error=nil;
+        ABCanvasContent *content=nil;
+        @autoreleasepool { content=[ABCanvas prepareA:path b:path error:&error]; }
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (self->_closed || !self.running || ![path isEqual:self->_trial.png("A")]) return;
+            if (!content) { [self issue:error]; return; }
+            [self->_canvas present:content];
+            self->_clear.enabled=YES;
+        });
+    });
+}
+// Hashing four sets of UHD outputs and building the difference bitmap can take
+// several seconds. Keep the current view interactive while verifying them.
+- (void)loadComparison {
+    _loading=YES;
+    [self setBusy:YES];
+    [self message:@"Verifying files and decoding RGB64…"];
+    auto snapshot=std::make_shared<ABTrial>(_trial);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSString *error=nil;
+        ABCanvasContent *content=nil;
+        try {
+            snapshot->verifyResults();
+            @autoreleasepool {
+                content=[ABCanvas prepareA:snapshot->png("A") b:snapshot->png("B") error:&error];
+            }
+        } catch (const std::exception &e) { error=ns(e.what()); }
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (self->_closed) return;
+            self->_loading=NO;
+            [self setBusy:NO];
+            if (content) [self finishComparison:content];
+            else [self issue:error];
+        });
+    });
+}
+- (void)finishComparison:(ABCanvasContent *)content {
     try {
         auto t=_trial.times();
         if (t) _timings.stringValue=[NSString stringWithFormat:@"A   %.1f s          B   %.1f s",
                                       [t[@"A"] doubleValue],[t[@"B"] doubleValue]];
     } catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
-    NSString *error=nil;
-    if (![_canvas loadA:_trial.png("A") b:_trial.png("B") error:&error]) {
-        [self issue:error]; return;
-    }
-    _canvas.points=_trial.marks;
+    [_canvas present:content];
     _complete=YES;
     [self setBusy:NO];
     [self describeResult];
+    if (![_trial.marks isEqual:_canvas.points]) [self marks:_canvas.points];
     [self.window makeFirstResponder:_canvas];
+    [NSUserDefaults.standardUserDefaults setObject:ns((_trial.directory/"trial.json").string())
+                                           forKey:@"lastABTrial"];
 }
 - (void)describeResult {
     _imageTitle.stringValue=[NSString stringWithFormat:@"A   %@      /      B   %@",stringFromValue(_trial.material.roughness),stringFromValue(_trial.roughness)];
@@ -269,12 +416,16 @@ NSString *selectionName(const ABTrial &trial) {
         next->local=_scope.selectedSegment==0;
         next->prediction=_prediction.stringValue;
         next->marks=_canvas.points ?: @[];
+        next->setUHD(_resolution.selectedSegment==1);
         next->directory.clear();
     } catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
-    _complete=NO;
+    _complete=_baselineRequested=NO;
+    _progress.doubleValue=0;
+    [self patchHint:next->uhd()];
     _timings.stringValue=@"";
     _imageTitle.stringValue=@"RENDERING";
-    [_canvas clear]; _mode.selectedSegment=0; _canvas.mode=0;
+    [_canvas clear]; _canvas.points=next->marks;
+    _mode.selectedSegment=0; _canvas.mode=0;
     ABRunner *worker=[ABRunner new];
     _runner=worker;
     [self setBusy:YES];
@@ -282,35 +433,42 @@ NSString *selectionName(const ABTrial &trial) {
         NSString *failure=nil;
         try {
             [worker run:*next progress:^(NSString *status,BOOL ready) {
+                // The first callback precedes prepare(). Copy the path only after
+                // creation so the UI never reads a concurrently modified path.
+                auto active=next->directory.empty()?nullptr:std::make_shared<ABTrial>(*next);
                 dispatch_async(dispatch_get_main_queue(),^{
+                    if (self->_closed || worker!=self->_runner) return;
                     [self message:status];
-                    if (ready) {
-                        NSString *error=nil;
-                        if (![self->_canvas loadA:next->png("A") b:next->png("A") error:&error])
-                            [self issue:error];
+                    if (active && !self->_timer) {
+                        self->_trial=*active;
+                        self->_reveal.enabled=YES;
+                        [self watchProgress];
                     }
+                    if (ready && !self->_baselineRequested) [self showBaseline];
                 });
             }];
         } catch (const std::exception &e) { failure=ns(e.what()); }
         dispatch_async(dispatch_get_main_queue(),^{
             self->_runner=nil;
+            [self->_timer invalidate]; self->_timer=nil;
+            if (self->_closed) return;
             if (!next->directory.empty()) self->_trial=*next;
-            [self setBusy:NO];
-            // The user can mark A while the repeat, binding and B are rendering.
-            if (!next->directory.empty() && ![self->_canvas.points isEqual:next->marks]) {
-                try { self->_trial.saveMarks(self->_canvas.points ?: @[]); }
-                catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
-            }
+            else self->_canvas.points=self->_trial.marks;
             if (failure) {
                 self->_imageTitle.stringValue=@"INCOMPLETE";
+                [self setBusy:NO];
                 [self issue:failure];
                 return;
             }
-            [self finishComparison];
-            [NSUserDefaults.standardUserDefaults setObject:ns((next->directory/"trial.json").string())
-                                                     forKey:@"lastABTrial"];
+            [self loadComparison];
         });
     });
+}
+- (void)windowWillClose:(NSNotification *)note {
+    _closed=YES;
+    _observing=NO;
+    [_timer invalidate]; _timer=nil;
+    [_canvas clear];
 }
 - (void)stop { [_runner cancel]; }
 - (BOOL)windowShouldClose:(NSWindow *)sender {

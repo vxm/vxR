@@ -127,6 +127,16 @@ void resolution(const ABTrial &preview) {
     check([back.marks isEqual:@[@[@639,@359],@[@0,@0],@[@1,@1]]],"Wrong containing preview pixel");
 
     high.saveMarks(@[]); // A marker valid only in UHD must not mask a settings error.
+    writeFile(high.directory/"A.log",std::string(5000,'x')+"\nRender progress 27.3%\nRender progress 123%\n");
+    auto progress=high.progress();
+    check(progress.leg==1 && progress.count==4 && progress.percent==27.3,"4K worker progress");
+    writeFile(high.directory/"Repeat.log","Render progress 0.25%\n");
+    check(high.progress().leg==2 && high.progress().percent==.25,"Repeat progress failed");
+    writeFile(high.directory/"Binding.log","Render progress 8%\n");
+    check(high.progress().leg==3,"Missing local binding stage");
+    writeFile(high.directory/"B.log","Render progress 99%\n");
+    check(high.progress().leg==4 && high.progress().percent==99,"Failed to identify B");
+    reject([&]{ high.verifyResults(); },"Progress alone allowed an incomplete result");
     // Valid hashes alone must not let a folder of preview files pass as a 4K result.
     results(high);
     reject([&]{ high.verifyResults(); },"Accepted a preview-sized result for a 4K trial");
@@ -177,6 +187,10 @@ void run() {
     reject([&]{ replay.verifyResults(); }, "Accepted missing results");
     results(replay);
     replay.verifyResults();
+    auto btext=readFile(trial.directory/"B.vx");
+    writeFile(trial.directory/"B.vx",btext+"\n");
+    reject([&]{ replay.verifyResults(); },"An edited B was accepted by an already open workspace");
+    writeFile(trial.directory/"B.vx",btext);
     replay.saveMarks(replay.marks);
     auto stats=readRecord(trial.directory/"marks.json");
     // The first channel of B at (0,0) has a single nonzero high byte (0x3f).

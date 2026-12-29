@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <sstream>
 
 using namespace studio;
 namespace fs=std::filesystem;
@@ -166,7 +167,7 @@ void ABTrial::prepare() {
     saveMarks(marks);
 }
 
-void ABTrial::saveMarks(NSArray *points) {
+void ABTrial::saveMarks(NSArray *points,const ABPixels *displayed) {
     marks=checkedMarks(points,*this);
     if (directory.empty()) return;
     if (!fs::exists(directory/"results.json")) {
@@ -179,7 +180,41 @@ void ABTrial::saveMarks(NSArray *points) {
     for (const auto file:{"A.npy","B.npy"})
         if (![files isKindOfClass:NSDictionary.class] || ![files[ns(file)] isEqual:digest(directory/file)])
             throw std::runtime_error("A raw master changed. Markers were not saved.");
-    writeJSON(directory/"marks.json",measurements(checkPair(*this,"B",false),marks));
+    if (displayed) {
+        if (displayed->width!=size_t(width()) || displayed->height!=size_t(height()))
+            throw std::runtime_error("Displayed image size differs from the saved trial.");
+        writeJSON(directory/"marks.json",measurements(*displayed,marks));
+    } else writeJSON(directory/"marks.json",measurements(checkPair(*this,"B",false),marks));
+}
+
+// The renderer already logs progress. Read only the tail, including for a
+// trial launched on the command line. The log never authorizes a result.
+ABProgress ABTrial::progress() const {
+    ABProgress p;
+    if (directory.empty()) return p;
+    p.count=local?4:3;
+    for (NSString *name in @[@"B",@"Binding",@"Repeat",@"A"]) {
+        if (!local && [name isEqual:@"Binding"]) continue;
+        NSString *file=ns((directory/(str(name)+".log")).string());
+        auto attr=[NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
+        if (!attr) continue;
+        p.leg=[name isEqual:@"A"]?1:[name isEqual:@"Repeat"]?2:[name isEqual:@"Binding"]?3:p.count;
+        p.label=[name isEqual:@"Repeat"]?@"A/A repeat":[name isEqual:@"Binding"]?@"Binding control":name;
+        p.recent=attr.fileModificationDate.timeIntervalSinceNow > -30;
+        std::ifstream in(file.fileSystemRepresentation,std::ios::binary);
+        if (attr.fileSize>4096) in.seekg(-4096,std::ios::end);
+        const std::string tag="Render progress ";
+        for (std::string line; std::getline(in,line);) {
+            const auto start=line.find(tag);
+            if (start==std::string::npos) continue;
+            double n;
+            char symbol;
+            if (std::istringstream(line.substr(start+tag.size()))>>n>>symbol && symbol=='%' && n>=0 && n<=100)
+                p.percent=n;
+        }
+        break;
+    }
+    return p;
 }
 
 ABTrial ABTrial::open(const fs::path &recipe) {
@@ -214,18 +249,25 @@ ABTrial ABTrial::open(const fs::path &recipe) {
     t.marks=checkedMarks(markers[@"points"],t);
     if (![names(t) isEqual:info[@"targets"]] || ![info[@"baseline"] isEqual:@(t.material.roughness)])
         throw std::runtime_error("Saved targets or base roughness changed.");
-    auto check=[&](const char *file,const Document &scene) {
-        if (readFile(dir/file)!=copyInDirectory(scene,t.source.parent_path(),dir))
+    t.verifySnapshots();
+    return t;
+}
+
+void ABTrial::verifySnapshots() const {
+    if (readFile(directory/"pinned.vx")!=scene.serialize())
+        throw std::runtime_error("The pinned scene changed during this trial.");
+    auto check=[&](const char *file,const Document &doc) {
+        if (readFile(directory/file)!=copyInDirectory(doc,source.parent_path(),directory))
             throw std::runtime_error(std::string(file)+" does not match the saved recipe.");
     };
-    check("A.vx",t.scene);
-    check("B.vx",t.variant(t.roughness));
-    if (t.local) check("Binding.vx",t.variant(t.material.roughness));
-    return t;
+    check("A.vx",scene);
+    check("B.vx",variant(roughness));
+    if (local) check("Binding.vx",variant(material.roughness));
 }
 
 void ABTrial::verifyResults() const {
     if (!fs::exists(directory/"results.json")) throw std::runtime_error("Incomplete run. Render again to compare.");
+    verifySnapshots();
     if (![readJSON(directory/"results.json")[@"files"] isEqual:outputs(*this)])
         throw std::runtime_error("A saved result has changed. Render again to compare.");
     checkPair(*this,"Repeat",true);
@@ -262,6 +304,7 @@ NSString *ABTrial::png(const char *leg) const {
     unsigned i=0;
     for (const std::string leg:{"A","Repeat","Binding","B"}) {
         if (leg=="Binding" && !trial.local) continue;
+        trial.verifySnapshots();
         NSString *title=leg=="Repeat"?@"A/A repeat":leg=="Binding"?@"Local shader control":ns(leg);
         ++i;
         progress([NSString stringWithFormat:@"%u / %d    Rendering %@…",i,trial.local?4:3,title],i==2);
@@ -289,10 +332,20 @@ NSString *ABTrial::png(const char *leg) const {
         }
         times[ns(leg)]=@(NSProcessInfo.processInfo.systemUptime-start);
         if (task.terminationStatus!=0) throw std::runtime_error("Render failed. See "+leg+".log.");
-        if (leg=="B") writeJSON(dir/"marks.json",measurements(checkPair(trial,leg,false),trial.marks));
+        if (leg=="B") {
+            auto pair=checkPair(trial,leg,false);
+            // Use the latest markers, including those placed while A was visible.
+            auto points=checkedMarks(readJSON(dir/"marks.json")[@"points"],trial);
+            writeJSON(dir/"marks.json",measurements(pair,points));
+        }
         else if (leg!="A") checkPair(trial,leg,true);
     }
     trial.verifyInputs();
-    writeJSON(dir/"results.json",@{@"files":outputs(trial),@"processSeconds":times});
+    auto files=outputs(trial);
+    trial.verifySnapshots();
+    @synchronized(self) {
+        if (_cancelled) throw std::runtime_error("Trial stopped.");
+        writeJSON(dir/"results.json",@{@"files":files,@"processSeconds":times});
+    }
 }
 @end

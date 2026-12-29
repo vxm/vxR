@@ -965,12 +965,20 @@ NSString *symbol(const std::string &type) {
     auto choice=[a runModal];
     return choice==NSAlertThirdButtonReturn || (choice==NSAlertFirstButtonReturn && [self save]);
 }
-- (BOOL)windowShouldClose:(NSWindow *)window { return [self mayClose]; }
+- (BOOL)mayExit {
+    if (_workspace.ownsRun) {
+        [_workspace showWindow:nil];
+        alert(@"An A/B render is in progress. Wait for it to finish or click Stop in the workspace before quitting.");
+        return NO;
+    }
+    return [self mayClose];
+}
+- (BOOL)windowShouldClose:(NSWindow *)window { return [self mayExit]; }
 - (void)windowWillClose:(NSNotification *)note {
     if (note.object==_window) { _closed=true; [_workspace stop]; [_workspace close]; [_resultPanel close]; }
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
-    if (!_closed && ![self mayClose]) return NSTerminateCancel;
+    if (!_closed && ![self mayExit]) return NSTerminateCancel;
     [_workspace stop];
     return NSTerminateNow;
 }
@@ -1005,7 +1013,7 @@ NSString *symbol(const std::string &type) {
     if ([self mayClose]) [self openPath:ns((root()/"editor/examples/Copper-Court.vx").string())];
 }
 - (BOOL)trialAvailable {
-    if (_workspace.running) { [_workspace showWindow:nil]; return NO; }
+    if (_workspace.ownsRun) { [_workspace showWindow:nil]; return NO; }
     if (_task) { alert(@"Finish or stop Render Preview first."); return NO; }
     return [_window makeFirstResponder:_viewport];
 }
@@ -1052,6 +1060,7 @@ NSString *symbol(const std::string &type) {
         if (_path!=trial.source || _doc.serialize()!=trial.scene.serialize())
             throw std::runtime_error("Open the unchanged pinned scene or pin a fresh A. The editor has not been changed.");
         trial.verifyInputs();
+        trial.verifySnapshots();
         if (applyRoughness(_doc,trial.material.targets,trial.roughness,trial.local)) {
             [self sync:NO];
             _feedback.stringValue=@"Applied B   ·   Undo to restore A";

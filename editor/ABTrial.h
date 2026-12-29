@@ -4,6 +4,14 @@
 #include <memory>
 
 namespace studio {
+struct ABPixels;
+
+struct ABProgress {
+    int leg=0, count=0;
+    double percent=0;
+    bool recent=false;
+    NSString *label=nil;
+};
 
 // The pin has no connection to the editor's live undo stack.
 struct ABTrial {
@@ -22,8 +30,10 @@ struct ABTrial {
     bool uhd() const { return uhd_; }
     int width() const { return uhd_ ? 3840 : 640; }
     int height() const { return uhd_ ? 2160 : 360; }
-    void saveMarks(NSArray *points);
+    void saveMarks(NSArray *points,const ABPixels *displayed=nullptr);
+    ABProgress progress() const;
     void verifyInputs() const;
+    void verifySnapshots() const;
     void prepare();
     void verifyResults() const;
     NSDictionary *times() const;
