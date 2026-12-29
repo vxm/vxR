@@ -60,6 +60,8 @@ bool movable(const Node &node);
 // Append a placement and, for a standalone mesh, an invisible prototype if needed.
 // The caller selects the returned placement index. Undo removes both in one step.
 std::size_t addInstance(Document &doc, std::size_t selected);
+void validatePreview(const Document &);
+std::vector<std::filesystem::path> sceneAssets(const Document &, const std::filesystem::path &directory);
 std::string copyInDirectory(const Document &, const std::filesystem::path &from,
                             const std::filesystem::path &to);
 } // namespace studio

@@ -113,6 +113,12 @@ type = "vxShader"
         copy.nodes()[0].get("roughnessMap")==copy.nodes()[0].get("albedoMap") &&
         copy.serialize().find("# reference \"cast.ppm\"")!=std::string::npos,"Path rebasing");
     auto rebased=Document::parse(copyInDirectory(doc,dir,root/"editor"));
+    validatePreview(doc);
+    check(sceneAssets(doc,dir)==sceneAssets(rebased,root/"editor"),"Snapshot dependencies changed");
+    check(sceneAssets(copy,root/"editor")==std::vector<fs::path>{dir/"cast.ppm"},"Duplicate texture input");
+    bool rejected=false;
+    try { validatePreview(copy); } catch (const std::runtime_error &) { rejected=true; }
+    check(rejected,"Preview without settings");
     auto other=items(rebased,root/"editor");
     for (size_t i=0;i<scene.size();++i)
         check(other.at(i).key==scene[i].key,"Asset changed on save");

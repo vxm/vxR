@@ -1,4 +1,5 @@
 #import "Viewport.h"
+#import "StudioIO.h"
 #import "SavedGroupsView.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
@@ -14,9 +15,6 @@
 using namespace studio;
 namespace fs=std::filesystem;
 namespace {
-NSString *ns(const std::string &s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
-std::string str(NSString *s) { return s.UTF8String ?: ""; }
-fs::path root() { return fs::path(STUDIO_ROOT).lexically_normal(); }
 NSString *coordinateString(double x) {
     char buffer[64];
     auto result=std::to_chars(buffer,buffer+sizeof(buffer),x);
@@ -47,18 +45,6 @@ NSButton *button(NSView *parent,NSString *title,NSRect frame,id target,SEL actio
 }
 void alert(NSString *message) {
     auto a=[NSAlert new]; a.messageText=@"vxR Studio"; a.informativeText=message; [a runModal];
-}
-void writeFile(const fs::path &path,const std::string &bytes) {
-    NSError *error=nil;
-    if (![[NSData dataWithBytes:bytes.data() length:bytes.size()] writeToFile:ns(path.string())
-            options:NSDataWritingAtomic error:&error])
-        throw std::runtime_error(str(error.localizedDescription));
-}
-std::string readFile(const fs::path &path) {
-    if (!fs::is_regular_file(path)) throw std::runtime_error("Expected a scene file at "+path.string());
-    std::ifstream f(path,std::ios::binary);
-    if (!f) throw std::runtime_error("Cannot open "+path.string());
-    return {std::istreambuf_iterator<char>(f),{}};
 }
 NSString *symbol(const std::string &type) {
     if (type=="vxCamera") return @"camera";
@@ -1034,13 +1020,7 @@ NSString *symbol(const std::string &type) {
     try {
         const auto renderer=root()/"build/vxR";
         if (!fs::is_regular_file(renderer)) throw std::runtime_error("Build the vxR renderer at build/vxR first.");
-        int settings=0;
-        for (const auto &node:_doc.nodes()) if (node.active()) {
-            if (node.type=="vxRenderSettings") ++settings;
-            if (node.type=="vxClock" && (number(node,"end",1)-number(node,"start")!=1 || !node.get("dolly").empty()))
-                throw std::runtime_error("Render Preview supports single-frame scenes. Use vxR for sequences.");
-        }
-        if (settings!=1) throw std::runtime_error("Render Preview needs one active render settings node.");
+        validatePreview(_doc);
         auto dir=root()/"images/editor"/str(NSUUID.UUID.UUIDString);
         fs::create_directories(dir);
         const auto path=dir/"preview.vx";
@@ -1052,8 +1032,7 @@ NSString *symbol(const std::string &type) {
         NSTask *task=[NSTask new];
         task.executableURL=[NSURL fileURLWithPath:ns(renderer.string())];
         task.currentDirectoryURL=[NSURL fileURLWithPath:ns(root().string())];
-        task.arguments=@[@"-r",@"-scene",ns(path.string()),@"--threads",@"2",@"--accel",@"bvh",
-            @"--res",@"640x360",@"--samples",@"16",@"--seed",@"271828",@"--quiet",@"--out",output];
+        task.arguments=previewArguments(path,output);
         task.standardOutput=handle; task.standardError=handle;
         task.terminationHandler=^(NSTask *finished){
             dispatch_async(dispatch_get_main_queue(),^{

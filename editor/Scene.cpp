@@ -302,16 +302,42 @@ std::vector<Item> items(const Document &doc, const fs::path &dir) {
     return result;
 }
 
-std::string copyInDirectory(const Document &doc, const fs::path &from, const fs::path &to) {
-    if (from==to) return doc.serialize();
+void validatePreview(const Document &doc) {
+    int settings=0;
+    for (const auto &node:doc.nodes()) if (node.active()) {
+        if (node.type=="vxRenderSettings") ++settings;
+        if (node.type=="vxClock" && (number(node,"end",1)-number(node,"start")!=1 || !node.get("dolly").empty()))
+            throw std::runtime_error("Studio previews support single-frame scenes. Use vxR for sequences.");
+    }
+    if (settings!=1) throw std::runtime_error("A preview needs one active render settings node.");
+}
+
+static bool assetKey(const std::string &key) {
     static const std::unordered_set<std::string> assets={
         "filePath","imagePath","albedoMap","roughnessMap","lensFile","densityFile"
     };
+    return assets.count(key);
+}
+
+std::vector<fs::path> sceneAssets(const Document &doc, const fs::path &directory) {
+    std::vector<fs::path> paths;
+    for (const auto &node:doc.nodes()) if (node.active())
+        for (const auto &field:node.fields) if (assetKey(field.key)) {
+            const auto value=unquote(field.value);
+            if (!value.empty()) paths.push_back((directory/value).lexically_normal());
+        }
+    std::sort(paths.begin(),paths.end());
+    paths.erase(std::unique(paths.begin(),paths.end()),paths.end());
+    return paths;
+}
+
+std::string copyInDirectory(const Document &doc, const fs::path &from, const fs::path &to) {
+    if (from==to) return doc.serialize();
     std::string result;
     const auto text=doc.serialize();
     size_t cursor=0;
     for (size_t i=0; i<doc.nodes().size(); ++i) for (const auto &field:doc.nodes()[i].fields) {
-        if (!assets.count(field.key)) continue;
+        if (!assetKey(field.key)) continue;
         const auto path=fs::path(unquote(field.value));
         if (path.empty() || path.is_absolute()) continue;
         const auto relative=(from/path).lexically_normal().lexically_relative(to);
