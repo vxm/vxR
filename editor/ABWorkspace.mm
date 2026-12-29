@@ -369,6 +369,7 @@ NSString *selectionName(const ABTrial &trial) {
     [self monitor:nil];
 }
 - (void)pause:(id)sender {
+    if (!_pause.enabled) return;
     try {
         if (_runner) [_runner pause];
         else if (_observing) _trial.requestPause();
@@ -562,6 +563,7 @@ NSString *selectionName(const ABTrial &trial) {
             self->_runner=nil;
             [self->_timer invalidate]; self->_timer=nil;
             if (self->_closed) return;
+            [self->_editor renderDidEnd:failure==nil];
             if (!next->directory.empty()) self->_trial=*next;
             else self->_canvas.points=self->_trial.marks;
             if (failure && next->progress().active) {

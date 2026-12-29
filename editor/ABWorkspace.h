@@ -4,6 +4,7 @@
 
 @protocol ABWorkspaceDelegate
 - (BOOL)trialAvailable;
+- (void)renderDidEnd:(BOOL)saved;
 - (BOOL)promoteTrial:(const studio::ABTrial &)trial;
 - (void)openTrial:(id)sender;
 - (void)trialMenu:(NSButton *)sender;
@@ -13,5 +14,6 @@
 - (instancetype)initWithTrial:(const studio::ABTrial &)trial editor:(id<ABWorkspaceDelegate>)editor;
 @property(nonatomic,readonly) BOOL running;
 @property(nonatomic,readonly) BOOL ownsRun;
+- (void)pause:(id)sender;
 - (void)stop;
 @end

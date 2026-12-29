@@ -135,7 +135,7 @@ NSString *symbol(const std::string &type) {
     LiveRenderView *_livePreview;
     NSButton *_stopPreview,*_revealPreview,*_pausePreview;
     NSTimer *_previewTimer;
-    BOOL _stopping,_pausing;
+    BOOL _stopping,_pausing,_quitWhenSaved;
     NSString *_previewPath,*_pausedFolder;
     Document _doc;
     fs::path _path;
@@ -1019,17 +1019,31 @@ NSString *symbol(const std::string &type) {
     return choice==NSAlertThirdButtonReturn || (choice==NSAlertFirstButtonReturn && [self save]);
 }
 - (BOOL)mayExit {
-    if (_task) {
-        [_resultPanel orderFront:nil];
-        alert(@"A preview is running. Click Pause to save progress, or Stop Render to end the preview before quitting.");
-        return NO;
-    }
-    if (_workspace.ownsRun) {
-        [_workspace showWindow:nil];
-        alert(@"Click Pause in A/B to save progress or Stop to end the trial before quitting.");
+    if (_quitWhenSaved) return NO;
+    if (_task || _workspace.ownsRun) {
+        if (_task) [_resultPanel makeKeyAndOrderFront:nil];
+        else [_workspace showWindow:nil];
+        auto a=[NSAlert new];
+        a.messageText=@"Pause the render before quitting?";
+        a.informativeText=_task?@"Recover this preview from File → Resume Paused Preview.":
+            @"Recover this comparison from File → Paused A/B Trials. Completed stages will be kept.";
+        [a addButtonWithTitle:@"Keep Rendering"];
+        [a addButtonWithTitle:@"Pause and Quit"];
+        if ([a runModal]!=NSAlertSecondButtonReturn) return NO;
+        if (!_task && !_workspace.ownsRun) return [self mayClose];
+        // Cancel this termination request while the renderer releases its
+        // files. Retry only after publication and still ask about scene edits.
+        _quitWhenSaved=YES;
+        if (_task) [self togglePreviewPause:nil];
+        else [_workspace pause:nil];
         return NO;
     }
     return [self mayClose];
+}
+- (void)renderDidEnd:(BOOL)saved {
+    if (!_quitWhenSaved) return;
+    _quitWhenSaved=NO;
+    if (saved) dispatch_async(dispatch_get_main_queue(),^{ [NSApp terminate:nil]; });
 }
 - (BOOL)windowShouldClose:(NSWindow *)window { return [self mayExit]; }
 - (void)windowWillClose:(NSNotification *)note {
@@ -1363,6 +1377,7 @@ NSString *symbol(const std::string &type) {
                     parked=[record writeToFile:marker atomically:YES];
                 }
                 [lease closeFile];
+                [self renderDidEnd:saved || parked];
                 self->_pauseItem.hidden=YES;
                 self->_pausedFolder=parked?folder:nil;
                 self->_pausePreview.hidden=!parked;

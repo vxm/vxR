@@ -107,9 +107,21 @@ The renderer traces interleaved positions across the frame. The first view is co
 
 **Mean** and **Peak** report the average and maximum scene-linear luminance Y of the completed full-resolution pixels, before denoising or display mapping. The weights are (0.2126, 0.7152, 0.0722). Each finished pixel has its full sample budget. Unfinished pixels and display fill contribute nothing to the statistics. Use the values to judge exposure. A rare bright path can raise the peak late, and these numbers do not measure total emitted energy.
 
-Click **Stop Render** in the preview or **Stop** in A/B to end the active job. You can also select a running Studio trial in **Trials** and click **Stop** there, including for a replay launched by the current command-line runner. An attached viewer sends a request to that trial's owner. Closing an attached viewer leaves the job running. A stopped comparison stays **Incomplete**, cannot be applied and starts from A if you run it again. Prior completed trials remain available.
+### Pause and resume
 
-For a standalone seeded still, `--live-view /path/to/new.vxlive` enables the same monitor output. Choose a fresh filename. This option is separate from checkpoints, queues, sequences and path diagnostics. The local snapshot contains an 8-bit display thumbnail and binary64 luminance statistics. A snapshot is never accepted as a completed render.
+1. Click **Pause** in Render Preview or the A/B workspace. Wait for **Paused** and the **Resume** button. In A/B the message reads **Saved. Safe to quit and resume later.** You can now close Studio or restart the Mac.
+2. With the window still open, click **Resume**. After reopening Studio, choose **File → Paused A/B Trials**, select the scene and stage, then click **Resume**. For a standalone preview, select its entry in **File → Resume Paused Preview** to resume immediately.
+3. Keep the same checkout, renderer executable, assets and saved trial folder. Studio uses the frozen scene, including any unsaved edits it captured. Save your editable document separately if you want those edits back in the viewport.
+
+You can also press **⌘Q → Pause and Quit** while Studio is rendering. Studio waits for the save, then checks for unsaved edits. **Keep Rendering** cancels the quit request.
+
+**Stop Render** in the preview and **Stop** in A/B discard the active checkpoint. A stopped comparison stays **Incomplete** and starts from A if run again. Older stopped jobs and monitoring thumbnails alone have no resume point. **Trials** can also follow an active command-line comparison and send Pause or Stop to its owner. Closing an attached viewer leaves the job running.
+
+The renderer releases its workers after pausing. It resumes from complete groups of pixels, including the binary64 film and any denoising guides. The last thumbnail may lag the saved pixel count. A group interrupted mid-write can be retraced. If you pause during export, filtering and export can run again. This workflow requires an explicit pause before quitting. Forced quits and power loss can leave incomplete trials.
+
+A/B validates the saved recipe, snapshot files, renderer, recognized assets, checkpoint and completed outputs before continuing. It skips verified stages, keeps the original sampling and resolution, and adds the resumed process time to the stage total. Time spent paused is excluded. Allow about 754 MB of temporary checkpoint space for one active or paused Copper Court 4K stage, in addition to its outputs. Other scenes can differ. Studio retires the checkpoint after a successful stage.
+
+For a standalone seeded still, combine `--live-view /path/to/new.vxlive` with `--checkpoint /path/to/frame.vxcheck`. Repeat the command with the same checkpoint and a fresh live-view path. A live-view checkpoint uses an interleaved layout. Keep live view enabled for every attempt. The separate monitoring file holds an 8-bit display thumbnail and binary64 luminance statistics.
 
 ## A/B workspace
 
@@ -155,6 +167,7 @@ Each run has its own folder under `images/editor/ab/`. **Files** reveals the rec
 | `A.vx`, `Binding.vx` (local only), `B.vx` | Renderable snapshots with relative asset paths adjusted for the trial folder. Repeat reuses A. |
 | Per-render PNG, EXR, NPY and log | Display preview, float32 export, unfiltered binary64 master and renderer log |
 | `*.vxlive`, `runner.lock`, optional `stop.request` | Latest monitoring snapshot for each stage, runner activity lock and any cancellation request |
+| `*.vxcheck`, `paused.json`, optional `pause.request` | Full-precision progress for the active stage, saved stage and completed file fingerprints, and an attached viewer's pause request |
 | `results.json` | Completed output fingerprints and elapsed process times |
 | `marks.json` | Zero-based coordinates from the top left, dimensions, patch size, means clipped at frame edges, signed changes, full-image linear RGB RMSE and largest absolute channel change |
 
@@ -162,7 +175,13 @@ Patch luminance uses weights (0.2126, 0.7152, 0.0722). Pixel and patch measureme
 
 ### Replay a trial
 
-Run this from the repository root, replacing the example path with the path revealed by **Files**.
+To **continue a paused trial in its original folder**, use Studio or the following command. The saved trial already specifies the resolution.
+
+~~~sh
+editor/build/vxRStudio.app/Contents/MacOS/vxRStudio --resume-ab /path/to/trial.json
+~~~
+
+To **repeat the experiment from A in a new folder**, run this from the repository root using the path revealed by **Files**.
 
 ~~~sh
 editor/build/vxRStudio.app/Contents/MacOS/vxRStudio --replay-ab /path/to/trial.json
@@ -179,6 +198,7 @@ The first workspace varies base roughness. See the [Studio testing roadmap](../R
 ~~~sh
 ctest --test-dir editor/build --output-on-failure
 python3 -B tools/test_live_view.py build/vxR
+python3 -B tools/test_live_checkpoint.py build/vxR
 find scenes -name '*.vx' -print0 | xargs -0 editor/build/test_document
 editor/build/vxRStudio.app/Contents/MacOS/vxRStudio scenes/brutalist/court.vx --smoke editor/build/check.png
 ~~~
