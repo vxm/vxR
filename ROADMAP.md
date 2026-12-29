@@ -10,7 +10,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), transform gizmos, linked instances, saved groups, [live render monitoring](editor/README.md#watch-and-stop-a-render) and [paired 4K roughness tests](editor/README.md#compare-at-4k) | More test parameters, sweeps, blind trials and regression tests |
+| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), transform gizmos, linked instances, saved groups, [live render monitoring](editor/README.md#watch-and-stop-a-render), [pause and resume](editor/README.md#pause-and-resume) and [paired 4K roughness tests](editor/README.md#compare-at-4k) | More test parameters, sweeps, blind trials and regression tests |
 | Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
@@ -190,7 +190,7 @@ The [interruption test](tools/test_still_checkpoint.py) stops two workers, simul
 **Remaining recovery work**
 
 - Extend pixel recovery to a dolly frame. An interruption at 93.5% of Garden frame 0088 required restarting that frame. Current dolly checkpoints cover completed frames only.
-- Measure checkpoint overhead in an isolated run and compare a resumed 4K render byte for byte with an uninterrupted control. Test disk exhaustion and power loss separately from a stopped process. Keep recovery opt-in while measuring storage and overhead.
+- Measure checkpoint overhead in an isolated run. Repeat the 4K byte comparison with a conventional queue still and separated paths. Test disk exhaustion and power loss separately from an explicit pause. Keep queue recovery opt-in while measuring storage and overhead.
 - Track all external dependencies in ordinary queues too. Explore live changes to a shared CPU budget across simultaneous jobs and filtering. Compare raw output against a fixed worker count. Consider a memory limit as well as a worker limit. Concurrent jobs duplicate the scene and each film can grow during filtering.
 
 ## vxR Studio and A/B testing
@@ -229,11 +229,17 @@ We inspected the same crops side by side at 100% and 200%. B softened the glints
 
 **Live rendering.** A subsequent test used interleaved pixels for early whole-frame feedback in Render Preview and A/B. Both 640 × 360 RGB64 variants matched the original previews byte for byte. The viewer showed the full composition by 5.5% in a separate 4K run. We stopped that test through an attached viewer and verified it stayed incomplete. The live mean and peak use finished RGB64 pixels, before display mapping. The peak can rise long after the mean appears stable.
 
+**Pause and resume.** Studio now checkpoints interleaved stills for Render Preview and A/B. [Pause and Quit](editor/README.md#pause-and-resume) waits for the current stage to save before exiting. On resume, Studio verifies the pinned inputs, completed stages and active checkpoint. The [renderer interruption test](tools/test_live_checkpoint.py) checks a process restart, a changed seed, an incompatible checkpoint layout and re-export. The [trial tests](editor/test_abtrial.mm) cover changed inputs and controls, locking, repeated pause and stop during verification.
+
+**Copper Court recovery test.** We ran the 3840 × 2160 linked pair at 16 samples per pixel with seed 271828 and two workers. Quitting and reopening Studio twice during A restored 1,223,224 and then 4,912,200 pixels. Pause and Quit preserved the finished A, its elapsed time, all three measurement patches and 653,040 pixels of the A/A repeat. A final restart restored 505,320 pixels of B after validating all nine files from the previous stages.
+
+All twelve output files across A, repeat, shader binding control and B matched the uninterrupted run byte for byte, including the raw RGB64 NPYs, EXRs and PNGs. The independent 640 × 360 preview also matched after restoring 52,600 pixels. This tests explicit application restarts. A forced exit or loss of power can still leave incomplete work.
+
 ### Next workspace milestones
 
 - **Expand the recipe.** Add lens, lighting, material and integrator overrides, a readable parameter diff, build options and the display transform. Import older renders for read-only comparison and flag unknown settings.
 - **Extend the comparator.** Add linked exposure, channel isolation and path layers to the synchronized pan and zoom controls.
-- **Spend samples deliberately.** Send paired runs to Wrangler with a shared two-worker default, a disk estimate and resumable jobs. Request independent references where needed. Draw a region to set `--detail`, which adds samples there while rendering the full frame. Report actual regional sample counts, elapsed time and peak memory. A detail region can outsample the nominal reference.
+- **Spend samples deliberately.** Connect Studio's resumable paired runs to Wrangler with a shared two-worker default and a disk estimate. Request independent references where needed. Draw a region to set `--detail`, which adds samples there while rendering the full frame. Report actual regional sample counts, elapsed time and peak memory. A detail region can outsample the nominal reference.
 - **Keep a decision record.** Save synchronized crops, measurements, a short verdict and a replay command. Search by scene, group, renderer revision or unresolved question. Turn a confirmed failure into a small regression test. Keep an inconclusive result open.
 
 ### Decide what evidence would change our minds
