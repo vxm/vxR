@@ -1,5 +1,6 @@
 #import "Viewport.h"
 #import "StudioIO.h"
+#import "ABWorkspace.h"
 #import "SavedGroupsView.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
@@ -75,7 +76,7 @@ NSString *symbol(const std::string &type) {
 @end
 
 @interface Studio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSTableViewDataSource,NSTableViewDelegate,
-                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,SavedGroupsDelegate>
+                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,SavedGroupsDelegate,ABWorkspaceDelegate>
 @property(nonatomic,copy) NSString *initialPath;
 @property(nonatomic,copy) NSString *smoke;
 @end
@@ -90,6 +91,7 @@ NSString *symbol(const std::string &type) {
     NSTextField *_info, *_count, *_title, *_feedback;
     NSButton *_undo, *_redo, *_render, *_solo;
     NSTask *_task;
+    ABWorkspace *_workspace;
     std::vector<size_t> _rows;
     NSInteger _selection;
     NSIndexSet *_group;
@@ -121,6 +123,11 @@ NSString *symbol(const std::string &type) {
     [file addItemWithTitle:@"Save" action:@selector(saveAction:) keyEquivalent:@"s"].target=self;
     [file addItemWithTitle:@"Save a Copy…" action:@selector(saveCopy:) keyEquivalent:@"S"].target=self;
     [file addItemWithTitle:@"Render Preview" action:@selector(render:) keyEquivalent:@"r"].target=self;
+    [file addItem:[NSMenuItem separatorItem]];
+    [file addItemWithTitle:@"Open Copper Court" action:@selector(openCourt:) keyEquivalent:@""].target=self;
+    [file addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@"b"].target=self;
+    [file addItemWithTitle:@"Open A/B Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
+    [file addItemWithTitle:@"Reopen Last A/B Trial" action:@selector(lastTrial:) keyEquivalent:@"B"].target=self;
     auto edit=group(@"Edit");
     [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"].target=self;
     [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"].target=self;
@@ -160,8 +167,11 @@ NSString *symbol(const std::string &type) {
     button(header,@"Save a Copy…",NSMakeRect(273,10,114,32),self,@selector(saveCopy:));
     _undo=button(header,@"Undo",NSMakeRect(402,10,64,32),self,@selector(undo:));
     _redo=button(header,@"Redo",NSMakeRect(465,10,64,32),self,@selector(redo:));
-    _feedback=label(header,@"",NSMakeRect(545,16,w-708,20),12);
+    _feedback=label(header,@"",NSMakeRect(545,16,w-825,20),12);
     _feedback.autoresizingMask=NSViewWidthSizable;
+    auto ab=button(header,@"A/B   ·   Pin A",NSMakeRect(w-269,9,111,34),self,@selector(pinA:));
+    ab.autoresizingMask=trailing;
+    ab.toolTip=@"Compare roughness on the selected geometry or group (⌘B)";
     _render=button(header,@"Render Preview",NSMakeRect(w-155,9,141,34),self,@selector(render:));
     _render.bezelColor=rgb(0x227a67); _render.autoresizingMask=trailing;
 
@@ -794,6 +804,8 @@ NSString *symbol(const std::string &type) {
     [self changeHistory:YES];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action==@selector(lastTrial:))
+        return [NSUserDefaults.standardUserDefaults stringForKey:@"lastABTrial"]!=nil;
     if (item.action==@selector(newGroup:)) return [self canSaveGroup];
     if (item.action==@selector(duplicate:) || item.action==@selector(remove:)) return [self hasSelection] && !_group;
     if (item.action==@selector(newInstance:)) {
@@ -955,10 +967,12 @@ NSString *symbol(const std::string &type) {
 }
 - (BOOL)windowShouldClose:(NSWindow *)window { return [self mayClose]; }
 - (void)windowWillClose:(NSNotification *)note {
-    if (note.object==_window) { _closed=true; [_resultPanel close]; }
+    if (note.object==_window) { _closed=true; [_workspace stop]; [_workspace close]; [_resultPanel close]; }
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
-    return _closed || [self mayClose] ? NSTerminateNow : NSTerminateCancel;
+    if (!_closed && ![self mayClose]) return NSTerminateCancel;
+    [_workspace stop];
+    return NSTerminateNow;
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
 - (void)openScene:(id)sender {
@@ -985,6 +999,66 @@ NSString *symbol(const std::string &type) {
         [self selectNodes:selected primary:primary updateList:YES];
         _feedback.stringValue=@"Editing the saved copy";
     } catch(const std::exception &e) { alert(ns(e.what())); }
+}
+
+- (void)openCourt:(id)sender {
+    if ([self mayClose]) [self openPath:ns((root()/"editor/examples/Copper-Court.vx").string())];
+}
+- (BOOL)trialAvailable {
+    if (_workspace.running) { [_workspace showWindow:nil]; return NO; }
+    if (_task) { alert(@"Finish or stop Render Preview first."); return NO; }
+    return [_window makeFirstResponder:_viewport];
+}
+- (void)presentTrial:(const ABTrial &)trial {
+    auto next=[[ABWorkspace alloc] initWithTrial:trial editor:self];
+    [_workspace close];
+    _workspace=next;
+    [_workspace showWindow:nil];
+}
+- (void)pinA:(id)sender {
+    if (![self trialAvailable]) return;
+    try {
+        auto selected=[self selectionIndexes];
+        std::vector<size_t> targets;
+        for (auto i=selected.firstIndex;i!=NSNotFound;i=[selected indexGreaterThanIndex:i])
+            targets.push_back(i);
+        [self presentTrial:ABTrial::pin(_doc,_path,targets)];
+    } catch (const std::exception &e) { alert(ns(e.what())); }
+}
+- (void)reviewTrial:(NSString *)path {
+    try {
+        auto trial=ABTrial::open(str(path));
+        if (_path==trial.source && _doc.serialize()==trial.scene.serialize()) {
+            auto indices=[NSMutableIndexSet indexSet];
+            for (auto i:trial.material.targets) [indices addIndex:i];
+            [self selectNodes:indices primary:indices.lastIndex updateList:YES];
+        }
+        [self presentTrial:trial];
+    } catch (const std::exception &e) { alert(ns(e.what())); }
+}
+- (void)lastTrial:(id)sender {
+    if ([self trialAvailable]) [self reviewTrial:[NSUserDefaults.standardUserDefaults stringForKey:@"lastABTrial"]];
+}
+- (void)openTrial:(id)sender {
+    if (![self trialAvailable]) return;
+    auto panel=[NSOpenPanel openPanel];
+    panel.allowedFileTypes=@[@"json"]; panel.message=@"Choose a saved trial.json";
+    panel.directoryURL=[NSURL fileURLWithPath:ns((root()/"images/editor/ab").string())];
+    if ([panel runModal]==NSModalResponseOK) [self reviewTrial:panel.URL.path];
+}
+- (BOOL)promoteTrial:(const ABTrial &)trial {
+    if (![_window makeFirstResponder:_viewport]) return NO;
+    try {
+        if (_path!=trial.source || _doc.serialize()!=trial.scene.serialize())
+            throw std::runtime_error("Open the unchanged pinned scene or pin a fresh A. The editor has not been changed.");
+        trial.verifyInputs();
+        if (applyRoughness(_doc,trial.material.targets,trial.roughness,trial.local)) {
+            [self sync:NO];
+            _feedback.stringValue=@"Applied B   ·   Undo to restore A";
+        }
+        [_window makeKeyAndOrderFront:nil];
+        return YES;
+    } catch (const std::exception &e) { alert(ns(e.what())); return NO; }
 }
 
 - (void)reveal:(id)sender {
@@ -1015,6 +1089,7 @@ NSString *symbol(const std::string &type) {
     [_resultPanel orderFront:nil];
 }
 - (void)render:(id)sender {
+    if (_workspace.running) { [_workspace showWindow:nil]; return; }
     if (![_window makeFirstResponder:_viewport]) return;
     if (_task) { if (_task.running) [_task terminate]; return; }
     try {
@@ -1076,6 +1151,25 @@ NSString *symbol(const std::string &type) {
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
+        if (argc>1 && !strcmp(argv[1],"--replay-ab")) {
+            try {
+                if (argc!=3) throw std::runtime_error("Usage: vxRStudio --replay-ab /path/to/trial.json");
+                auto trial=ABTrial::open(fs::absolute(argv[2]).lexically_normal());
+                const auto previous=trial.directory;
+                if (fs::exists(previous/"results.json")) trial.verifyResults();
+                [[ABRunner new] run:trial progress:^(NSString *status,BOOL){
+                    std::cerr<<str(status)<<'\n';
+                }];
+                std::cout<<trial.directory.string()<<'\n';
+                if (fs::exists(previous/"results.json")) {
+                    for (const auto name:{"A.npy","B.npy"})
+                        if (readFile(previous/name)!=readFile(trial.directory/name))
+                            throw std::runtime_error(std::string("Replay differs from saved ")+name);
+                    std::cout<<"A and B match the saved RGB64 masters byte for byte.\n";
+                }
+                return 0;
+            } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }
+        }
         NSApplication *app=NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         __attribute__((objc_precise_lifetime)) Studio *studio=[Studio new];

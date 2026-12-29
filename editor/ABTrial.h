@@ -1,0 +1,35 @@
+#pragma once
+#import "StudioIO.h"
+#include "ABMaterial.h"
+#include <memory>
+
+namespace studio {
+
+// The pin has no connection to the editor's live undo stack.
+struct ABTrial {
+    Document scene;
+    std::filesystem::path source, directory;
+    ABMaterial material{};
+    double roughness=0;
+    bool local=true;
+    NSString *prediction=@"";
+    NSArray *marks=@[];
+    NSDictionary *inputs=nil;
+
+    static ABTrial pin(const Document &,const std::filesystem::path &,const std::vector<size_t> &);
+    static ABTrial open(const std::filesystem::path &recipe);
+    void saveMarks(NSArray *points);
+    void verifyInputs() const;
+    void prepare();
+    void verifyResults() const;
+    NSString *png(const char *leg) const;
+    Document variant(double value) const;
+};
+}
+
+// run:progress: blocks its calling thread. Both the UI worker and headless replay
+// use the same ordered legs, controls and validation.
+@interface ABRunner : NSObject
+- (void)run:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
+- (void)cancel;
+@end

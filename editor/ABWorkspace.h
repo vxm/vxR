@@ -1,0 +1,14 @@
+#pragma once
+#import <AppKit/AppKit.h>
+#import "ABTrial.h"
+
+@protocol ABWorkspaceDelegate
+- (BOOL)promoteTrial:(const studio::ABTrial &)trial;
+- (void)openTrial:(id)sender;
+@end
+
+@interface ABWorkspace : NSWindowController <NSWindowDelegate,NSTextFieldDelegate>
+- (instancetype)initWithTrial:(const studio::ABTrial &)trial editor:(id<ABWorkspaceDelegate>)editor;
+@property(nonatomic,readonly) BOOL running;
+- (void)stop;
+@end
