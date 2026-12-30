@@ -175,3 +175,11 @@ endif()
 # Compares two images for the A/B benchmarks, see tools/ab_bench.py.
 add_executable(vxr_imgdiff tools/vxr_imgdiff.cpp)
 target_include_directories(vxr_imgdiff PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
+
+# Opt-in transport tests. No application entry point, image tests or renders.
+set(QUARTZ_TEST_SOURCES ${VXR_SOURCES})
+list(FILTER QUARTZ_TEST_SOURCES EXCLUDE REGEX "(main|UnitTest)\\.cpp$")
+add_executable(vxr_quartz_test EXCLUDE_FROM_ALL tools/test_quartz.cpp ${QUARTZ_TEST_SOURCES})
+foreach(prop INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_OPTIONS LINK_LIBRARIES)
+    set_property(TARGET vxr_quartz_test PROPERTY ${prop} "$<TARGET_PROPERTY:vxR,${prop}>")
+endforeach()

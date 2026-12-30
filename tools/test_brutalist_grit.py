@@ -8,6 +8,32 @@ import brutalist_grit as grit
 
 
 class GritTests(unittest.TestCase):
+    def test_quartz_pair(self):
+        # A/B comparisons must preserve all placements, lights and unrelated materials.
+        def placement(text):
+            return re.sub(r'    (?:color|subsurfaceBed) = [^\n]*\n', '', text)
+
+        a, b = [(grit.OUT / name).read_text().split('\nnode\n')
+                for name in ('fallen-grit.vx', 'fallen-quartz.vx')]
+        self.assertEqual(len(a), len(b))
+        counts = {"sand drifts": 0, "venus deposits": 0}
+        for opaque, crystal in zip(a, b):
+            if 'name = "milkyQuartz"' in opaque:
+                self.assertNotIn('subsurfaceMeanFreePath', opaque)
+                self.assertIn('subsurfaceMeanFreePath = 0.0024', crystal)
+                self.assertIn('roughBoundary = 1', crystal)
+                continue
+            if 'shader = "milkyQuartz"' in opaque and 'type = "vxInstance"' in opaque:
+                bed = "venus deposits" if 'name = "grain' in opaque else "sand drifts"
+                self.assertIn(f'subsurfaceBed = "{bed}"', crystal)
+                counts[bed] += 1
+                color = re.search(r'color = (\d+) (\d+) (\d+)', crystal)
+                self.assertTrue(all(240 <= int(c) < 256 for c in color.groups()))
+                self.assertEqual(placement(opaque), placement(crystal))
+            else:
+                self.assertEqual(opaque, crystal)
+        self.assertEqual(counts, {"sand drifts": 321, "venus deposits": 1493})
+
     def test_diagonals(self):
         # Short AD, short BC and a tie (AD). Probe both halves of the cell.
         u, v = np.array([.75, .25]), np.array([.5, .5])

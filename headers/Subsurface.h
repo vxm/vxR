@@ -104,7 +104,9 @@ inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &m
 {
 	for (unsigned step = 0; ; ++step)
 	{
-		PathRng::setWalk(step);
+		// Entry already used walk index zero for the initial facet or
+		// diffuse direction. Do not replay those draws for the first flight.
+		PathRng::setWalk(step + 1);
 		if (vxCompute::PathTrace::enabled())
 			vxCompute::PathTrace::sss(step, false);
 		// Keep even highly reflective, optically thick walks finite in expectation.

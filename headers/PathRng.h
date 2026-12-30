@@ -7,7 +7,7 @@ namespace vxCore
 
 /// Path-addressed random numbers. Off by default: MathUtils keeps the
 /// sequential mt19937 stream. When enabled, each draw is a hash of
-/// (seed, pixel, sample, bounce, branch, dimension), so a different
+/// (seed, pixel, sample, bounce, branch, walk, dimension), so a different
 /// branch does not shift later draws. Thread count does not enter the key.
 class PathRng
 {

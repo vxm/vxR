@@ -177,13 +177,22 @@ def separate(points, radii):
         yield i
 
 
+def finishes(translucent):
+    gravel = node("gravel", "Shader", brdf="ggx", ior=1.52, roughness=.56,
+                  multipleScattering=1, roughnessVariation=.21, roughnessScale=.19,
+                  albedoVariation=.28, albedoScale=.21, bumpStrength=.085, bumpScale=.078)
+    # World metres for extinction, local coordinates for the cloudy inclusions.
+    # A single mean free path makes thin edges clearer than thick cores.
+    body = (dict(subsurfaceMeanFreePath=.0024, subsurfaceAnisotropy=.35,
+                 subsurfaceDensityVariation=.38, subsurfaceAbsorptionVariation=.18,
+                 subsurfaceScale=.28, subsurfaceSeed=407, roughBoundary=1, subsurfaceGuides=1)
+            if translucent else dict(albedoVariation=.19, albedoScale=.25))
+    return gravel + node("milkyQuartz", "Shader", brdf="ggx", ior=1.54, roughness=.23,
+                         multipleScattering=1, roughnessVariation=.15, roughnessScale=.34,
+                         **body, bumpStrength=.017, bumpScale=.054)
+
+
 def sources(shapes):
-    yield node("gravel", "Shader", brdf="ggx", ior=1.52, roughness=.56,
-               multipleScattering=1, roughnessVariation=.21, roughnessScale=.19,
-               albedoVariation=.28, albedoScale=.21, bumpStrength=.085, bumpScale=.078)
-    yield node("milkyQuartz", "Shader", brdf="ggx", ior=1.54, roughness=.23,
-               multipleScattering=1, roughnessVariation=.15, roughnessScale=.34,
-               albedoVariation=.19, albedoScale=.25, bumpStrength=.017, bumpScale=.054)
     for i, (points, faces, crystal) in enumerate(shapes):
         path = OUT / f"grit-{i}.ply"
         with path.open("w") as f:
@@ -224,11 +233,20 @@ def scatter(points, shapes, rng, ground=None):
             y = seat(offsets, x, z, ground, rng.uniform(.31, .74))
         transform[3,:3] = x, y, z
         tint = (189, 164, 129) if crystal else palette[rng.integers(len(palette))]
-        color = tuple(np.rint(np.array(tint)*rng.uniform(.76, 1.13)).astype(int))
+        tone = rng.uniform(.76, 1.13)
+        color = tuple(np.rint(np.array(tint)*tone).astype(int))
         matrix = " ".join(f"{v:.15g}" for v in transform.ravel())
         name = "grain" if rim else "stone"
-        yield node(f"{name}{count}", "Instance", source=f"clast{prototype}",
-                   shader="milkyQuartz" if crystal else "gravel", color=color, transform=matrix)
+        attrs = dict(source=f"clast{prototype}", shader="milkyQuartz" if crystal else "gravel",
+                     color=color, transform=matrix)
+        control = node(f"{name}{count}", "Instance", **attrs)
+        if crystal:
+            # RGB/256 now means survival per collision. Keep the same random
+            # variate for a small, warm impurity tint without moving any chips.
+            loss = (1.13-tone)/.37
+            attrs["color"] = tuple(round(c-k*loss) for c, k in zip((254,253,251), (3,5,9)))
+            attrs["subsurfaceBed"] = "venus deposits" if rim else "sand drifts"
+        yield control, node(f"{name}{count}", "Instance", **attrs) if crystal else control
         count += 1
     print("Rim" if rim else "Floor", count-crystals, "stones,", crystals, "quartz chips")
 
@@ -248,11 +266,14 @@ def main():
     floor = candidates(floor_rng, ground, x, z, top)
     support = grain_support(vertices, faces, x, z)
     rim = loose_grains(support, sand > top, wind, ground, rim_rng)
-    with (OUT / "fallen-grit.vx").open("w") as f:
-        f.write(base + mesh)
-        f.writelines(sources(shapes))
-        f.writelines(scatter(floor, shapes, floor_rng, ground))
-        f.writelines(scatter(rim, shapes, rim_rng))
+    prototypes_text = "".join(sources(shapes))
+    with (OUT / "fallen-grit.vx").open("w") as opaque, (OUT / "fallen-quartz.vx").open("w") as crystal:
+        opaque.write(base + mesh + finishes(False) + prototypes_text)
+        crystal.write(base + mesh + finishes(True) + prototypes_text)
+        for placements in (scatter(floor, shapes, floor_rng, ground), scatter(rim, shapes, rim_rng)):
+            for control, variant in placements:
+                opaque.write(control)
+                crystal.write(variant)
 
 
 if __name__ == "__main__":

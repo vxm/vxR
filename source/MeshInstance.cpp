@@ -1,8 +1,10 @@
 #include "MeshInstance.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace vxCore
 {
@@ -52,6 +54,35 @@ void MeshInstance::updateBoundingBox()
 		m_bb->extend(p);
 	}
 	m_bb->close();
+}
+
+void MeshInstance::addSubsurfaceBed(std::shared_ptr<const TriangleMesh> bed)
+{
+	if (!bed || bed->glassAbsorption() || !bed->triangleCount())
+		throw std::invalid_argument("Expected a nonempty opaque subsurface bed");
+	m_subsurfaceBeds.push_back(std::move(bed));
+}
+
+bool MeshInstance::subsurfaceExposed(const v3s &point) const
+{
+	// Match placement against the actual triangulated upper envelope. A
+	// probe from below would miss the back of an open, one-sided sand bed.
+	for (const auto &bed : m_subsurfaceBeds)
+	{
+		const auto &box = bed->bounds();
+		if (point.y() > box.maxY() || point.x() < box.minX() || point.x() > box.maxX() ||
+			point.z() < box.minZ() || point.z() > box.maxZ())
+			continue;
+		const scalar start = box.maxY() + std::max(1e-8, std::abs(box.maxY()) *
+			128 * std::numeric_limits<scalar>::epsilon());
+		const Ray down({point.x(), start, point.z()}, v3s::constMinusY, VisionType::kInterior);
+		Collision contact;
+		// The reference grid starts traversal at the first cell of the mesh.
+		contact.setPosition({point.x(), box.maxY(), point.z()});
+		if (bed->throwRay(down, contact) && contact.position().y() >= point.y())
+			return false;
+	}
+	return true;
 }
 
 v3s MeshInstance::localVector(const v3s &v) const

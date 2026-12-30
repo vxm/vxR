@@ -1093,6 +1093,8 @@ void Scene::buildGeometries(unsigned workers)
 	m_meshLights = {};
 	std::unordered_map<std::string, vxTriangleMeshHandle> prototypes;
 	auto material = [&](const vxNodeHandle &node, const std::shared_ptr<Visible> &object) {
+		if (node->attribute("subsurfaceBed") && node->type() != "vxInstance")
+			throw std::invalid_argument(node->name() + ": subsurfaceBed belongs on vxInstance");
 		if (const auto *color = node->attribute("color"))
 		{
 			if (color->valueType != ValueType::kVector3d)
@@ -1237,6 +1239,24 @@ void Scene::buildGeometries(unsigned workers)
 		auto instance = std::make_shared<MeshInstance>(mesh, matrix->asMatrix44());
 		material(node, instance);
 		const auto shader = instance->shader();
+		if (const auto *beds = node->attribute("subsurfaceBed"))
+		{
+			if (beds->valueType != ValueType::kString || !shader || !shader->ggx() ||
+				!shader->ggx()->roughBoundary)
+				throw std::invalid_argument(node->name() + ": subsurfaceBed requires mesh names and roughBoundary");
+			std::istringstream names(beds->asString());
+			std::string name;
+			if (!(names >> name))
+				throw std::invalid_argument(node->name() + ": empty subsurfaceBed");
+			do
+			{
+				const auto ref = m_nodeDB->getNodeByName(name);
+				if (!ref || !ref->node() || prototypes.count(name) ||
+					(ref->type() != "vxHeightField" && ref->type() != "vxGeometry"))
+					throw std::invalid_argument(node->name() + ": invalid subsurfaceBed " + name);
+				instance->addSubsurfaceBed(std::static_pointer_cast<TriangleMesh>(ref->node()));
+			} while (names >> name);
+		}
 		if (mapped(shader) && !mesh->uvsCount())
 			throw std::invalid_argument("Textured instance needs vertex UVs on " + node->name());
 		if (shader && shader->ggx() && shader->ggx()->hasCurvature())

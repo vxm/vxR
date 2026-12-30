@@ -484,6 +484,24 @@ The assets are included. Run `python3 -B tools/brutalist_grit.py` with NumPy to 
 
 For a matched comparison, use the Fallen Venus settings above with `name=fallen-grit` and keep the original `fallen-4k` files as the control. Once both frames exist, the viewer compares the [whole image](scenes/brutalist/compare.html#grit), [hair and dune](scenes/brutalist/compare.html#grains) and [folds](scenes/brutalist/compare.html#folds). The pair shows both changes together.
 
+#### Translucent quartz
+
+[Fallen Quartz](scenes/brutalist/fallen-quartz.vx) shares all 9,939 placements with [Fallen Grit](scenes/brutalist/fallen-grit.vx). The 321 quartz pieces on the dunes and 1,493 quartz grains on the sculpture use the existing rough GGX dielectric boundary and subsurface random walk. The camera, HDR dome, copper, sand and other stones stay fixed. The generator writes both scenes together.
+
+The quartz retains IOR 1.54 and roughness 0.23. Its nominal extinction mean free path is 2.4 mm in world space for every fragment. The optical thickness therefore depends on how far light travels through the piece. A local noise field varies density and absorption, with forward scattering at `subsurfaceAnisotropy = 0.35`. The instance colours are near-white single-scattering albedos, since the walk applies absorption at each real collision. These values are design estimates for cloudy quartz. They have no specimen calibration.
+
+For partially buried `vxInstance` objects using `roughBoundary = 1`, `subsurfaceBed = "sand drifts"` names one or more opaque supports separated by spaces. Use active `vxHeightField` or non-prototype `vxGeometry` nodes. An exit beneath the uppermost support triangle along world Y cannot sample external light. Internal reflections can continue. This approximation treats the support as absorbing and retains a quartz-air interface. It omits sand-to-quartz coupling, nested media and overhang cavities. The rim grains use `"venus deposits"` for the copper and settled sand.
+
+The standalone test below checks material binding, buried surfaces, rough transmission and free-flight statistics without creating images.
+
+```sh
+cmake -S . -B build/quartz-check -DCMAKE_BUILD_TYPE=Release
+cmake --build build/quartz-check --target vxr_quartz_test -j 3
+./build/quartz-check/vxr_quartz_test
+```
+
+In path sampling, walk index zero now belongs to the entry direction. Interior steps start at one so the first free flight uses fresh random draws. This changes seeded subsurface results. Use the same updated build for both sides of future comparisons. The [slider](scenes/brutalist/compare.html#quartz) expects `fallen-grit-4k` and `fallen-quartz-4k` files.
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.

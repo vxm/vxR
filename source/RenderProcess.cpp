@@ -1011,6 +1011,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 		RadianceSum sum;
 		sum.add(surface);
 		const auto &solid = *col.m_geo;
+		const auto *instance = dynamic_cast<const MeshInstance *>(&solid);
 		Subsurface::transport(solid, Subsurface::inside(col.position(), brdf.surfaceNormal()),
 			entry.direction, material, brdf.albedo(), throughput,
 			[&](const Collision &hit, const v3s &outward, v3s &dir, Color &weight) {
@@ -1024,21 +1025,26 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 					return false;
 				boundary.setExit();
 				const auto event = boundary.sampleExit();
-				const bool escapes = !event.reflected && event.weight > 0;
-				const auto transmitted = escapes ? event.direction : v3s::zero;
-				const Ray incident(hit.position(), dir.inverted(), VisionType::kOpaque);
-				// Explicit light proposals remain valid when this particular
-				// microfacet reflects or masks the sampled continuation.
-				const auto bodyLight = weight * integrateGgx(incident, hit, shader, bounces, boundary, &transmitted);
-				sum.add(bodyLight);
-				if (paths) paths->add(LightPath::Subsurface, bodyLight);
-				if (guide && escapes)
+				// An opaque bed absorbs escaping paths under the contact.
+				// Keep internal reflections, including total internal reflection.
+				if (!instance || instance->subsurfaceExposed(hit.position()))
 				{
-					// Include the sampled transport footprint without inserting
-					// any illumination into the albedo guide.
-					const auto body = weight * event.weight;
-					*shadingAlbedo += Color(std::min(1.0, body.r()), std::min(1.0, body.g()),
-										   std::min(1.0, body.b()), 0) * 0.25;
+					const bool escapes = !event.reflected && event.weight > 0;
+					const auto transmitted = escapes ? event.direction : v3s::zero;
+					const Ray incident(hit.position(), dir.inverted(), VisionType::kOpaque);
+					// Explicit light proposals remain valid when this particular
+					// microfacet reflects or masks the sampled continuation.
+					const auto bodyLight = weight * integrateGgx(incident, hit, shader, bounces, boundary, &transmitted);
+					sum.add(bodyLight);
+					if (paths) paths->add(LightPath::Subsurface, bodyLight);
+					if (guide && escapes)
+					{
+						// Include the sampled transport footprint without inserting
+						// any illumination into the albedo guide.
+						const auto body = weight * event.weight;
+						*shadingAlbedo += Color(std::min(1.0, body.r()), std::min(1.0, body.g()),
+											   std::min(1.0, body.b()), 0) * 0.25;
+					}
 				}
 				if (!event.reflected || !(event.weight > 0))
 					return false;

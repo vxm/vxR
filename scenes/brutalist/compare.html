@@ -46,6 +46,8 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
       <option value="grit">Stones and quartz · 4K</option>
       <option value="grains">Stones and quartz · hair and dune</option>
       <option value="folds">Stones and quartz · folds</option>
+      <option value="quartz">Quartz translucency · 4K</option>
+      <option value="chips">Quartz translucency · dune</option>
     </select>
   </label>
 </header>
@@ -91,7 +93,9 @@ const notes = {
   fallen: 'Look along the folds at the hip and the upper edge of the torso. The pose, dunes and daylight stay fixed. Only the loose sand on the sculpture changes.',
   grit: 'Both frames include sand on the sculpture. The right frame breaks up the deposits and adds partly buried stones and quartz chips to the dunes.',
   grains: 'Follow the sand at the hairline, then the contact shadows on the dune below the cheek. The lighting and camera stay fixed.',
-  folds: 'Compare the edges of the sand along the weathered copper. The right frame uses a finer surface mesh and separate grains.'
+  folds: 'Compare the edges of the sand along the weathered copper. The right frame uses a finer surface mesh and separate grains.',
+  quartz: 'Only the quartz treatment changes. Compare opaque chips with a rough refractive boundary and scattering inside the crystal.',
+  chips: 'Check the same chip edges and shadowed facets in both frames. The model absorbs light escaping through buried surfaces.'
 };
 const pairs = {
   copper: ['weathered-4k', 'aged-4k', 'Original copper', 'Aged copper'],
@@ -100,11 +104,12 @@ const pairs = {
   bounce: ['roof-direct-4k', 'roof-4k', 'Direct light only', 'Up to ten bounces'],
   depth: ['roof-10-4k', 'roof-20-4k', '10 bounces', '20 bounces'],
   fallen: ['fallen-bare-4k', 'fallen-4k', 'Exposed patina', 'Settled sand'],
-  grit: ['fallen-4k', 'fallen-grit-4k', 'Original deposits', 'Loose grains and stones']
+  grit: ['fallen-4k', 'fallen-grit-4k', 'Original deposits', 'Loose grains and stones'],
+  quartz: ['fallen-grit-4k', 'fallen-quartz-4k', 'Opaque quartz', 'Translucent quartz']
 };
 const crops = {detail: 'copper', minerals: 'measured', shade: 'bounce', 'depth-face': 'depth',
-               grains: 'grit', folds: 'grit'};
-const origins = {grains: [2340, 740], folds: [1120, 700]};
+               grains: 'grit', folds: 'grit', chips: 'quartz'};
+const origins = {grains: [2340, 740], folds: [1120, 700], chips: [2540, 1060]};
 function display() {
   const detail = Object.hasOwn(crops, mode.value);
   const pair = pairs[crops[mode.value] || mode.value];
