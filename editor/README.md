@@ -117,11 +117,21 @@ You can also press **⌘Q → Pause and Quit** while Studio is rendering. Studio
 
 **Stop Render** in the preview and **Stop** in A/B discard the active checkpoint. A stopped comparison stays **Incomplete** and starts from A if run again. Older stopped jobs and monitoring thumbnails alone have no resume point. **Trials** can also follow an active command-line comparison and send Pause or Stop to its owner. Closing an attached viewer leaves the job running.
 
-The renderer releases its workers after pausing. It resumes from complete groups of pixels, including the binary64 film and any denoising guides. The last thumbnail may lag the saved pixel count. A group interrupted mid-write can be retraced. If you pause during export, filtering and export can run again. This workflow requires an explicit pause before quitting. Forced quits and power loss can leave incomplete trials.
+The renderer releases its workers after pausing. It resumes from complete groups of pixels, including the binary64 film and any denoising guides. The last thumbnail may lag the saved pixel count. A group interrupted mid-write can be retraced. If you pause during export, filtering and export can run again.
 
 A/B validates the saved recipe, snapshot files, renderer, recognized assets, checkpoint and completed outputs before continuing. It skips verified stages, keeps the original sampling and resolution, and adds the resumed process time to the stage total. Time spent paused is excluded. Allow about 754 MB of temporary checkpoint space for one active or paused Copper Court 4K stage, in addition to its outputs. Other scenes can differ. Studio retires the checkpoint after a successful stage.
 
 For a standalone seeded still, combine `--live-view /path/to/new.vxlive` with `--checkpoint /path/to/frame.vxcheck`. Repeat the command with the same checkpoint and a fresh live-view path. A live-view checkpoint uses an interleaved layout. Keep live view enabled for every attempt. The separate monitoring file holds an 8-bit display thumbnail and binary64 luminance statistics.
+
+### Automatic recovery
+
+**Reopen Studio after a crash or restart.** Studio looks for the most recent interrupted preview or A/B trial from this checkout and continues it automatically. The A/B viewer shows **AUTO RESUME**. You can open Studio with a different scene. The recovered render uses its saved snapshot. Recovery does not launch Studio at login or restore unsaved edits to your document.
+
+Studio respects **Pause** and **Stop**. Command-line trials require an explicit `--resume-ab`. To return to an older recoverable job, use **File → Paused A/B Trials** or **File → Resume Paused Preview**. A renderer failure while Studio remains open needs manual review. Check the render log before retrying.
+
+Each job records its stage before launching vxR. A surviving renderer holds the same lock through exit, so even an immediate relaunch must wait before writing. Studio verifies completed stages, keeps their timings and restores the current image from the binary64 journal. Interrupted process time is estimated from the last log or checkpoint write. The monitor thumbnail is only a display aid. A crash during export may require repeating that export.
+
+Live journals request a storage flush on the first append after two seconds or 8 MiB of new data, whichever comes first, and at completion. On macOS this uses `F_FULLFSYNC` with an `fsync` fallback on unsupported filesystems. After a power interruption, recent work may need retracing. A partial final record is discarded after earlier records pass validation. A damaged complete record or mismatched input blocks reuse. Keep the original renderer, assets and job directory. Actual power-loss durability depends on the filesystem and storage device.
 
 ## A/B workspace
 
@@ -167,7 +177,7 @@ Each run has its own folder under `images/editor/ab/`. **Files** reveals the rec
 | `A.vx`, `Binding.vx` (local only), `B.vx` | Renderable snapshots with relative asset paths adjusted for the trial folder. Repeat reuses A. |
 | Per-render PNG, EXR, NPY and log | Display preview, float32 export, unfiltered binary64 master and renderer log |
 | `*.vxlive`, `runner.lock`, optional `stop.request` | Latest monitoring snapshot for each stage, runner activity lock and any cancellation request |
-| `*.vxcheck`, `paused.json`, optional `pause.request` | Full-precision progress for the active stage, saved stage and completed file fingerprints, and an attached viewer's pause request |
+| `*.vxcheck`, `paused.json`, optional `pause.request` | Full-precision progress, running or paused state, completed file fingerprints and any pending pause request |
 | `results.json` | Completed output fingerprints and elapsed process times |
 | `marks.json` | Zero-based coordinates from the top left, dimensions, patch size, means clipped at frame edges, signed changes, full-image linear RGB RMSE and largest absolute channel change |
 

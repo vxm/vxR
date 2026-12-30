@@ -10,7 +10,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), transform gizmos, linked instances, saved groups, [live render monitoring](editor/README.md#watch-and-stop-a-render), [pause and resume](editor/README.md#pause-and-resume) and [paired 4K roughness tests](editor/README.md#compare-at-4k) | More test parameters, sweeps, blind trials and regression tests |
+| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), transform gizmos, linked instances, saved groups, [live render monitoring](editor/README.md#watch-and-stop-a-render), [pause and resume](editor/README.md#pause-and-resume), [automatic recovery](editor/README.md#automatic-recovery) and [paired 4K roughness tests](editor/README.md#compare-at-4k) | More test parameters, sweeps, blind trials and regression tests |
 | Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
@@ -246,10 +246,17 @@ We inspected the same crops side by side at 100% and 200%. B softened the glints
 
 **Copper Court recovery test.** We ran the 3840 × 2160 linked pair at 16 samples per pixel with seed 271828 and two workers. Quitting and reopening Studio twice during A restored 1,223,224 and then 4,912,200 pixels. Pause and Quit preserved the finished A, its elapsed time, all three measurement patches and 653,040 pixels of the A/A repeat. A final restart restored 505,320 pixels of B after validating all nine files from the previous stages.
 
-All twelve output files across A, repeat, shader binding control and B matched the uninterrupted run byte for byte, including the raw RGB64 NPYs, EXRs and PNGs. The independent 640 × 360 preview also matched after restoring 52,600 pixels. This tests explicit application restarts. A forced exit or loss of power can still leave incomplete work.
+All twelve output files across A, repeat, shader binding control and B matched the uninterrupted run byte for byte, including the raw RGB64 NPYs, EXRs and PNGs. The independent 640 × 360 preview also matched after restoring 52,600 pixels. This test used explicit pauses.
+
+**[Automatic recovery](editor/README.md#automatic-recovery).** Reopening Studio continues the most recent interrupted preview or A/B run from this checkout. Studio waits for the previous writer to exit, checks the saved inputs and completed stages, then restores the active stage. Explicitly paused jobs stay paused. Live checkpoints request a storage flush after two seconds or 8 MiB of new data and at completion.
+
+We repeated the same Copper Court 4K test without pressing Pause. After we forced Studio to exit during A, it restored 292,560 pixels on launch. We then terminated both processes and cut the final checkpoint record in half to simulate an interrupted write. All 39,117 complete records survived, restoring 2,347,016 pixels. Further restarts recovered 840,600 pixels of the repeat and 348,960 pixels of B. Studio kept all three measurement patches and verified the nine completed files before continuing B.
+
+All twelve recovered 4K files matched the uninterrupted run byte for byte across the RGB64 masters, EXRs and PNGs. We checked the three readings in Pair view and jumped to the copper highlight at 100% linked zoom. A separate 640 × 360 preview recovered 145,280 pixels and matched the uninterrupted preview in all three formats.
 
 ### Next workspace milestones
 
+- **Test storage failures.** Exercise a full disk and a real power interruption on a dedicated test machine. The forced exits and truncated write above test process recovery and journal validation. Hardware and filesystem behavior still determine which recent writes survive a power cut.
 - **Expand the recipe.** Add lens, lighting, material and integrator overrides, a readable parameter diff, build options and the display transform. Import older renders for read-only comparison and flag unknown settings.
 - **Extend the comparator.** Add linked exposure, channel isolation and path layers to the synchronized pan and zoom controls.
 - **Spend samples deliberately.** Connect Studio's resumable paired runs to Wrangler with a shared two-worker default and a disk estimate. Request independent references where needed. Draw a region to set `--detail`, which adds samples there while rendering the full frame. Report actual regional sample counts, elapsed time and peak memory. A detail region can outsample the nominal reference.
