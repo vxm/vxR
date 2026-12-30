@@ -56,7 +56,7 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
 }
 - (NSInteger)insertionAt:(NSEvent *)event {
     auto p=[self convertPoint:event.locationInWindow fromView:nil];
-    if (!NSPointInRect(p,self.visibleRect)) return -1;
+    if (!self.numberOfRows || !NSPointInRect(p,self.visibleRect)) return -1;
     auto row=[self rowAtPoint:p];
     if (row<0) return self.numberOfRows;
     if (p.y>=NSMidY([self rectOfRow:row])) ++row;
@@ -376,24 +376,23 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     _saving=YES;
     [self controls];
     auto snapshot=std::make_shared<ABTrial>(trial);
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        NSString *error=nil;
-        try { [ABQueue enqueue:*snapshot]; }
+    ABQueue *queue=_owner ?: [ABQueue new];
+    [queue scheduleAddition:^{
+        NSString *error=nil, *identifier=nil;
+        try { identifier=[ABQueue enqueue:*snapshot]; }
         catch (const std::exception &e) { error=ns(e.what()); }
         dispatch_async(dispatch_get_main_queue(),^{
             self->_saving=NO;
             try {
-                [self reload];
-                if (!error && self->_jobs.count) {
-                    auto last=self->_jobs.count-1;
-                    [self->_table selectRowIndexes:[NSIndexSet indexSetWithIndex:last] byExtendingSelection:NO];
-                    [self->_table scrollRowToVisible:last];
-                }
-                completion(error,self->_jobs.count);
+                [self reloadSelecting:identifier];
+                if (error) { completion(error,0); return; }
+                NSUInteger index=[[self->_jobs valueForKey:@"id"] indexOfObject:identifier];
+                if (index==NSNotFound) completion(@"The new comparison was removed from the queue.",0);
+                else completion(nil,index+1);
             }
             catch (const std::exception &e) { [self controls]; completion(ns(e.what()),0); }
         });
-    });
+    }];
 }
 - (void)pause:(id)sender {
     if (!_owner || _finishing) return;

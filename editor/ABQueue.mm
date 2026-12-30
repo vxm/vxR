@@ -93,6 +93,7 @@ ABTrial openJob(NSDictionary *job) {
 
 @implementation ABQueue {
     ABRunner *_worker;
+    dispatch_group_t _additions;
     NSArray *_jobs;
     NSUInteger _completed;
     BOOL _pausing,_stopping;
@@ -111,16 +112,25 @@ ABTrial openJob(NSDictionary *job) {
     return doc;
 }
 
-+ (void)enqueue:(ABTrial)trial {
++ (NSString *)enqueue:(ABTrial)trial {
     auto digest=trial.prepareQueued();
+    auto identifier=ns(trial.directory.filename().string());
     Edit lock;
     auto old=[self snapshot];
     NSMutableArray *jobs=[old[@"jobs"] mutableCopy];
-    [jobs addObject:@{@"id":ns(trial.directory.filename().string()),@"digest":ns(digest),
+    [jobs addObject:@{@"id":identifier,@"digest":ns(digest),
         @"scene":ns(trial.source.stem().string()),@"shader":ns(trial.scene.nodes().at(trial.material.shader).name),
         @"baseline":@(trial.material.roughness),@"roughness":@(trial.roughness),@"local":@(trial.local),@"uhd":@(trial.uhd())}];
     NSString *status=[old[@"state"] isEqual:@"finished"]?@"ready":old[@"state"];
     save(state(jobs,[old[@"completed"] unsignedIntegerValue],status,old[@"message"],old[@"resumeSeal"] ?: @""));
+    return identifier;
+}
+
+- (void)scheduleAddition:(dispatch_block_t)save {
+    @synchronized(self) {
+        if (!_additions) _additions=dispatch_group_create();
+        dispatch_group_async(_additions,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),save);
+    }
 }
 
 + (NSUInteger)firstWaiting:(NSDictionary *)snapshot {
@@ -192,6 +202,21 @@ ABTrial openJob(NSDictionary *job) {
     _completed=cursor;
     _jobs=cursor==jobs.count?nil:jobs;
     return jobs;
+}
+
+- (NSArray *)advance {
+    // Registration and the final commit are serialized. A slow fingerprint
+    // must not strand a new comparison in a fresh, unstarted queue. Wait
+    // outside both locks so the save, pause and stop can still make progress.
+    for (;;) {
+        dispatch_group_t saves;
+        @synchronized(self) {
+            saves=_additions;
+            if (_completed+1<_jobs.count || !saves || dispatch_group_wait(saves,DISPATCH_TIME_NOW)==0)
+                return [self publish:[self halted]?@"paused":@"running" advance:YES message:@""];
+        }
+        dispatch_group_wait(saves,DISPATCH_TIME_FOREVER);
+    }
 }
 
 // Persist intent even during previous-stage verification and between jobs.
@@ -274,10 +299,8 @@ ABTrial openJob(NSDictionary *job) {
                     if (trial.paused()) return false;
                     if (!fs::exists(dir/"results.json")) throw std::runtime_error("Trial did not publish results.");
                 }
-                @synchronized(self) {
-                    jobs=[self publish:[self halted]?@"paused":@"running" advance:YES message:@""];
-                    queue.extendTo(jobs.count);
-                }
+                jobs=[self advance];
+                queue.extendTo(jobs.count);
                 return true;
             }
         });

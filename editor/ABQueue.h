@@ -8,7 +8,11 @@
 // running, paused, failed, finished), message. Each job has id (trial
 // folder UUID), digest, scene, shader, baseline, roughness, local, uhd.
 + (NSDictionary *)snapshot;
-+ (void)enqueue:(studio::ABTrial)trial;
+// Returns the saved trial ID. Its position may change before the UI reloads.
++ (NSString *)enqueue:(studio::ABTrial)trial;
+// Register a background save before starting expensive asset checks. The
+// last comparison waits for registered additions before closing the run.
+- (void)scheduleAddition:(dispatch_block_t)save;
 // The target is another waiting job, or nil for the end of the list.
 + (void)moveJob:(NSString *)identifier beforeJob:(NSString *)target;
 + (NSUInteger)firstWaiting:(NSDictionary *)snapshot;

@@ -176,6 +176,53 @@ void liveEdits() {
     checkLaunches(reordered);
 }
 
+void lastAddition(bool pause) {
+    Fixture f;
+    auto draft=setup();
+    draft.local=false;
+    [ABQueue enqueue:draft];
+    auto dir=[ABQueue directory:[ABQueue snapshot][@"jobs"][0]];
+    draft.roughness=.69;
+    ABQueue *owner=[ABQueue new];
+    // Hold the new pin until the last result has already reached disk.
+    auto release=dispatch_semaphore_create(0);
+    auto done=dispatch_semaphore_create(0);
+    __block NSString *identifier=nil;
+    __block bool scheduled=false;
+    auto add=^(NSUInteger,NSString *) {
+        if (scheduled) return;
+        scheduled=true;
+        [owner scheduleAddition:^{
+            if (!dispatch_semaphore_wait(release,dispatch_time(DISPATCH_TIME_NOW,10*NSEC_PER_SEC))) {
+                try { identifier=[ABQueue enqueue:draft]; }
+                catch (const std::exception &) { /* Checked below. */ }
+            }
+            dispatch_semaphore_signal(done);
+        }];
+    };
+    auto run=std::async(std::launch::async,[owner,add] {
+        @autoreleasepool { [owner runAutomatic:NO progress:add]; }
+    });
+    for (int i=0;!fs::exists(dir/"results.json") && i<200;++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    bool waiting=fs::exists(dir/"results.json") &&
+        run.wait_for(std::chrono::milliseconds(100))==std::future_status::timeout;
+    if (pause) [owner pause];
+    dispatch_semaphore_signal(release);
+    check(!dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,10*NSEC_PER_SEC)),"Addition hung");
+    run.get();
+    check(waiting,"Runner exited while the last addition was still saving");
+    NSArray *jobs=[ABQueue snapshot][@"jobs"];
+    check(jobs.count==2 && [jobs[1][@"id"] isEqual:identifier],"Unexpected ID for the last addition");
+    if (pause) {
+        expect(@"paused",1,2);
+        check(!fs::exists([ABQueue directory:jobs[1]]/"A.log"),"Paused queue started the late addition");
+        [[ABQueue new] runAutomatic:NO progress:progress];
+    }
+    expect(@"finished",2,2);
+    checkLaunches(jobs);
+}
+
 void recoverEdits(const fs::path &exe) {
     Fixture f;
     auto draft=setup();
@@ -312,6 +359,8 @@ int main(int argc,char **argv) {
             auto exe=fs::absolute(argv[0]);
             test(exe);
             liveEdits();
+            lastAddition(false);
+            lastAddition(true);
             recoverEdits(exe);
         } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }
     }
