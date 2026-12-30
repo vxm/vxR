@@ -17,7 +17,9 @@ enum class CrowdPolicy { Rules, Neural, NoHistory };
 
 inline constexpr int yieldHorizon=simulationHz/10;
 inline constexpr double yieldThreshold=.25;
-using LossWindow=std::array<double,yieldHorizon>;
+struct LossWindow {
+    std::array<double,yieldHorizon> forced{},total{};
+};
 
 // At tick t>0 these describe the step from t-1 to t. The observation
 // precedes all motion and contact resolution. Vectors are displacements.

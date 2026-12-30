@@ -74,49 +74,66 @@ struct DoorView {
 @end
 
 @implementation LossPlot {
-    NSTextField *_title,*_legend[2],*_range;
+    NSTextField *_title,*_measure[2],*_legend[2][2],*_range;
     std::optional<LossWindow> _series[2];
 }
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
     fill(self,0x232933);
     _title=label(self,@"",NSZeroRect,11,mint);
-    _legend[0]=label(self,@"",NSZeroRect,13,white);
-    _legend[1]=label(self,@"",NSZeroRect,13,mint);
+    for (int j=0;j<2;++j) {
+        _measure[j]=label(self,@"",NSZeroRect,12);
+        _legend[j][0]=label(self,@"",NSZeroRect,12,white);
+        _legend[j][1]=label(self,@"",NSZeroRect,12,mint);
+    }
     _range=label(self,@"",NSZeroRect,11);
-    self.toolTip=@"Mean forward progress removed by the solver, excluding voluntary braking. Bars run from 0 to 100%. The amber line marks 25%.";
+    self.toolTip=@"Solid bars show solver loss relative to requested movement. Pale extensions show total loss relative to the original desired movement, including braking. The scale is 0–100%.";
     return self;
 }
 - (void)layout {
     [super layout];
     const double h=NSHeight(self.bounds);
     _title.frame=NSMakeRect(16,h-27,220,18);
-    _legend[0].frame=NSMakeRect(16,h-50,108,20);
-    _legend[1].frame=NSMakeRect(130,h-50,108,20);
-    _range.frame=NSMakeRect(16,5,222,18);
+    for (int j=0;j<2;++j) {
+        const auto y=h-47-j*19;
+        _measure[j].frame=NSMakeRect(16,y,61,18);
+        _legend[j][0].frame=NSMakeRect(78,y,78,18);
+        _legend[j][1].frame=NSMakeRect(160,y,78,18);
+    }
+    _range.frame=NSMakeRect(16,4,222,18);
 }
 - (void)showRules:(const CrowdSimulation &)a neural:(const CrowdSimulation &)b
             agent:(NSUInteger)agent tick:(int)tick {
-    _title.stringValue=agent?[NSString stringWithFormat:@"FORCED LOSS    /    AGENT %zu",size_t(agent)]:
-        @"FORCED LOSS    /    ALL AGENTS";
+    _title.stringValue=agent?[NSString stringWithFormat:@"100 MS LOSS    /    AGENT %zu",size_t(agent)]:
+        @"100 MS LOSS    /    ALL AGENTS";
     _series[0]=a.inspectLoss(agent);
     _series[1]=b.inspectLoss(agent);
-    for (int i=0;i<2;++i) {
-        double mean=0;
-        if (_series[i]) for (auto v:*_series[i]) mean+=v/yieldHorizon;
-        _legend[i].stringValue=_series[i]?[NSString stringWithFormat:@"%c    %.1f%%",'A'+i,100*mean]:@"";
+    for (int j=0;j<2;++j) {
+        _measure[j].stringValue=_series[0]?(j?@"Total":@"Forced"):@"";
+        for (int i=0;i<2;++i) {
+            double mean=0;
+            if (_series[i]) {
+                const auto &values=j?_series[i]->total:_series[i]->forced;
+                for (double v:values) mean+=v/yieldHorizon;
+            }
+            _legend[j][i].stringValue=_series[i]?[NSString stringWithFormat:@"%c   %.1f%%",'A'+i,100*mean]:@"";
+        }
     }
-    _range.stringValue=_series[0]?[NSString stringWithFormat:@"Ticks %d–%d    ·    100 ms    ·    25%% line",tick,tick+yieldHorizon-1]:
+    _range.stringValue=_series[0]?[NSString stringWithFormat:@"Ticks %d–%d    ·    25%% threshold",tick,tick+yieldHorizon-1]:
         tick?@"Less than 100 ms remaining":@"Step forward to inspect a decision";
     self.needsDisplay=YES;
 }
 - (void)drawRect:(NSRect)dirty {
     if (!_series[0] || !_series[1]) return;
-    const double h=NSHeight(self.bounds)-81,base=27;
+    const double h=NSHeight(self.bounds)-98,base=26;
+    if (h<12) return;
     for (int j=0;j<yieldHorizon;++j) {
         for (int i=0;i<2;++i) {
+            const auto x=18+j*18+i*7;
+            [ink(i?mint:white,.34) setFill];
+            NSRectFill(NSMakeRect(x,base,6,h*_series[i]->total[j]));
             [ink(i?mint:white) setFill];
-            NSRectFill(NSMakeRect(18+j*18+i*7,base,6,h*(*_series[i])[j]));
+            NSRectFill(NSMakeRect(x,base,6,h*_series[i]->forced[j]));
         }
     }
     const auto threshold=base+yieldThreshold*h;
@@ -300,8 +317,8 @@ struct DoorView {
 }
 - (void)layoutPlot {
     const auto height=NSHeight(self.window.contentView.bounds)-644;
-    _plot.hidden=height<118;
-    _plot.frame=NSMakeRect(16,108,248,std::max(108.,height-10));
+    _plot.hidden=height<100;
+    _plot.frame=NSMakeRect(16,108,248,std::max(90.,height-10));
 }
 - (void)windowDidResize:(NSNotification *)note {
     if (_crowd && _plot) [self layoutPlot];

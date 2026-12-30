@@ -97,7 +97,7 @@ Open **Nodes…** (⌘N) to edit connections in the current document. Select a c
 
 ## Particle and crowd labs
 
-See the [instance research plan](INSTANCE_RESEARCH.md) for the measured doorway experiment, solver limits and proposed neural steering tests.
+See the [instance research plan](INSTANCE_RESEARCH.md) for training, held-out measurements, solver limits and next experiments.
 
 Open **Scene → Particle Lab** (⌘P) or **Scene → Crowd Lab** (⇧⌘P). Each lab previews five seconds at 120 simulation ticks per second. Play, pause, scrub or step one tick at a time. **Reset** returns to tick zero and keeps the parameters. **Next** changes the seed. Scrubbing leaves the scene untouched.
 
@@ -106,7 +106,18 @@ Open **Scene → Particle Lab** (⌘P) or **Scene → Crowd Lab** (⇧⌘P). Eac
 | Particle Lab | Set **Burst**, count 12 and seed 271828. Step between ticks 240 and 600 with default gravity and restitution. | Spheres under constant gravity bounce on a frictionless plane at y = 0. Mint indicates zero vertical velocity after settling. They can slide and pass through one another. |
 | Crowd Lab | Keep count, radius, speed, seed and tick fixed. Compare a narrow and a wide doorway. Toggle **Velocity** and **Agent IDs**. | Discs steer towards goals on a flat floor. The counter includes an agent once its whole disc is past the wall. White lines show velocity scaled by 0.3 seconds. This is a controlled navigation test with a single opening. |
 
-To place meshes, open **Copper Court** and select `venus_proto` or one of its instances. Choose a small count and click **Bake instances**. Each agent or particle becomes a static `vxInstance` of that prototype, uniformly scaled and translated so the lowest vertex follows the proxy's bottom. The new placements are selected together. Use **Undo** to remove the batch or **Save a Copy** to keep it. The labs use their own flat floor and test wall. They ignore the scene's sand and architecture. Baking keeps the original mesh orientation and prototype material. It omits the test wall, emitter, motion, simulation controls and any selected placement's local material override.
+### Compare a neural yield with the original steering
+
+1. In **Crowd Lab** choose **Bottleneck** and **With history**. This loads 64 agents, seed 271828, width 0.90, radius 0.14 and speed 1.40. A uses the original rules. B can ease off before contact. Both start from the same positions and use the same collision solver. Amber discs approach the door, coral discs brake voluntarily and mint discs have cleared the wall.
+2. Choose **Find yield**. It searches from the start for the first step with at least 10% braking and less than 1% forced loss. At tick 29, agent 4 requests 1.22 units/s in B and gets it. Step forward once to see the solver intervene. Click a disc in either lane to inspect that ID in both. Click empty space to clear the selection.
+3. Make the window taller if the **100 ms loss** panel is hidden. The chart replays the current step and the next eleven on separate copies. Solid bars show how much requested forward progress the solver removed. Pale extensions show the additional loss relative to the original intended step, including voluntary braking. The amber line marks the 25% threshold used to label the **mean** over a training window. With no selection the panel averages all agents, including those already through. It omits incomplete windows.
+4. Switch B to **No history**. This separately trained model still sees neighbors' velocities, but lacks the agent's prior losses and waits. At tick 29 its score falls below the braking threshold. Play to five seconds and widen the door to 3.40 to compare an uncongested run. The lane headers report crossings, cumulative solver correction and waiting time per agent, and the number braking now.
+
+The network predicts a slowdown over the next 100 ms. A fixed response caps braking at 40%. The [research notes](INSTANCE_RESEARCH.md#neural-yielding-experiment) give the full results and commands for reproducing the report, CSV trace and weights. Training runs offline.
+
+### Place a snapshot
+
+Open **Copper Court** and select `venus_proto` or one of its instances. Choose a small count and click **Bake instances** in Particle Lab or **Bake A** or **Bake B** in Crowd Lab. Each agent or particle becomes a static `vxInstance` of that prototype, uniformly scaled and translated so the lowest vertex follows the proxy's bottom. The new placements are selected together. Use **Undo** to remove the batch or **Save a Copy** to keep it. The labs use their own flat floor and test wall. They ignore the scene's sand and architecture. Baking keeps the original mesh orientation and prototype material. It omits the test wall, emitter, motion, simulation controls and any selected placement's local material override.
 
 ## Inspector
 

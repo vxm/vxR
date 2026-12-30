@@ -165,18 +165,23 @@ void inspection(CrowdPolicy policy) {
     auto before=live.metrics();
     const auto one=live.inspectLoss(4),all=live.inspectLoss(0);
     check(one && all && !live.inspectLoss(65),"Unexpected inspection availability");
-    double mean=0;
+    double mean=0,overall=0;
     for (int i=0;i<yieldHorizon;++i) {
         reference.evaluate(29+i);
         double total=0;
         for (const auto &d:reference.decisions()) total+=d.forcedLoss;
-        check((*one)[i]==reference.decisions()[3].forcedLoss && (*all)[i]==total/s.count,
+        const auto &d=reference.decisions()[3];
+        check(one->forced[i]==d.forcedLoss && all->forced[i]==total/s.count,
               "Diagnostic replay differs from timeline");
-        mean+=(*one)[i]/yieldHorizon;
+        check(std::abs(one->total[i]-(d.brake+(1.-d.brake)*d.forcedLoss))<1e-12,
+              "Braking and solver loss double-counted");
+        mean+=one->forced[i]/yieldHorizon;
+        overall+=one->total[i]/yieldHorizon;
     }
     check((mean>=yieldThreshold)==(policy==CrowdPolicy::Rules),"First bottleneck forecast changed");
+    check(policy==CrowdPolicy::Rules?mean==overall:overall>mean,"Voluntary braking ignored");
     check(live.metrics().approachSteps==before.approachSteps &&
-          live.decisions()[3].forcedLoss==one->front(),"Inspection mutated live decisions");
+          live.decisions()[3].forcedLoss==one->forced.front(),"Inspection mutated live decisions");
     identical(frame,live.evaluate(29));
     identical(live.evaluate(240),reference.evaluate(240));
     live.evaluate(589);

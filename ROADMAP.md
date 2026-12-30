@@ -11,7 +11,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Area | Implemented | Remaining |
 | --- | --- | --- |
 | [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), [scene nodes](editor/README.md#scene-nodes), gizmos, linked instances, saved groups, [live monitoring](editor/README.md#watch-and-stop-a-render), [pause and resume](editor/README.md#pause-and-resume), [automatic recovery](editor/README.md#automatic-recovery) and [4K roughness sweeps](editor/README.md#roughness-sweeps) | More sweep parameters, blind trials and regression tests |
-| [Instance simulation](editor/INSTANCE_RESEARCH.md) | Seeded particle flight, floor impacts, doorway crowd study and static instance baking | Saved recipes, scene collisions, neural steering experiments, motion samples |
+| [Instance simulation](editor/INSTANCE_RESEARCH.md) | Seeded particle flight, floor impacts, static baking and a [neural doorway experiment](editor/INSTANCE_RESEARCH.md#neural-yielding-experiment) | Saved recipes, scene collisions, two-way traffic, learned speed choice and motion samples |
 | Render Wrangler | In-process CLI queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs, [Studio A/B queue](editor/README.md#render-wrangler) with live additions, variants, reordering and automatic recovery | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
@@ -298,7 +298,11 @@ The 54 × 54 patch centered at (2925, 571) covers the upper reflection. We check
 
 **First controlled result.** With 64 agents, radius 0.14, speed 1.4 and seed 271828, 48 discs cleared a 0.9-unit door in five seconds. All 64 cleared a 3.4-unit opening. This measures a flat, idealized doorway with fixed priority. Particles currently collide only with the test floor.
 
-**Next.** Follow the [instance research plan](editor/INSTANCE_RESEARCH.md). Save recipes, connect real sand and mesh colliders, measure priority bias and compare rule-based steering with a small neural policy. Separate agent, surroundings and history embeddings. Let the network propose motion and measure how often the contact solver must correct it. Hold out whole trajectories and spaces. Neural steering, character animation and direct rendering of motion samples remain research goals.
+**Neural yielding experiment.** In [24 held-out doorway runs](editor/INSTANCE_RESEARCH.md#neural-yielding-experiment), a small network using agent, surroundings and motion history predicted at least 25% mean loss of forward progress over the next 100 ms with 93.0% precision and 95.1% recall. For agents with less than 1% mean loss in the preceding 100 ms, history improved recall from 60.3% to 70.3%. A fixed rule translates the prediction into up to 40% voluntary braking. The existing contact solver still decides which movements are possible.
+
+**Trade-off.** With braking, mean solver correction per agent fell from 0.813 to 0.478 scene units and RMS acceleration fell from 9.39 to 7.79 units/s². In five seconds 1,081 of 1,152 agents crossed, down from 1,096 under the original rules. Keep the rules as the baseline. The model learned to anticipate a synthetic solver's constraints. Human yielding behavior remains an open question.
+
+**Next.** Follow the [instance research plan](editor/INSTANCE_RESEARCH.md). Compare the network against simple time-to-contact braking, test opposing traffic and priority bias, and study whether yielding helps another agent pass. Save recipes and connect real sand and mesh colliders. Character animation and direct rendering of motion samples remain research goals.
 
 ### Next workspace milestones
 

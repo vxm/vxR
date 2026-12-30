@@ -265,11 +265,18 @@ std::optional<LossWindow> CrowdSimulation::inspectLoss(std::size_t id) const {
     LossWindow result{};
     for (int i=0;i<yieldHorizon;++i) {
         if (i) replay.step();
-        if (id) result[i]=replay.decisions_[id-1].forcedLoss;
-        else {
-            for (auto &decision:replay.decisions_) result[i]+=decision.forcedLoss;
-            result[i]/=settings_.count;
+        const auto first=id?id-1:0, end=id?id:settings_.count;
+        for (auto j=first;j<end;++j) {
+            const auto &d=replay.decisions_[j];
+            result.forced[i]+=d.forcedLoss;
+            // The solver removes a fraction of the already shortened step.
+            // Measure against the original heading and stride for total loss.
+            const double norm=d.desired.dot(d.desired);
+            if (d.eligible && norm>0)
+                result.total[i]+=std::clamp(1.-d.accepted.dot(d.desired)/norm,0.,1.);
         }
+        result.forced[i]/=end-first;
+        result.total[i]/=end-first;
     }
     return result;
 }
