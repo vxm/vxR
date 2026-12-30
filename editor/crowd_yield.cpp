@@ -11,8 +11,8 @@ using namespace studio;
 using namespace studio::yieldnet;
 
 namespace {
-constexpr int duration=5*simulationHz, window=simulationHz/10;
-constexpr double threshold=.25;
+constexpr int duration=5*simulationHz, window=yieldHorizon;
+constexpr double threshold=yieldThreshold;
 constexpr std::uint64_t initSeed=81751;
 constexpr int epochs=12;
 

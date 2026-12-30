@@ -259,6 +259,21 @@ void CrowdSimulation::step() {
     ++tick_;
 }
 
+std::optional<LossWindow> CrowdSimulation::inspectLoss(std::size_t id) const {
+    if (id>settings_.count || !tick_ || tick_+yieldHorizon-1>5*simulationHz) return {};
+    CrowdSimulation replay=*this;
+    LossWindow result{};
+    for (int i=0;i<yieldHorizon;++i) {
+        if (i) replay.step();
+        if (id) result[i]=replay.decisions_[id-1].forcedLoss;
+        else {
+            for (auto &decision:replay.decisions_) result[i]+=decision.forcedLoss;
+            result[i]/=settings_.count;
+        }
+    }
+    return result;
+}
+
 InstanceSnapshot CrowdSimulation::evaluate(int tick) {
     if (tick<0 || tick>5*simulationHz) throw std::invalid_argument("Choose a crowd tick from 0 to 600.");
     if (tick<tick_) reset();

@@ -157,6 +157,34 @@ void comparePolicies() {
     }
 }
 
+void inspection(CrowdPolicy policy) {
+    const CrowdSettings s{"Copper",64,.14,1.4,.9,271828};
+    CrowdSimulation live(s,policy),reference(s,policy);
+    check(!live.inspectLoss(4),"Tick zero has no decision");
+    auto frame=live.evaluate(29);
+    auto before=live.metrics();
+    const auto one=live.inspectLoss(4),all=live.inspectLoss(0);
+    check(one && all && !live.inspectLoss(65),"Unexpected inspection availability");
+    double mean=0;
+    for (int i=0;i<yieldHorizon;++i) {
+        reference.evaluate(29+i);
+        double total=0;
+        for (const auto &d:reference.decisions()) total+=d.forcedLoss;
+        check((*one)[i]==reference.decisions()[3].forcedLoss && (*all)[i]==total/s.count,
+              "Diagnostic replay differs from timeline");
+        mean+=(*one)[i]/yieldHorizon;
+    }
+    check((mean>=yieldThreshold)==(policy==CrowdPolicy::Rules),"First bottleneck forecast changed");
+    check(live.metrics().approachSteps==before.approachSteps &&
+          live.decisions()[3].forcedLoss==one->front(),"Inspection mutated live decisions");
+    identical(frame,live.evaluate(29));
+    identical(live.evaluate(240),reference.evaluate(240));
+    live.evaluate(589);
+    check(bool(live.inspectLoss(1)),"Last complete window missing");
+    live.evaluate(590);
+    check(!live.inspectLoss(1),"Partial window reported as complete");
+}
+
 void invalid() {
     auto reject=[](CrowdSettings settings,int tick=0) {
         try { CrowdSimulation(settings).evaluate(tick); }
@@ -174,7 +202,10 @@ void invalid() {
 } // namespace
 
 int main() {
-    for (auto policy:{CrowdPolicy::Rules,CrowdPolicy::Neural,CrowdPolicy::NoHistory}) replay(policy);
+    for (auto policy:{CrowdPolicy::Rules,CrowdPolicy::Neural,CrowdPolicy::NoHistory}) {
+        replay(policy);
+        inspection(policy);
+    }
     comparePolicies();
     invalid();
     check(traverse({"Copper",1,.10,.7,.9,0})==1,"Single transit");

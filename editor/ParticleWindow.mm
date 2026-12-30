@@ -68,6 +68,63 @@ struct DoorView {
 };
 } // namespace
 
+@interface LossPlot : NSView
+- (void)showRules:(const CrowdSimulation &)a neural:(const CrowdSimulation &)b
+            agent:(NSUInteger)agent tick:(int)tick;
+@end
+
+@implementation LossPlot {
+    NSTextField *_title,*_legend[2],*_range;
+    std::optional<LossWindow> _series[2];
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+    if (!(self=[super initWithFrame:frame])) return nil;
+    fill(self,0x232933);
+    _title=label(self,@"",NSZeroRect,11,mint);
+    _legend[0]=label(self,@"",NSZeroRect,13,white);
+    _legend[1]=label(self,@"",NSZeroRect,13,mint);
+    _range=label(self,@"",NSZeroRect,11);
+    self.toolTip=@"Mean forward progress removed by the solver, excluding voluntary braking. Bars run from 0 to 100%. The amber line marks 25%.";
+    return self;
+}
+- (void)layout {
+    [super layout];
+    const double h=NSHeight(self.bounds);
+    _title.frame=NSMakeRect(16,h-27,220,18);
+    _legend[0].frame=NSMakeRect(16,h-50,108,20);
+    _legend[1].frame=NSMakeRect(130,h-50,108,20);
+    _range.frame=NSMakeRect(16,5,222,18);
+}
+- (void)showRules:(const CrowdSimulation &)a neural:(const CrowdSimulation &)b
+            agent:(NSUInteger)agent tick:(int)tick {
+    _title.stringValue=agent?[NSString stringWithFormat:@"FORCED LOSS    /    AGENT %zu",size_t(agent)]:
+        @"FORCED LOSS    /    ALL AGENTS";
+    _series[0]=a.inspectLoss(agent);
+    _series[1]=b.inspectLoss(agent);
+    for (int i=0;i<2;++i) {
+        double mean=0;
+        if (_series[i]) for (auto v:*_series[i]) mean+=v/yieldHorizon;
+        _legend[i].stringValue=_series[i]?[NSString stringWithFormat:@"%c    %.1f%%",'A'+i,100*mean]:@"";
+    }
+    _range.stringValue=_series[0]?[NSString stringWithFormat:@"Ticks %d–%d    ·    100 ms    ·    25%% line",tick,tick+yieldHorizon-1]:
+        tick?@"Less than 100 ms remaining":@"Step forward to inspect a decision";
+    self.needsDisplay=YES;
+}
+- (void)drawRect:(NSRect)dirty {
+    if (!_series[0] || !_series[1]) return;
+    const double h=NSHeight(self.bounds)-81,base=27;
+    for (int j=0;j<yieldHorizon;++j) {
+        for (int i=0;i<2;++i) {
+            [ink(i?mint:white) setFill];
+            NSRectFill(NSMakeRect(18+j*18+i*7,base,6,h*(*_series[i])[j]));
+        }
+    }
+    const auto threshold=base+yieldThreshold*h;
+    line({16,threshold},{232,threshold},ink(amber,.85));
+    line({16,base},{232,base},ink(muted,.65));
+}
+@end
+
 @interface ParticlePreview : NSView {
 @public
     std::shared_ptr<const InstanceSnapshot> frameData;
@@ -201,6 +258,7 @@ struct DoorView {
 
 @implementation ParticleWindow {
     ParticlePreview *_preview;
+    LossPlot *_plot;
     NSString *_prototype;
     NSTextField *_name,*_status,*_counts[2],*_readout[4],*_time,*_seed;
     NSSlider *_timeline,*_controls[4];
@@ -230,6 +288,7 @@ struct DoorView {
         [w setContentSize:NSMakeSize(std::clamp(space.width-60.,988.,1240.),
                                      std::clamp(space.height-60.,644.,820.))];
         [w center];
+        [self layoutPlot];
     }
     _tick=2*simulationHz;
     [self setPrototype:nil];
@@ -238,6 +297,14 @@ struct DoorView {
 - (void)showWindow:(id)sender {
     [self evaluate];
     [super showWindow:sender];
+}
+- (void)layoutPlot {
+    const auto height=NSHeight(self.window.contentView.bounds)-644;
+    _plot.hidden=height<118;
+    _plot.frame=NSMakeRect(16,108,248,std::max(108.,height-10));
+}
+- (void)windowDidResize:(NSNotification *)note {
+    if (_crowd && _plot) [self layoutPlot];
 }
 - (void)build {
     NSView *v=self.window.contentView;
@@ -333,6 +400,8 @@ struct DoorView {
         _model.frame=NSMakeRect(12,22,224,32);
         _model.toolTip=@"Compare two trained models. No history omits the agent’s recent slowdowns and waits.";
         [side addSubview:_model];
+        _plot=[[LossPlot alloc] initWithFrame:NSMakeRect(16,108,248,130)];
+        [v addSubview:_plot];
         for (int i=0;i<2;++i) {
             auto f=label(_preview,@"",NSZeroRect,13,i?mint:white);
             _preview->summary[i]=_counts[i]=f;
@@ -433,9 +502,10 @@ struct DoorView {
         NSString *title=i?(_model.selectedSegment==0?@"B    Neural":@"B    No history"):@"A    Rules";
         const auto &d=trial->decisions();
         const size_t braking=std::count_if(d.begin(),d.end(),[](const auto &step){return step.brake>0;});
-        _counts[i].stringValue=[NSString stringWithFormat:@"%@      %zu / %zu through     ·     %.3f u correction / agent     ·     %.3f s mean wait     ·     %zu yielding",
+        _counts[i].stringValue=[NSString stringWithFormat:@"%@     %zu / %zu through    ·    %.3f u correction / agent    ·    %.3f s mean wait    ·    %zu yielding",
             title,m.through,c.count,m.correctionDistance/c.count,m.waitSeconds/c.count,braking];
     }
+    [_plot showRules:*_preview->trials[0] neural:*_preview->trials[1] agent:_preview->selected tick:_tick];
 }
 - (NSString *)inspection {
     const auto id=_preview->selected;
@@ -446,7 +516,7 @@ struct DoorView {
     auto speed=[](Vec d){return simulationHz*std::hypot(d.x,d.z);};
     NSString *signal=b.fallback?@"Rules fallback":!b.eligible?@"Door cleared":
         [NSString stringWithFormat:@"Slowdown score %.1f%%    ·    Brake %.1f%%",100*b.probability,100*b.brake];
-    return [NSString stringWithFormat:@"Agent %zu    ·    %@    ·    Speed (u/s)    desired → requested → actual      A    %.2f → %.2f → %.2f      B    %.2f → %.2f → %.2f    ·    B forced loss %.1f%%",
+    return [NSString stringWithFormat:@"Agent %zu   ·   %@   ·   u/s   desired → requested → actual    A   %.2f → %.2f → %.2f    B   %.2f → %.2f → %.2f   ·   B loss %.1f%%",
         size_t(id),signal,speed(a.desired),speed(a.requested),speed(a.accepted),
         speed(b.desired),speed(b.requested),speed(b.accepted),100*b.forcedLoss];
 }

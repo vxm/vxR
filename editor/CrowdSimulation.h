@@ -2,6 +2,7 @@
 
 #include "InstanceSimulation.h"
 #include "YieldNetwork.h"
+#include <optional>
 
 namespace studio {
 
@@ -13,6 +14,10 @@ struct CrowdSettings {
 };
 
 enum class CrowdPolicy { Rules, Neural, NoHistory };
+
+inline constexpr int yieldHorizon=simulationHz/10;
+inline constexpr double yieldThreshold=.25;
+using LossWindow=std::array<double,yieldHorizon>;
 
 // At tick t>0 these describe the step from t-1 to t. The observation
 // precedes all motion and contact resolution. Vectors are displacements.
@@ -38,6 +43,9 @@ public:
     InstanceSnapshot evaluate(int tick);
     const std::vector<CrowdDecision> &decisions() const { return decisions_; }
     const CrowdMetrics &metrics() const { return metrics_; }
+    // Diagnostic replay, including the current decision. ID zero averages
+    // the whole population. Never feeds the model or advances the timeline.
+    std::optional<LossWindow> inspectLoss(std::size_t id) const;
 
 private:
     CrowdSettings settings_;
