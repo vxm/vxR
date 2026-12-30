@@ -472,6 +472,18 @@ Use the [4K slider](scenes/brutalist/compare.html#fallen) to inspect the hip fol
 
 This static model omits wind transport, sand beneath overhangs and individual grain collisions. Sand that falls off the scan is discarded. To rebuild the supplied scenes and assets, run `python3 -B tools/brutalist_fallen.py` with NumPy. Run `python3 -B tools/test_brutalist_fallen.py` to check projection, pose and drainage without a render.
 
+#### Buried stones and quartz
+
+[Fallen Grit](scenes/brutalist/fallen-grit.vx) starts with [Fallen Venus](scenes/brutalist/fallen.vx), including the sand on the sculpture. It retains the pose, dune shapes, copper patina, optics, exposure and single Kloofendal HDRI. The two changes are the debris on the floor and the finer sand margins on Venus.
+
+The [generator](tools/brutalist_grit.py) favours troughs for the gravel and leaves most crests clear. Each placement samples both triangulated height fields at each transformed vertex. It places 31–74% of the stone's local height range below the bed. Six rounded stone meshes and four angular quartz meshes share geometry across instances. Quartz uses a pale, opaque GGX dielectric with IOR 1.54 and flat facets. It approximates milky chips without tracing refraction across intersecting sand and crystal surfaces.
+
+On Venus, the generator samples the scan every 4 mm, erodes thin layers at several scales and drains the remaining loose material against the same 31° slope limit. Separate 1.6–3.8 mm grains sit on the exposed copper around these patches. Their support points are jittered before projecting onto the scan. This is a static placement model.
+
+The assets are included. Run `python3 -B tools/brutalist_grit.py` with NumPy to regenerate them. Run `python3 -B tools/test_brutalist_grit.py` for geometry checks without starting vxR.
+
+For a matched comparison, use the Fallen Venus settings above with `name=fallen-grit` and keep the original `fallen-4k` files as the control. Once both frames exist, the viewer compares the [whole image](scenes/brutalist/compare.html#grit), [hair and dune](scenes/brutalist/compare.html#grains) and [folds](scenes/brutalist/compare.html#folds). The pair shows both changes together.
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.

@@ -70,7 +70,7 @@ def settle(rock, supply, spacing):
     return h
 
 
-def deposits(vertices, faces, directory, name, amount=1.0):
+def settled_surface(vertices, faces, amount=1.0):
     # Vertical casts select exposed surfaces. Preserve air under overhangs
     # by emitting just the occupied patches instead of a second solid dune.
     spacing = .008
@@ -93,10 +93,17 @@ def deposits(vertices, faces, directory, name, amount=1.0):
         for dx in (0, 1):
             corner = supply[dz:dz+cliffs.shape[0], dx:dx+cliffs.shape[1]]
             corner[cliffs] = 0
-    settled = settle(solid, supply, spacing)
+    return x, z, solid, settle(solid, supply, spacing)
+
+
+def deposits(vertices, faces, directory, name, amount=1.0):
+    x, z, solid, settled = settled_surface(vertices, faces, amount)
     # Cut the rim a few mm into the metal, avoiding a floating open border.
     h = np.maximum(solid-.003, settled-.004)
-    used = h > solid+.001
+    return surface_mesh(x, z, solid, h, h > solid+.001, directory, name)
+
+
+def surface_mesh(x, z, solid, h, used, directory, name):
     rr, cc = np.where(used[:-1, :-1] | used[1:, :-1] | used[:-1, 1:] | used[1:, 1:])
     a = rr*x.size+cc
     corners = np.stack([a, a+x.size, a+1, a+x.size+1], axis=1)

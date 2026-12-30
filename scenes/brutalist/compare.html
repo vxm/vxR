@@ -16,8 +16,8 @@ img { display:block; width:100% }
 main { position:relative; aspect-ratio:16/9; background:#090909; cursor:ew-resize; touch-action:pan-y; --left:50% }
 main img, #before { position:absolute; inset:0 }
 main.detail { aspect-ratio:4/5; width:min(100%,58vh); overflow:hidden; margin:auto }
-/* Show 864 × 1080 source pixels beginning at (2040, 432). */
-main.detail img { width:auto; height:200%; left:calc(-100% * 2040 / 864); top:-40% }
+/* Each detail shows an 864 × 1080 window in the original 4K frame. */
+main.detail img { width:auto; height:200%; left:calc(-100% * var(--x,2040) / 864); top:calc(-100% * var(--y,432) / 1080) }
 #before { clip-path:inset(0 calc(100% - var(--left)) 0 0) }
 main::after { content:""; position:absolute; top:0; bottom:0; left:var(--left); width:1px; background:#ffe2b4 }
 input { width:100%; margin:.9em 0; accent-color:#efbc91 }
@@ -43,6 +43,9 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
       <option value="depth">10 vs 20 bounces · 4K</option>
       <option value="depth-face">10 vs 20 bounces · detail</option>
       <option value="fallen">Fallen Venus · sand deposits</option>
+      <option value="grit">Stones and quartz · 4K</option>
+      <option value="grains">Stones and quartz · hair and dune</option>
+      <option value="folds">Stones and quartz · folds</option>
     </select>
   </label>
 </header>
@@ -85,7 +88,10 @@ const notes = {
   shade: 'Watch the cheek and the folds. The extra light includes diffuse interreflection and glossy reflections throughout the hall.',
   depth: 'The same roof, HDR sky, lens, exposure and 256 samples per pixel. Only the maximum number of additional surface hits changes.',
   'depth-face': 'Inspect the warm light on the cheek and in the hair at the original exposure. The RGB64 links contain the unfiltered frames.',
-  fallen: 'Look along the folds at the hip and the upper edge of the torso. The pose, dunes and daylight stay fixed. Only the loose sand on the sculpture changes.'
+  fallen: 'Look along the folds at the hip and the upper edge of the torso. The pose, dunes and daylight stay fixed. Only the loose sand on the sculpture changes.',
+  grit: 'Both frames include sand on the sculpture. The right frame breaks up the deposits and adds partly buried stones and quartz chips to the dunes.',
+  grains: 'Follow the sand at the hairline, then the contact shadows on the dune below the cheek. The lighting and camera stay fixed.',
+  folds: 'Compare the edges of the sand along the weathered copper. The right frame uses a finer surface mesh and separate grains.'
 };
 const pairs = {
   copper: ['weathered-4k', 'aged-4k', 'Original copper', 'Aged copper'],
@@ -93,9 +99,12 @@ const pairs = {
   roof: ['measured-4k', 'roof-4k', 'Open court', 'Upper roof'],
   bounce: ['roof-direct-4k', 'roof-4k', 'Direct light only', 'Up to ten bounces'],
   depth: ['roof-10-4k', 'roof-20-4k', '10 bounces', '20 bounces'],
-  fallen: ['fallen-bare-4k', 'fallen-4k', 'Exposed patina', 'Settled sand']
+  fallen: ['fallen-bare-4k', 'fallen-4k', 'Exposed patina', 'Settled sand'],
+  grit: ['fallen-4k', 'fallen-grit-4k', 'Original deposits', 'Loose grains and stones']
 };
-const crops = {detail: 'copper', minerals: 'measured', shade: 'bounce', 'depth-face': 'depth'};
+const crops = {detail: 'copper', minerals: 'measured', shade: 'bounce', 'depth-face': 'depth',
+               grains: 'grit', folds: 'grit'};
+const origins = {grains: [2340, 740], folds: [1120, 700]};
 function display() {
   const detail = Object.hasOwn(crops, mode.value);
   const pair = pairs[crops[mode.value] || mode.value];
@@ -107,6 +116,9 @@ function display() {
   const b = folder + second;
   missing.hidden = true;
   frame.classList.toggle('detail', detail);
+  const [x, y] = origins[mode.value] || [2040, 432];
+  frame.style.setProperty('--x', x);
+  frame.style.setProperty('--y', y);
   document.querySelector('nav').hidden = is4k;
   if (!is4k) for (const img of document.querySelectorAll('nav img')) img.src = img.parentElement.href;
   left.src = a + '.png';

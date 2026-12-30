@@ -175,7 +175,9 @@ The first two columns compare the full patina models in the open court. The roof
 
 **Fallen Venus.** The [sand study](README.md#fallen-venus) rotates the scan into a drift and uses its upper surface to support a separate quartz mesh. A second frame omits just that mesh. The static model limits slopes along eight directions and discards runoff. It does not accumulate sand under overhangs. The 1.5 mm procedural grains vary colour, roughness and shading normals without adding separate grain geometry.
 
-**Open.** Repeat the depth comparison across seeds. Compare the [broken crests](scenes/brutalist/gusts.vx) with measured ripple spacing in a real sheltered site. Test sparse, partially buried pebble instances in troughs against the current shader at native resolution. The current drift shapes use procedural waves with slope relaxation. A wind and sediment simulation and explicit scattering between grains remain separate research questions.
+**Buried stones and quartz.** The [new variant](README.md#buried-stones-and-quartz) places 1,757 pebbles and 321 faceted quartz chips across the dunes. A 4 mm projection of the copper supports eroded deposits and 7,861 separate grains. The [geometry tests](tools/test_brutalist_grit.py) check terrain contact, paired mesh edges, seated deposit boundaries and contact with the scan. The chips use an opaque milky finish. Clear, partially buried minerals would need a model for intersecting media.
+
+**Open.** Compare this variant with the original Fallen Venus in 4K under the same HDRI. Check grain silhouettes, contact shadows, denoising and the transitions near the hair and folds. Repeat the depth comparison across seeds. Compare the [broken crests](scenes/brutalist/gusts.vx) with measured ripple spacing in a real sheltered site. The current drift shapes use procedural waves with slope relaxation. A wind and sediment simulation and explicit scattering between grains remain separate research questions.
 
 ### Caustics through meshes and multiple interfaces
 
