@@ -125,7 +125,7 @@ For a standalone seeded still, combine `--live-view /path/to/new.vxlive` with `-
 
 ### Automatic recovery
 
-**Reopen Studio after a crash or restart.** Studio looks for the most recent interrupted preview or A/B trial from this checkout and continues it automatically. The A/B viewer shows **AUTO RESUME**. You can open Studio with a different scene. The recovered render uses its saved snapshot. Recovery does not launch Studio at login or restore unsaved edits to your document.
+**Reopen Studio after a crash or restart.** Studio first checks for a running [Render Wrangler queue](#render-wrangler). Otherwise it looks for the most recent interrupted preview or standalone A/B trial from this checkout and continues it automatically. The A/B viewer shows **AUTO RESUME**. You can open Studio with a different scene. The recovered render uses its saved snapshot. Recovery does not launch Studio at login or restore unsaved edits to your document.
 
 Studio respects **Pause** and **Stop**. Command-line trials require an explicit `--resume-ab`. To return to an older recoverable job, use **File → Paused A/B Trials** or **File → Resume Paused Preview**. A renderer failure while Studio remains open needs manual review. Check the render log before retrying.
 
@@ -164,6 +164,19 @@ The resizable workspace shares the same camera crop across **Pair**, **Wipe**, *
 | Click a patch reading | Jump to its position at 100% or the current magnification if higher |
 
 A 9 × 9 preview patch becomes 54 × 54 at 4K. The marker at (276, 148) maps to (1659, 891) and covers columns 1632–1685 and rows 864–917 inclusive. Each axis spans exactly the original nine preview pixels at six times the resolution. A new sampling grid can still change the measured mean.
+
+### Render Wrangler
+
+1. In **A/B**, choose **4K UHD**, set the scope and roughness, then click **Add to Queue**. Wait for the queued number. Each click saves a separate copy of the scene, targets, settings, prediction and marks. Later edits leave those copies unchanged.
+2. Change B and add another comparison. For example, try Copper Court's linked pair at **0.48** with **Local copy**, then **0.21** with **Shared shader**. These experiments change different objects. Keep scope fixed for a roughness-only study.
+3. Open **Wrangler…** from either window or press **⌘J**. Check the order and click **Start Queue**. Studio runs one comparison at a time using two workers. The upper bar gives each comparison equal weight and the lower bar follows the active image. Closing Wrangler leaves the queue running in Studio.
+4. Select a saved row and click **Review A/B** to compare at full resolution, even while a later job renders. **Clear finished** and **Remove** change the list only. Saved files stay on disk.
+
+**Pause Queue** saves the current stage and holds the remaining jobs. Pause before editing the queue or starting a separate render. **Pause and Quit** leaves the whole queue paused on reopening. Press **Resume Queue** to continue. **Stop…** discards the active stage's checkpoint and holds subsequent jobs. Remove the stopped row to continue.
+
+**After a crash**, reopen Studio. Wrangler waits for the previous writer to exit, verifies completed comparisons, resumes the interrupted stage and continues through the waiting rows. A failed validation or render holds the queue for review. Restore the original inputs or outputs and use **Retry Queue**, or remove the affected entry. A queue that you haven't started waits for **Start Queue**.
+
+Keep `images/editor/wrangler.json` and the corresponding folders under `images/editor/ab/` together. The list belongs to this checkout and uses the same serial scheduler as the [command-line queue](../README.md#render-queue). Studio uses its own A/B recipes and checkpoints. Command-line `.queue` files remain separate. The space estimate counts all RGB64 masters for unfinished comparisons. Budget extra space for EXRs, PNGs and the active pixel checkpoint. The two 4K examples above need about 1.39 GB for the masters alone.
 
 ### What runs and what is saved
 
@@ -213,4 +226,4 @@ find scenes -name '*.vx' -print0 | xargs -0 editor/build/test_document
 editor/build/vxRStudio.app/Contents/MacOS/vxRStudio scenes/brutalist/court.vx --smoke editor/build/check.png
 ~~~
 
-The optional smoke test needs a desktop session and a fresh PNG and VX destination. It opens the scene, writes a translated test copy beside the requested PNG, checks that undo restores the input bytes, captures the OpenGL viewport and exits. The original scene is left alone.
+The `wrangler` test checks serial dispatch. The macOS `abqueue` test uses a disposable renderer and exits during a middle job and again while rechecking a completed job. It verifies order, pause, stop, ownership, changed files and recovery after publication. The optional smoke test needs a desktop session and a fresh PNG and VX destination. It opens the scene, writes a translated test copy beside the requested PNG, checks that undo restores the input bytes, captures the OpenGL viewport and exits. The original scene is left alone.
