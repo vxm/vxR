@@ -19,7 +19,7 @@ public:
     void crowd(const CrowdSettings &,CrowdPolicy bPolicy,
                const InstanceSnapshot &aFrame,const CrowdSimulation &a,
                const InstanceSnapshot &bFrame,const CrowdSimulation &b,
-               std::size_t selected,const std::string &event) noexcept;
+               std::size_t selected,const std::string &event,const std::string &planLog={}) noexcept;
     void particles(const ParticleEmitter &,const InstanceSnapshot &,const std::string &event) noexcept;
     void note(const std::string &event,const std::string &detail) noexcept;
 

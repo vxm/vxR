@@ -115,6 +115,27 @@ Open **Scene → Particle Lab** (⌘P) or **Scene → Crowd Lab** (⇧⌘P). Eac
 
 The network predicts a slowdown over the next 100 ms. A fixed response caps braking at 40%. The [research notes](INSTANCE_RESEARCH.md#neural-yielding-experiment) give the full results and commands for reproducing the report, CSV trace and weights. Training runs offline.
 
+### Opposing traffic and local planning
+
+In **Crowd Lab** (⇧⌘P), enable **Opposing**, click **Crossing**, select **Cooperate** under B and click **Find yield**. The preset uses 64 agents, seed 271828 and width 1.05. A always uses the original contact solver and rule steering. The two streams aim at opposite halves of the opening. The arrows count crossings in each direction. Blue agents approach from the right, amber from the left. Coral marks voluntary braking, mint marks clearance.
+
+At tick 121 look for the link from 7 to 10. It shows the largest observed gain in a paired 0.75 s test. The label gives the actor's delay and the change in combined crossing times. Those times are capped at the observation horizon. The 100 ms chart uses a different measure, forward progress. Jump to tick 600 to compare complete five-second runs. The [study](INSTANCE_RESEARCH.md#does-yielding-help-another-agent) explains the controls and limitations.
+
+Click an agent and choose **Agent view** to see trial B from its eye position, looking along its direction of travel. **Hear footsteps** plays a 350 ms stereo sample at the current tick. Here blue means oncoming traffic and amber means the same direction. These are diagnostic proxies and synthesized footfalls. The app uses no microphone or desktop capture.
+
+For a slower local comparison, choose an oMLX mode and click **Plan**. The planner runs separately from playback. **Group** gives the model measured consequences of up to three verified alternatives. **Eyes + ears** asks the leading eligible actor about giving way using its view and two relative footstep levels. The model receives no forecast or audio recording in this mode. A 0.25 s decision interval limits requests to 18 in five seconds. Steps with no qualifying offer skip inference. The GUI retains one completed plan per mode for matching settings. **Replan** runs inference again. The application discards stale results if settings change.
+
+**Local setup.** The standard build places `crowd_cooperate` next to `vxRStudio.app`. The two optional MLX model folders below are local assets excluded from Git. This Mac has both under `editor/build/omlx-models/`. A fresh build elsewhere needs the local model folders or an existing oMLX server on 127.0.0.1 port 8585. Studio never downloads weights.
+
+| Mode | Folder from mlx-community | Tested revision |
+| --- | --- | --- |
+| Group | `Qwen2.5-0.5B-Instruct-4bit` | `a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3` |
+| Eyes + ears | `SmolVLM-500M-Instruct-4bit` | `462811eef5e83cee4df69ef545b31cd6adf0cc50` |
+
+When the folder is present the helper launches a private loopback server via `/Applications/oMLX.app/Contents/MacOS/omlx-cli`, with one request at a time, safe memory guard and cache disabled. It stops the private server after planning. The helper refuses more than 750 MiB of safetensors in this folder. That disk-size check does not cap runtime memory. A separate existing server is left running. The motion and counterfactual calculations use binary64. The two local language models use quantized weights.
+
+**Logs.** Both labs automatically write JSON Lines in `images/editor/simulations/`. **Log** reveals the session in Finder. Each file records recipe revisions, displayed ticks, measurements, selected agent transitions and cooperative choices between redraws. Planning produces a linked log with the options, measured outcomes, reason codes and action sequence. Visual plans also store the exact observation PNGs and synthesized WAVs. Logs contain structured decision evidence. A 64 MiB session log limit or a failed write stops playback and raises a visible warning. Keep log files with their observations. See [replay](INSTANCE_RESEARCH.md#evidence-and-replay) for offline playback from the CLI.
+
 ### Place a snapshot
 
 Open **Copper Court** and select `venus_proto` or one of its instances. Choose a small count and click **Bake instances** in Particle Lab or **Bake A** or **Bake B** in Crowd Lab. Each agent or particle becomes a static `vxInstance` of that prototype, uniformly scaled and translated so the lowest vertex follows the proxy's bottom. The new placements are selected together. Use **Undo** to remove the batch or **Save a Copy** to keep it. The labs use their own flat floor and test wall. They ignore the scene's sand and architecture. Baking keeps the original mesh orientation and prototype material. It omits the test wall, emitter, motion, simulation controls and any selected placement's local material override.

@@ -124,7 +124,7 @@ void LabLog::recipe(std::string fields) {
 void LabLog::crowd(const CrowdSettings &s,CrowdPolicy policy,
                    const InstanceSnapshot &aFrame,const CrowdSimulation &a,
                    const InstanceSnapshot &bFrame,const CrowdSimulation &b,
-                   std::size_t selected,const std::string &event) noexcept {
+                   std::size_t selected,const std::string &event,const std::string &planLog) noexcept {
     if (!file_) return;
     try {
         auto r=record();
@@ -132,7 +132,7 @@ void LabLog::crowd(const CrowdSettings &s,CrowdPolicy policy,
          <<",\"radius\":"<<s.radius<<",\"speed\":"<<s.speed<<",\"gap\":"<<s.gap
          <<",\"opposing\":"<<s.opposing<<",\"mirror\":"<<s.mirror
          <<",\"policy_a\":"<<int(CrowdPolicy::Rules)
-         <<",\"policy_b\":"<<int(policy);
+         <<",\"policy_b\":"<<int(policy)<<",\"plan_log\":"<<quote(planLog);
         recipe(r.str());
         // A redraw can skip multiple planning ticks. Record their evidence
         // before the displayed frame, including the decision to abstain.

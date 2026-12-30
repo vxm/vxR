@@ -306,8 +306,9 @@ struct DoorView {
     NSButton *_play,*_place,*_placeB,*_find,*_preset,*_opposing,*_run,*_logButton,*_eye;
     std::unique_ptr<LabLog> _log;
     NSTask *_planner;
-    NSString *_planKey,*_planInfo;
-    std::vector<int> _actions;
+    // Keep one small replay per oMLX mode, independent of model lifetime.
+    NSString *_planKeys[2],*_planInfo[2],*_planLogs[2];
+    std::vector<int> _actions[2];
     NSPanel *_observer;
     NSImageView *_image;
     NSTextField *_hearing,*_observerTitle;
@@ -384,7 +385,7 @@ struct DoorView {
         _preset=button(v,@"Bottleneck",NSMakeRect(554,592,113,35),@selector(bottleneck:));
         _preset.toolTip=@"Load a 64-agent single or opposing traffic test with seed 271828.";
         _find=button(v,@"Find yield",NSMakeRect(667,592,111,35),@selector(findYield:));
-        _find.toolTip=@"Locate the first agent braking at least 10% while losing under 1% to the solver.";
+        _find.toolTip=@"Locate the first cooperative action, or the first early brake in a slowdown trial.";
         _placeB=button(v,@"Bake B",NSMakeRect(886,592,89,35),@selector(place:));
         _opposing.autoresizingMask=_eye.autoresizingMask=top|right;
         _preset.autoresizingMask=_find.autoresizingMask=_placeB.autoresizingMask=top|right;
@@ -517,12 +518,13 @@ struct DoorView {
 - (NSString *)planKey {
     return [NSString stringWithFormat:@"%ld/%@",(long)_model.indexOfSelectedItem,[[self recipe] componentsJoinedByString:@"/"]];
 }
+- (int)planSlot { return _model.indexOfSelectedItem==4?1:0; }
 - (CrowdPolicy)learnedPolicy {
     switch (_model.indexOfSelectedItem) {
         case 0: return CrowdPolicy::Neural;
         case 1: return CrowdPolicy::NoHistory;
         case 2: return CrowdPolicy::Cooperative;
-        default: return [_planKey isEqualToString:[self planKey]]?CrowdPolicy::Planned:CrowdPolicy::Rules;
+        default: return [_planKeys[[self planSlot]] isEqualToString:[self planKey]]?CrowdPolicy::Planned:CrowdPolicy::Rules;
     }
 }
 - (BOOL)needsPlan {
@@ -537,7 +539,7 @@ struct DoorView {
     [self pause];
     NSString *key=[self planKey];
     auto args=[self recipe];
-    const auto build=root()/"editor/build";
+    const std::filesystem::path build=str(NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent);
     auto folder=_log->path().parent_path();
     auto history=folder/("plan-"+str(NSUUID.UUID.UUIDString)+".jsonl");
     auto command=[NSMutableArray arrayWithObjects:@"-B",ns((root()/"editor/omlx_crowd.py").string()),
@@ -564,7 +566,7 @@ struct DoorView {
         id reply=finished.terminationStatus==0 && data.length?
             [NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
         dispatch_async(dispatch_get_main_queue(),^{
-            [weak finishPlan:reply key:key task:finished];
+            [weak finishPlan:reply key:key task:finished log:ns(history.filename().string())];
         });
     };
     NSError *error=nil;
@@ -576,7 +578,7 @@ struct DoorView {
     _planner=task;
     [self evaluate];
 }
-- (void)finishPlan:(NSDictionary *)reply key:(NSString *)key task:(NSTask *)task {
+- (void)finishPlan:(NSDictionary *)reply key:(NSString *)key task:(NSTask *)task log:(NSString *)log {
     if (task!=_planner) return;
     _planner=nil;
     [self pause];
@@ -595,11 +597,13 @@ struct DoorView {
             @"Local planner failed. Check the oMLX server or model folder and open the session log.";
         return;
     }
-    _actions=std::move(plan); _planKey=key;
-    const auto chosen=std::count_if(_actions.begin(),_actions.end(),[](int id){return id>0;});
-    _planInfo=[NSString stringWithFormat:@"oMLX    ·    %@    ·    %@ / %@ valid replies    ·    %zu yields in five seconds    ·    Replay is offline",
+    auto slot=[self planSlot];
+    _planLogs[slot]=log;
+    const auto chosen=std::count_if(plan.begin(),plan.end(),[](int id){return id>0;});
+    _actions[slot]=std::move(plan); _planKeys[slot]=key;
+    _planInfo[slot]=[NSString stringWithFormat:@"oMLX    ·    %@    ·    %@ / %@ valid replies    ·    %zu yields in five seconds    ·    Replay is offline",
         reply[@"model"],reply[@"valid"],reply[@"calls"],size_t(chosen)];
-    _log->note("plan_ready",str(_planInfo));
+    _log->note("plan_ready",str(_planInfo[slot]));
     _preview->trials[1].reset();
     _preview->selected=0;
     [self evaluate];
@@ -631,7 +635,7 @@ struct DoorView {
         [_observer setFrameTopLeftPoint:NSMakePoint(NSMaxX(rect)-475,NSMaxY(rect)-92)];
     }
     [self updateObserver];
-    [_observer orderFront:nil];
+    [_observer makeKeyAndOrderFront:nil];
 }
 - (void)updateObserver {
     if (!_preview->alternative) return;
@@ -687,7 +691,7 @@ struct DoorView {
     if (_badSeed || !_preview->alternative) return;
     if ([self needsPlan]) return;
     const auto policy=[self learnedPolicy];
-    CrowdSimulation scan(*_preview->crowd,policy,policy==CrowdPolicy::Planned?_actions:std::vector<int>{});
+    CrowdSimulation scan(*_preview->crowd,policy,policy==CrowdPolicy::Planned?_actions[[self planSlot]]:std::vector<int>{});
     if (_model.indexOfSelectedItem>=2) {
         scan.evaluate(lastTick);
         for (const auto &c:scan.choices()) if (c.selected.actor) {
@@ -695,7 +699,8 @@ struct DoorView {
             [self inspectAgent:c.selected.actor];
             return;
         }
-        _status.stringValue=@"No cooperative yield in this run. Try Opposing and Crossing.";
+        _status.stringValue=policy==CrowdPolicy::Planned?_planInfo[[self planSlot]]:
+            @"No cooperative yield in this run. Try Opposing and Crossing.";
         return;
     }
     for (int t=1;t<=lastTick;++t) {
@@ -721,7 +726,7 @@ struct DoorView {
     for (int i=0;i<2;++i) {
         auto &trial=_preview->trials[i];
         auto policy=i?[self learnedPolicy]:CrowdPolicy::Rules;
-        if (!trial) trial=std::make_unique<CrowdSimulation>(c,policy,policy==CrowdPolicy::Planned?_actions:std::vector<int>{});
+        if (!trial) trial=std::make_unique<CrowdSimulation>(c,policy,policy==CrowdPolicy::Planned?_actions[[self planSlot]]:std::vector<int>{});
         auto &snapshot=i?_preview->alternative:_preview->frameData;
         snapshot=std::make_shared<const InstanceSnapshot>(trial->evaluate(_tick));
         const auto &m=trial->metrics();
@@ -747,7 +752,7 @@ struct DoorView {
             return [NSString stringWithFormat:@"Tick %d  ·  #%zu yields   →   #%zu clears %d ticks earlier   ·   Actor delay %+d ticks   ·   Net %+d person-ticks   ·   %d helped / %d delayed   ·   0.75 s test",
                 o.tick,o.actor,o.other,o.gain,o.cost,o.net,o.helped,o.hurt];
         }
-        if (!id && [self learnedPolicy]==CrowdPolicy::Planned) return _planInfo;
+        if (!id && [self learnedPolicy]==CrowdPolicy::Planned) return _planInfo[[self planSlot]];
         if (!id) return @"Find yield highlights the actor in white and the largest observed gain in mint. Only verified gains qualify.";
     }
     if (!id) return @"Select an agent in either view to compare its decisions    ·    Amber approaches    /    Coral yields    /    Mint clears the door    ·    1 unit per cell";
@@ -801,6 +806,7 @@ struct DoorView {
     _eye.enabled=!_badSeed;
     _run.hidden=_model.indexOfSelectedItem<3;
     _run.enabled=!_planner && !_badSeed;
+    _run.title=_planner?@"Running…":[self needsPlan]?@"Plan":@"Replan";
     _place.enabled=_prototype && !_badSeed && _bake;
     _placeB.enabled=_place.enabled && ![self needsPlan];
     _status.textColor=ink(_badSeed?amber:muted);
@@ -809,8 +815,10 @@ struct DoorView {
         @"120 ticks/s    ·    Frictionless floor    ·    Particles pass through each other    ·    Bake saves static placements at the current tick.";
     const char *event=_badSeed?"invalid_seed":_timer?"play":"inspect";
     if (_crowd) {
-        _log->crowd(*_preview->crowd,[self learnedPolicy],*_preview->frameData,*_preview->trials[0],
-                    *_preview->alternative,*_preview->trials[1],_preview->selected,event);
+        const auto policy=[self learnedPolicy];
+        _log->crowd(*_preview->crowd,policy,*_preview->frameData,*_preview->trials[0],
+                    *_preview->alternative,*_preview->trials[1],_preview->selected,event,
+                    policy==CrowdPolicy::Planned?str(_planLogs[[self planSlot]]):std::string{});
         if (_observer.visible) [self updateObserver];
     } else _log->particles(e,*_preview->frameData,event);
     if (!_log->ok()) {

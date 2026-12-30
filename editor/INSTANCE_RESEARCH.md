@@ -11,7 +11,7 @@ The first question is whether Studio can reproduce a particular instant. We want
 | Authoring | Choose one active prototype or an instance of it. A lab can run on proxies alone. Parameters live in the lab window. |
 | Evaluation | A seed and integer tick select an [immutable snapshot](InstanceSimulation.h) for one prototype. Each entry contains a one-based ID, position, velocity and ground contact. The time base is 120 Hz. Geometry and motion calculations use doubles. |
 | Playback | The window samples absolute ticks. A slow redraw may skip presentations. The crowd solver visits every intervening tick. Seeking backwards rebuilds from the seeded layout. |
-| Inspection | Particles show flight and contact. Crowd Lab compares rule-based and neural steering at the same tick, with IDs or velocity vectors, crossings, solver corrections and waiting times. These are diagnostic views with proxy shapes. |
+| Inspection | Particles show flight and contact. Crowd Lab compares steering at the same tick, with IDs or velocity vectors, directional crossings, solver corrections and waiting times. The [paired replay](#does-yielding-help-another-agent) measures the effect of a single brake. These are diagnostic views with proxy shapes. |
 | Bake | [InstanceBake](InstanceBake.cpp) fits a shared PLY uniformly using the referenced vertices in double precision, centers it in X and Z and anchors its lowest vertex to the proxy bottom. One undoable append creates ordinary static `vxInstance` placements. All retain the prototype's orientation and material. |
 | Render | Save the baked scene or pin it in A/B. The existing renderer reads ordinary mesh instances. No simulation runtime or learning framework is linked into vxR. |
 
@@ -96,6 +96,74 @@ cmp editor/YieldWeights.h regenerated-weights.h
 
 The CSV records each transition ending at the given tick. Positions are after the step and velocities are in units/s. The prediction is blank for the rules and for agents already clear at the start of the step. The [network tests](test_yieldnetwork.cpp) check gradients, repeatability and invalid inputs. `crowd_yield --verify` checks predictive signal on the held-out runs. Neither test requires improved throughput.
 
+## Does yielding help another agent?
+
+**At tick 121, agent 7 eases off and agent 10 clears the door 25 ms earlier.** They are walking in opposite directions. Agent 7 clears at the same tick either way. Five agents gain time and one loses time. The group saves 10 person-ticks, about 83 ms summed across people. For 53 agents we cannot observe both crossings within the test window. Those later consequences remain uncertain.
+
+This case uses 64 agents, radius 0.14, speed 1.4, door width 1.05 and seed 271828. From the same snapshot at tick 120, agent 10 needs 47 more ticks under the rules and 44 with the yield. The [regression test](test_cooperation.cpp) replays that single choice independently and checks clearance and group time against the simulation's forecast.
+
+### How a yield qualifies
+
+The [solver](CrowdSimulation.cpp) still runs at 120 Hz. In opposing traffic the two groups start on opposite sides and aim for different halves of the opening. The lane preference is scripted. A disc is through when `direction × x ≥ radius`. The [opposing traffic tests](test_opposing.cpp) check swept separation, jamb clearance, rewind and reflection across the wall. Reflection keeps the same ID priority. An early ID can still have an advantage, and mirrored results alone cannot establish fairness.
+
+1. Every 30 ticks (250 ms), collect approaching agents whose remaining distance along the x axis is less than 90 ticks of travel at preferred speed. Require at least two candidates. Take up to eight closest to clearance, then skip anyone without a neighbor within one scene unit.
+2. Copy the complete state. In one copy, everyone follows the rules. For each alternative, shorten **one** actor's requested step by 40% for up to 24 ticks (200 ms) while approaching. Let everyone react under the same collision constraints. Simulate 90 ticks (750 ms) with no further offers in these copies.
+3. For each approaching agent, subtract the alternative clearance time from the baseline time. If the agent fails to clear in either branch, count that pair as **censored** and substitute 90 ticks for each missing arrival. **Net** sums these capped savings, including the actor. **Cost** is the actor's extra time, negative if the actor benefits. Helped and hurt count positive and negative savings respectively.
+4. Among other agents with both crossings observed, report the one with the largest saving. A yield qualifies only if this recipient saves at least three ticks, the actor clears in both branches and net savings are positive. The recipient is identified after replay. This measures who benefited, without establishing whom the actor intended to help.
+
+The cooperative policy selects the highest scoring qualifying offer, or keeps walking. A separate planner can choose among verified offers or decline. Only one actor can brake per decision. Later decisions can change the actual future, so adding the overlapping forecasts would double count time. Measure whole runs separately.
+
+### What the benefit network learned
+
+[Training](crowd_cooperate.cpp) uses the rules to generate 240 five-second runs, half with opposing traffic. Each direction setting combines five widths (0.92, 1.05, 1.25, 1.48, 1.8), three counts (16, 28, 40) and eight trials with varying radii and speeds. Seeds are 4041–4160 and 4241–4360. The target is whether a proposed yield qualifies in paired replay. This [new set of weights](BenefitWeights.h) uses the same 270-parameter architecture, optimizer and batch size as the slowdown network, with 32 epochs and seed 91772. The inputs substitute normalized remaining distance and a traffic-mode flag for the original longitudinal position and rear proximity. The score sees only pre-motion observations.
+
+**The model alone is unreliable.** On the held-out rules trajectories, just 24 of 2,610 proposed yields qualified. The Brier score was 0.009396, slightly worse than always predicting zero (0.009195). In the 22 decisions with at least one qualifying action, the network ranked a useful one first five times. Uniform random selection would average three. With so few events the difference is inconclusive. The earlier 95.1% recall measured impending slowdown, a different target. Here **every candidate still undergoes the paired physics check**. The small network orders alternatives and the replay determines eligibility.
+
+### Five-second outcomes
+
+Each row covers the same 12 runs within a traffic mode, combining 32 or 64 agents, widths 0.9, 1.2 or 1.6, and seeds 271828 or 314159 at radius 0.14 and speed 1.4. These are held out from benefit training. The 1.05 example above is a separate demonstration. The earlier slowdown model trained on one-way traffic only. Its opposing runs test transfer.
+
+| Traffic | Policy | Through / 576 | Right / left | Mean passage (s) | Mean wait (s) | Worst wait (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| One-way | Rules | 535 | 535 / 0 | 2.725 | 0.263 | 2.183 |
+| One-way | Slowdown | 515 | 515 / 0 | 2.828 | 0.227 | 1.925 |
+| One-way | Cooperative | 534 | 534 / 0 | 2.722 | 0.266 | 2.067 |
+| Opposing | Rules | 514 | 257 / 257 | 2.683 | 0.448 | 4.042 |
+| Opposing | Slowdown | 508 | 252 / 256 | 2.756 | 0.365 | 3.450 |
+| Opposing | Cooperative | 517 | 258 / 259 | 2.677 | 0.438 | 4.000 |
+
+Mean passage includes all agents and caps time at five seconds. Wait counts time below 10% of preferred speed before clearance. Across seven one-way interventions, one fewer agent cleared than under the rules. Across ten opposing interventions, three more cleared. The slowdown model had the shortest waits in both cases. These modest differences warrant more trials and a comparison with choosing a qualifying action at random.
+
+## Local planning with oMLX
+
+The [local helper](omlx_crowd.py) requests a decision only when a yield qualifies. Both tests started from the 64-agent opposing case above. They used temperature zero and a one-token answer. The motion solver retains control of positions and velocities. The model can only select or decline an offered brake.
+
+| Policy or recorded plan | Through / 64 | Right / left | Mean passage (s) | Mean wait (s) | Worst wait (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rules | 47 | 23 / 24 | 3.411 | 0.761 | 2.850 |
+| Slowdown | 49 | 25 / 24 | 3.392 | 0.487 | 1.917 |
+| Cooperative | 50 | 25 / 25 | 3.353 | 0.633 | 2.275 |
+| Qwen2.5-0.5B-Instruct-4bit | 50 | 25 / 25 | 3.353 | 0.633 | 2.275 |
+| SmolVLM-500M-Instruct-4bit | 47 | 23 / 24 | 3.411 | 0.761 | 2.850 |
+
+**Text.** Qwen received simulated consequences for up to three actions plus the option to keep walking. At tick 121 it selected the first offer, agent 7 yielding for agent 10. The alternative would have saved agent 6 four ticks, cost agent 9 eight ticks and saved the group nine ticks. After the first choice no further actions qualified. The one reply also agrees with simply choosing the first option.
+
+**First-person view.** SmolVLM received the leading candidate's view and two numbers for left and right footstep intensity, without IDs, scores or future outcomes. It declined three times, for agent 7 at ticks 121 and 151 and agent 8 at tick 181. Its first refusal changed the later offers. These runs test two different interfaces on one layout. They give no evidence that either model understood courtesy, used a particular sensory cue or would generalize.
+
+The [sensor model](CrowdSenses.cpp) draws a 224 × 140 sRGB view from the previous snapshot, with occlusion by the wall and other walkers. Orange and blue encode travel direction on proxy figures. Lighting, contact shadows and haze are approximations separate from vxR's physical renderer. Relative footstep power scales with squared speed and inverse squared distance, with stereo panning and an attenuated detour around a jamb for blocked paths. The saved 350 ms, 24 kHz stereo clip uses synthetic pulses, delays and filtering from that frozen state. It illustrates the cues for the listener. Only the numeric sound levels accompany the image sent to the model. This experiment has no calibrated sound pressure, room acoustics or microphone input.
+
+### Evidence and replay
+
+The local, untracked directory `images/editor/crowd/cooperation-01/` contains `report.txt`, `text-results.txt` and `eye-results.txt`. The two `.jsonl` logs record the recipe, model, offered choices, decisions and completion status. The eye log names the PNG and WAV observations at ticks 120, 150 and 180. The corresponding `text.json` and `eye.json` hold the 18 actor IDs, with zero for no intervention. The [lab session logger](LabLog.cpp) separately records observed frames, recipe revisions, trial totals and selected agent decisions. Rewinds can repeat ticks and playback can skip displayed frames. Decision vectors are displacements per tick.
+
+From the repository root, replay both plans without a local model. The fifth entry is the decision at tick 121. The engine rechecks any requested brake against the current simulation.
+
+```sh
+editor/build/crowd_cooperate
+printf '%s\n' '0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0' | editor/build/crowd_cooperate --replay 64 .14 1.4 1.05 271828 1
+printf '%s\n' '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0' | editor/build/crowd_cooperate --replay 64 .14 1.4 1.05 271828 1
+```
+
 ## Proposed work in order
 
 ### 1. Let a simulation travel with the scene
@@ -112,11 +180,11 @@ For each contact record the tick, point, normal, incoming and outgoing velocitie
 
 ### 3. Study one crowd decision before adding a city
 
-Use a side-by-side experiment in which the same people approach a doorway from two directions. Vary one of door width, local density, preferred speed or right-of-way. Mirror the layout and reverse the priority order to measure bias. Add a finite acceleration budget, reaction time and route choice before attempting stairs or multiple rooms. Track throughput, individual waiting times, overtaking, near contacts, stalls and the slowest agents. A higher count can hide starvation.
+Keep the two-way layout fixed and reverse or permute solver priority independently of lane assignments. Compare the scripted lanes with agents that must negotiate a side. Vary one of door width, local density, preferred speed or right-of-way. Add a finite acceleration budget, reaction time and route choice before attempting stairs or multiple rooms. Track throughput, individual waiting times, overtaking, near contacts, stalls and the slowest agents. A higher count can hide starvation.
 
 ### 4. Learn a yielding preference
 
-Compare the current brake response against a simple time-to-contact rule and a learned speed choice. Match the total amount of braking to separate timing from a general tendency to move slowly. Test on fresh layouts with opposing traffic. Check whether one agent's delay helps its neighbor clear the doorway, and whether the slowest agents benefit. Repeat with mirrored geometry and permuted priorities.
+**Can the agent name who will benefit?** Choose a recipient from local observations before simulating alternatives. Compare its predicted gain with the realized gain, track the actor's cost and extend the horizon until both cross. Compare against a simple time-to-contact rule and randomly timed brakes with the same total amount of braking. Report the slowest travelers in each direction and the decisions that moved a delay to someone out of view.
 
 Train on independently authored or observed examples of yielding. Obtain permission for recorded trajectories and document units and sampling rate. Try a persistent style code and swap it between agents with the same body and goal. Give agents identical present states after different delays. Measure inference time separately from contact resolution and save the policy digest, normalization constants, observation definition and history state with each checkpoint.
 
@@ -127,3 +195,11 @@ Train on independently authored or observed examples of yielding. Obtain permiss
 Benchmark 64, 256, 1,024 and then larger groups outside the current 64-agent lab limit. Record neighbor counts, tick cost, memory, snapshot size, viewport upload, renderer acceleration updates and peak frame time separately. Keep deterministic neighbor ordering. Parallelize independent observations first. Concurrent writes to neighboring agents would change the current sequential solver. Evaluate any new ordering against the single-thread reference.
 
 For animation, cache snapshots by tick and recipe fingerprint. Use stable IDs to match shutter samples. Split intervals at births, impacts and disappearances. Compare a static bake with a zero-shutter motion sample before enabling motion blur or temporal denoising. Check sequence restart at a nonzero tick against uninterrupted output.
+
+### 6. Let the rendered world inform decisions
+
+**Can someone see an arrival around a corner?** Place an opaque screen in Sun Court. Let an approaching walker cast a shadow across sunlit sand or appear in the copper Venus. Render from another agent's eye. On the same physical trajectory, hide just the shadow or reflection in the observation, then delay it or pair it with footsteps from a different trial. Count how early the observer yields, false alarms and who gains time. Repeat on unseen HDRI angles and independent render seeds.
+
+**Can a footprint carry a message?** Give footsteps a mass budget shared by the sand height field, airborne particles and settled grains. Send a second group through after the first has left. Show them real tracks, erased tracks or tracks from a different route while keeping physical ground contact identical. Measure route changes, slips, sediment balance and the change in RGB64 light reflected onto Venus. This needs terrain contact, sand transport and a way to vary what agents see independently of what they touch.
+
+**Spend the time between frames.** Let a local planner propose several short actions from partial observations, including waiting, taking a side and giving a specific neighbor space. Simulate the alternatives on independent copies with a fixed worker budget. Save the sensory inputs, model revision, candidate actions, measured outcomes and chosen command at each decision tick. Train a smaller policy on those choices and test it on new layouts. Replay the recorded commands for rendering so model latency never changes simulation time.

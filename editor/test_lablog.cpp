@@ -55,6 +55,23 @@ void crowdRun(const fs::path &folder) {
     check(rows.size()==12 && has(rows[5],"\"revision\":2") && has(rows[7],"\"opposing\":true") &&
           has(rows[9],"\"mirror\":true") && has(rows[10],"\"revision\":4"),"Recipe revision mismatch");
     check(has(rows.back(),"line\\u000d\\u000a\\u0009\\\"quoted\\\""),"Invalid note escaping");
+    // Two oMLX models can have identical recipes, tick and numeric policy.
+    // Switching their cached plans needs a fresh trail of choices.
+    settings={"Lab",64,.14,1.4,1.05,271828,true};
+    CrowdSimulation rules(settings);
+    const auto a=rules.evaluate(121);
+    std::vector<int> plan(offerCount);
+    for (int i=0;i<2;++i) {
+        plan[4]=i?0:7;
+        CrowdSimulation sim(settings,CrowdPolicy::Planned,plan);
+        auto b=sim.evaluate(121);
+        log.crowd(settings,CrowdPolicy::Planned,a,rules,b,sim,7,"seek",i?"eye.jsonl":"group.jsonl");
+    }
+    rows=read(log);
+    check(rows.size()==26 && has(rows[12],"group.jsonl") && has(rows[19],"eye.jsonl"),
+          "Plan identity missing");
+    check(has(rows[17],"\"other\":10") && has(rows[17],"\"net_person_ticks\":10") &&
+          has(rows[24],"plan_declined"),"Reused stale cooperative evidence");
 }
 
 void particlesAndErrors(const fs::path &folder) {
