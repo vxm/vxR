@@ -434,6 +434,44 @@ Use the slider to compare [open and covered](scenes/brutalist/compare.html#roof)
 
 Depth zero retains direct sunlight, sky and their specular highlights. The difference includes diffuse and glossy reflections from all surfaces with up to ten additional hits. It cannot separate the contributions of individual objects. Keep both roof runs on identical assets and path-addressed sampling.
 
+#### Ten versus twenty bounces
+
+Use [roof-20.vx](scenes/brutalist/roof-20.vx) and [roof.vx](scenes/brutalist/roof.vx) for a paired depth test. They differ only in `rayDepth`. For timing, run both sequentially with the same executable, no restored pixels and a similar machine load. The following commands keep the earlier `roof-4k` outputs intact.
+
+```sh
+mkdir -p images/brutalist
+for depth in 20 10
+do
+  scene=roof
+  if [ "$depth" = 20 ]; then scene=roof-20; fi
+  out="roof-$depth-4k"
+  ./build/vxR -r -scene "scenes/brutalist/$scene.vx" --seed 271828 --rng path --accel bvh --quiet \
+    --out "brutalist/$out.png" --stats-out "images/brutalist/$out.json" \
+    --checkpoint "images/brutalist/$out.vxcp"
+done
+python3 -B tools/compare_sun_court.py --depths
+```
+
+Compare the [whole frame](scenes/brutalist/compare.html#depth) or [Venus](scenes/brutalist/compare.html#depth-face) at fixed exposure. The script uses NumPy and Pillow. It subtracts the two unfiltered binary64 frames before averaging each region. Gain is relative to depth ten. The separate display comparison counts pixels where any denoised 8-bit PNG channel changed.
+
+#### Fallen Venus
+
+The camera moves closer to the [fallen sculpture](scenes/brutalist/fallen.vx) and focuses near the cheek. The roof, Kloofendal sky, lens prescription, exposure and aged copper with USGS mineral colours carry over from Roof. One drift buries the plinth and a lower bank supports the head. The [control](scenes/brutalist/fallen-bare.vx) keeps both dunes and removes only the loose sand on the copper.
+
+```sh
+mkdir -p images/brutalist
+for name in fallen fallen-bare
+do
+  ./build/vxR -r -scene "scenes/brutalist/$name.vx" --threads 3 --accel bvh --seed 271828 --rng path --quiet \
+    --out "brutalist/$name-4k.png" --stats-out "images/brutalist/$name-4k.json" \
+    --checkpoint "images/brutalist/$name-4k.vxcp"
+done
+```
+
+Use the [4K slider](scenes/brutalist/compare.html#fallen) to inspect the hip folds and shoulder. The [generator](tools/brutalist_fallen.py) projects the topmost triangles of the [Venus scan](scenes/garden/venus-credit.txt) onto an 8 mm grid. It varies the supply of sand with local shelter and seeded noise, then drains exposed slopes against eight neighbours using a 31° limit. It builds a separate mesh with the same quartz shader as the bed. The deposits can occlude light and reflect it onto the metal.
+
+This static model omits wind transport, sand beneath overhangs and individual grain collisions. Sand that falls off the scan is discarded. To rebuild the supplied scenes and assets, run `python3 -B tools/brutalist_fallen.py` with NumPy. Run `python3 -B tools/test_brutalist_fallen.py` to check projection, pose and drainage without a render.
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.

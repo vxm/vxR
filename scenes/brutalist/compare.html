@@ -40,6 +40,9 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
       <option value="roof">Upper roof · 4K</option>
       <option value="bounce">Bounced light · 4K</option>
       <option value="shade">Bounced light · detail</option>
+      <option value="depth">10 vs 20 bounces · 4K</option>
+      <option value="depth-face">10 vs 20 bounces · detail</option>
+      <option value="fallen">Fallen Venus · sand deposits</option>
     </select>
   </label>
 </header>
@@ -79,15 +82,20 @@ const notes = {
   minerals: 'Compare the darker areas around the eyes and the deposits in the folds. The slider shows matching 864 × 1080 crops. Both finishes keep measured Fresnel on exposed copper.',
   roof: 'Only the upper concrete structure changes. Both images use the mineral patina, the same exposure and up to ten bounces.',
   bounce: 'The roof stays fixed. The left image includes the visible sky and direct HDR illumination. The right also includes light reflected from other surfaces.',
-  shade: 'Watch the cheek and the folds. The extra light includes diffuse interreflection and glossy reflections throughout the hall.'
+  shade: 'Watch the cheek and the folds. The extra light includes diffuse interreflection and glossy reflections throughout the hall.',
+  depth: 'The same roof, HDR sky, lens, exposure and 256 samples per pixel. Only the maximum number of additional surface hits changes.',
+  'depth-face': 'Inspect the warm light on the cheek and in the hair at the original exposure. The RGB64 links contain the unfiltered frames.',
+  fallen: 'Look along the folds at the hip and the upper edge of the torso. The pose, dunes and daylight stay fixed. Only the loose sand on the sculpture changes.'
 };
 const pairs = {
   copper: ['weathered-4k', 'aged-4k', 'Original copper', 'Aged copper'],
   measured: ['aged-4k', 'measured-4k', 'Original patina', 'USGS mineral patina'],
   roof: ['measured-4k', 'roof-4k', 'Open court', 'Upper roof'],
-  bounce: ['roof-direct-4k', 'roof-4k', 'Direct light only', 'Up to ten bounces']
+  bounce: ['roof-direct-4k', 'roof-4k', 'Direct light only', 'Up to ten bounces'],
+  depth: ['roof-10-4k', 'roof-20-4k', '10 bounces', '20 bounces'],
+  fallen: ['fallen-bare-4k', 'fallen-4k', 'Exposed patina', 'Settled sand']
 };
-const crops = {detail: 'copper', minerals: 'measured', shade: 'bounce'};
+const crops = {detail: 'copper', minerals: 'measured', shade: 'bounce', 'depth-face': 'depth'};
 function display() {
   const detail = Object.hasOwn(crops, mode.value);
   const pair = pairs[crops[mode.value] || mode.value];
