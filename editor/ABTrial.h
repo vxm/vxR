@@ -31,6 +31,9 @@ struct ABTrial {
     // The queue stores this recipe fingerprint before the first leg starts.
     std::string prepareQueued();
     static ABTrial openQueued(const std::filesystem::path &recipe,const std::string &expectedDigest);
+    // Keep the pin, asset fingerprints and marks, never the output directory
+    // or authorization to resume its original queued recipe.
+    void detachOutputs() { directory.clear(); queuedDigest_.clear(); }
     const std::string &queuedDigest() const { return queuedDigest_; }
     void setUHD(bool enabled);
     bool uhd() const { return uhd_; }

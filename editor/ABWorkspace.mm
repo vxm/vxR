@@ -68,6 +68,7 @@ NSString *selectionName(const ABTrial &trial) {
     NSScrollView *_users;
     NSSlider *_slider;
     BOOL _complete,_observing,_loading,_closed,_baselineRequested,_paused,_automatic,_adding;
+    NSUInteger _draftRevision;
 }
 - (instancetype)initWithTrial:(const ABTrial &)trial editor:(id<ABWorkspaceDelegate>)editor {
     auto w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1064,636)
@@ -311,7 +312,12 @@ NSString *selectionName(const ABTrial &trial) {
     [self.window makeFirstResponder:_canvas];
 }
 - (void)draftChanged {
-    if (!_complete) return;
+    ++_draftRevision;
+    if (!_complete) {
+        [self message:[_editor wranglerRunning]?@"Draft changed. Add to Queue to save it.":
+            @"Draft changed. Run A/B or add it to the queue."];
+        return;
+    }
     BOOL matches=NO;
     try { matches=[self roughness]==_trial.roughness && (_scope.selectedSegment==0)==_trial.local &&
                  (_resolution.selectedSegment==1)==_trial.uhd(); }
@@ -340,7 +346,10 @@ NSString *selectionName(const ABTrial &trial) {
     if (note.object==_amount) {
         try { _slider.doubleValue=[self roughness]; } catch (const std::exception &) {}
         [self draftChanged];
-    } else if (_complete) [self message:@"The prediction will be saved with the next run."];
+    } else if (note.object==_prediction) {
+        ++_draftRevision;
+        [self message:@"The next comparison will use this prediction."];
+    }
 }
 - (BOOL)running { return _runner!=nil || _observing; }
 - (BOOL)ownsRun { return _runner!=nil; }
@@ -534,7 +543,7 @@ NSString *selectionName(const ABTrial &trial) {
     next.prediction=_prediction.stringValue;
     next.marks=_canvas.points ?: @[];
     next.setUHD(_resolution.selectedSegment==1);
-    next.directory.clear();
+    next.detachOutputs();
     return next;
 }
 - (void)enqueue:(id)sender {
@@ -542,6 +551,7 @@ NSString *selectionName(const ABTrial &trial) {
     [self.window makeFirstResponder:_canvas];
     try {
         auto draft=[self draft];
+        auto revision=_draftRevision;
         _adding=YES;
         [self refreshQueueControls];
         [self message:@"Saving comparison…"];
@@ -551,6 +561,7 @@ NSString *selectionName(const ABTrial &trial) {
             [self refreshQueueControls];
             if (error) [self issue:error];
             else [self message:[NSString stringWithFormat:@"Queued #%lu   ·   %@",count,
+                revision!=self->_draftRevision?@"Later edits are still a draft":
                 [self->_editor wranglerRunning]?@"Rendering continues":@"Open Wrangler (⌘J)"]];
         }];
     } catch (const std::exception &e) {

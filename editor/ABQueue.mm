@@ -139,6 +139,14 @@ ABTrial openJob(NSDictionary *job) {
     return cursor+1; // Running, parked or failed. Keep the recovery point in place.
 }
 
++ (ABTrial)draftForJob:(NSDictionary *)job {
+    if (![[self snapshot][@"jobs"] containsObject:job])
+        throw std::runtime_error("This comparison is no longer in the queue.");
+    auto draft=openJob(job);
+    draft.detachOutputs();
+    return draft;
+}
+
 + (void)moveJob:(NSString *)identifier beforeJob:(NSString *)target {
     Edit lock;
     auto old=[self snapshot];

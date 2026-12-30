@@ -16,6 +16,7 @@
 // The target is another waiting job, or nil for the end of the list.
 + (void)moveJob:(NSString *)identifier beforeJob:(NSString *)target;
 + (NSUInteger)firstWaiting:(NSDictionary *)snapshot;
++ (studio::ABTrial)draftForJob:(NSDictionary *)job;
 + (void)removeJob:(NSString *)identifier;
 + (void)clearCompleted;
 + (std::filesystem::path)directory:(NSDictionary *)job;

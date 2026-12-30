@@ -4,6 +4,8 @@
 
 @protocol WranglerDelegate
 - (void)composeComparison:(id)sender;
+- (BOOL)draftAvailable;
+- (void)presentTrial:(const studio::ABTrial &)trial;
 - (BOOL)trialAvailable;
 - (void)reviewTrial:(NSString *)path;
 - (void)renderDidEnd:(BOOL)saved;

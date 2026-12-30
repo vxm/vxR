@@ -99,7 +99,7 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     NSUInteger _completed,_firstWaiting;
     NSString *_state,*_shown;
     BOOL _saving,_finishing,_automatic;
-    NSButton *_start,*_stop,*_review,*_clear,*_remove,*_up,*_down,*_next;
+    NSButton *_start,*_stop,*_review,*_clear,*_remove,*_up,*_down,*_next,*_variant;
     NSTextField *_count,*_message,*_estimate,*_empty,*_phase;
     NSProgressIndicator *_progress;
     LiveRenderView *_live;
@@ -124,10 +124,13 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     title.autoresizingMask=top;
     _count=label(v,NSMakeRect(243,547,296,20),13,YES);
     _count.autoresizingMask=top;
-    auto settings=label(v,NSMakeRect(540,547,290,20),12);
+    auto settings=label(v,NSMakeRect(540,547,150,20),12);
     settings.stringValue=@"16 spp    ·    2 workers";
     settings.alignment=NSTextAlignmentRight;
     settings.autoresizingMask=top|right;
+    _variant=button(v,@"New variant…",NSMakeRect(703,539,140,35),self,@selector(variant:));
+    _variant.autoresizingMask=top|right;
+    _variant.toolTip=@"Open a fresh A/B draft from the selected pin, including its settings and marks. The original stays in place.";
     auto add=button(v,@"A/B workspace…",NSMakeRect(846,539,155,35),editor,@selector(composeComparison:));
     add.autoresizingMask=top|right;
     add.toolTip=@"Return to your draft to add another comparison, or pin a selection from Studio.";
@@ -250,6 +253,7 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     _remove.enabled=idle && row>=0;
     _clear.enabled=idle && _completed;
     _review.enabled=row>=0 && (NSUInteger)row<_completed;
+    _variant.enabled=!_saving && !_finishing && row>=0 && (NSUInteger)row<_jobs.count;
     _stop.hidden=!self.running;
     _stop.enabled=!_finishing && _completed<_jobs.count;
     _start.enabled=(!_saving || self.running) && !_finishing && _jobs.count>_completed;
@@ -370,6 +374,13 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     // Review is read-only with respect to the queued snapshots. Studio
     // continues to guard all standalone render launches while we own a run.
     if (self.running || [_editor trialAvailable]) [_editor reviewTrial:ns((dir/"trial.json").string())];
+}
+- (void)variant:(id)sender {
+    if (!_variant.enabled || ![_editor draftAvailable]) return;
+    try {
+        auto draft=[ABQueue draftForJob:_jobs[_table.selectedRow]];
+        [_editor presentTrial:draft];
+    } catch (const std::exception &e) { [self message:ns(e.what()) warning:YES]; }
 }
 - (void)enqueue:(const ABTrial &)trial completion:(void (^)(NSString *,NSUInteger))completion {
     if (_saving || _finishing) { completion(@"Wait for the current save to finish.",0); return; }

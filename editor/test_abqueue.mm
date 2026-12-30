@@ -147,8 +147,12 @@ void liveEdits() {
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     check(fs::exists("rendering"),"First queued renderer did not launch");
     const auto active=readFile(dir/"paused.json");
-    draft.roughness=.42;
-    [ABQueue enqueue:draft];
+    auto copy=[ABQueue draftForJob:first];
+    check(copy.directory.empty() && copy.queuedDigest().empty() && copy.inputs &&
+          [copy.marks isEqual:draft.marks] && copy.local==draft.local &&
+          copy.roughness==draft.roughness,"Active pin did not produce a detached draft");
+    copy.roughness=.42;
+    [ABQueue enqueue:copy];
     draft.roughness=.58;
     draft.local=false;
     [ABQueue enqueue:draft];
@@ -261,7 +265,13 @@ void test(const fs::path &exe) {
     NSDictionary *job=[ABQueue snapshot][@"jobs"][0];
     auto pin=ABTrial::openQueued([ABQueue directory:job]/"trial.json",str(job[@"digest"]));
     check(pin.uhd() && [pin.marks isEqual:draft.marks],"Queued 4K trial lost its raster or marks");
+    auto fresh=[ABQueue draftForJob:job];
+    check(fresh.uhd() && [fresh.marks isEqual:draft.marks],"New variant lost 4K settings");
+    fresh.setUHD(false);
+    fresh.saveMarks(@[]);
+    check([[ABQueue draftForJob:job].marks isEqual:draft.marks],"Variant changed existing pin");
     [ABQueue removeJob:job[@"id"]];
+    reject([&]{ [ABQueue draftForJob:job]; },"Created a variant from a stale selection");
 
     draft.setUHD(false);
     for (int i=0;i<3;++i) {
@@ -281,6 +291,7 @@ void test(const fs::path &exe) {
     check(first!=second && first!=third && second!=third,"Reused a pinned trial folder");
     const auto recipe=readFile(first/"trial.json");
     writeFile(first/"trial.json",recipe+"\n");
+    reject([&]{ [ABQueue draftForJob:jobs[0]]; },"Cloned a changed recipe");
     reject([]{ [[ABQueue new] runAutomatic:NO progress:progress]; },"Accepted a changed recipe");
     writeFile(first/"trial.json",recipe);
     [[ABQueue new] runAutomatic:YES progress:progress];

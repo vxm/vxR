@@ -175,8 +175,7 @@ void ABTrial::setUHD(bool enabled) {
         updated[@"settings"]=previewSettings(enabled);
         inputs=updated;
     }
-    directory.clear(); // A new size always starts a new run.
-    queuedDigest_.clear();
+    detachOutputs(); // A new size always starts a new run.
     uhd_=enabled;
     marks=converted.copy;
 }
