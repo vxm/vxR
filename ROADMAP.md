@@ -11,7 +11,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Area | Implemented | Remaining |
 | --- | --- | --- |
 | [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), transform gizmos, linked instances, saved groups, [live render monitoring](editor/README.md#watch-and-stop-a-render), [pause and resume](editor/README.md#pause-and-resume), [automatic recovery](editor/README.md#automatic-recovery) and [paired 4K roughness tests](editor/README.md#compare-at-4k) | More test parameters, sweeps, blind trials and regression tests |
-| Render Wrangler | In-process queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
+| Render Wrangler | In-process CLI queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs, [Studio A/B queue](editor/README.md#render-wrangler) with automatic recovery | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
 | Camera and transforms | Camera and mesh matrices, thin lens, [spherical prescriptions](README.md#spherical-lens-files), curved blades, [internal iris](README.md#internal-iris), barrel clipping, resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, [measured lens calibration, dispersion and distorted reprojection](#physical-lenses-first) |
@@ -254,12 +254,22 @@ We repeated the same Copper Court 4K test without pressing Pause. After we force
 
 All twelve recovered 4K files matched the uninterrupted run byte for byte across the RGB64 masters, EXRs and PNGs. We checked the three readings in Pair view and jumped to the copper highlight at 100% linked zoom. A separate 640 × 360 preview recovered 145,280 pixels and matched the uninterrupted preview in all three formats.
 
+**[Render Wrangler in Studio](editor/README.md#render-wrangler).** The CLI and Studio share ordered job dispatch. Studio pins an independent recipe per comparison at enqueue time. The queue runs with two workers, shows live energy and progress, estimates raw master storage and supports reviewing a completed comparison while the next one renders. Reopening Studio after a crash verifies the completed jobs and resumes the active stage before moving on. A manual pause holds the entire queue.
+
+The [queue test](editor/test_abqueue.mm) runs three comparisons through a disposable renderer. It forces an exit in the second comparison and again during verification, checks all eleven stage launches in order, and exercises recovery when the result reached disk before the queue advanced. A changed recipe or replaced output blocks continuation.
+
+**Live Copper Court queue test.** We queued two native 3840 × 2160 comparisons at 16 samples per pixel, seed 271828 and two workers. The first changed the linked pair from roughness 0.33 to 0.48. The second changed the shared copper shader from 0.33 to 0.21. Each kept three 54 × 54 measurement patches.
+
+During the first baseline, a forced Studio exit restored 648,000 pixels. Pause and Quit held the whole queue until an explicit resume restored 765,416 pixels. Terminating both Studio and the renderer then restored 2,767,200 pixels. We reviewed the first pair while the second rendered. Terminating both processes again during the second comparison's A/A repeat restored 347,880 pixels. The first comparison and second baseline kept their original timestamps. Both jobs finished. All 21 files passed their recorded digest checks. All 18 with an uninterrupted reference matched byte for byte, including the interrupted RGB64 masters. The new shared B had no prior reference.
+
+At (1659, 890) the central highlight's mean linear Y was 1.8175 in A, 1.1984 in the rougher local B and 2.3358 in the smoother shared B. The latter showed sharper reflections across all three statues. Compare each variant with A separately because the two edits affect different sets of objects.
+
 ### Next workspace milestones
 
 - **Test storage failures.** Exercise a full disk and a real power interruption on a dedicated test machine. The forced exits and truncated write above test process recovery and journal validation. Hardware and filesystem behavior still determine which recent writes survive a power cut.
 - **Expand the recipe.** Add lens, lighting, material and integrator overrides, a readable parameter diff, build options and the display transform. Import older renders for read-only comparison and flag unknown settings.
 - **Extend the comparator.** Add linked exposure, channel isolation and path layers to the synchronized pan and zoom controls.
-- **Spend samples deliberately.** Connect Studio's resumable paired runs to Wrangler with a shared two-worker default and a disk estimate. Request independent references where needed. Draw a region to set `--detail`, which adds samples there while rendering the full frame. Report actual regional sample counts, elapsed time and peak memory. A detail region can outsample the nominal reference.
+- **Spend samples deliberately.** Request independent references where needed. Draw a region to set `--detail`, which adds samples there while rendering the full frame. Report actual regional sample counts, elapsed time and peak memory. A detail region can outsample the nominal reference.
 - **Keep a decision record.** Save synchronized crops, measurements, a short verdict and a replay command. Search by scene, group, renderer revision or unresolved question. Turn a confirmed failure into a small regression test. Keep an inconclusive result open.
 
 ### Decide what evidence would change our minds
