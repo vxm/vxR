@@ -4,6 +4,10 @@
 #import "ABWorkspace.h"
 #import "WranglerWindow.h"
 #import "SweepWindow.h"
+#import "NodeWindow.h"
+#import "ParticleWindow.h"
+#include "InstanceBake.h"
+#include "NodeGraph.h"
 #import "LiveRenderView.h"
 #import "SavedGroupsView.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -148,7 +152,7 @@ NSString *symbol(const std::string &type) {
 @end
 
 @interface Studio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSMenuDelegate,NSTableViewDataSource,NSTableViewDelegate,
-                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,SavedGroupsDelegate,ABWorkspaceDelegate,WranglerDelegate>
+                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,SavedGroupsDelegate,ABWorkspaceDelegate,WranglerDelegate,NodeEditorDelegate>
 @property(nonatomic,copy) NSString *initialPath;
 @property(nonatomic,copy) NSString *smoke;
 @end
@@ -168,6 +172,8 @@ NSString *symbol(const std::string &type) {
     ABWorkspace *_workspace;
     WranglerWindow *_wrangler;
     SweepWindow *_sheet;
+    NodeWindow *_graph;
+    ParticleWindow *_particles;
     std::vector<size_t> _rows;
     NSInteger _selection;
     NSIndexSet *_group;
@@ -237,6 +243,9 @@ NSString *symbol(const std::string &type) {
     [edit addItemWithTitle:@"New Mesh Instance" action:@selector(newInstance:) keyEquivalent:@"D"].target=self;
     [edit addItemWithTitle:@"New Group from Selection…" action:@selector(newGroup:) keyEquivalent:@"g"].target=self;
     [edit addItemWithTitle:@"Delete Node…" action:@selector(remove:) keyEquivalent:@"\x7f"].target=self;
+    auto scene=group(@"Scene");
+    [scene addItemWithTitle:@"Node Editor…" action:@selector(showNodes:) keyEquivalent:@"n"].target=self;
+    [scene addItemWithTitle:@"Particle Lab…" action:@selector(showParticles:) keyEquivalent:@"p"].target=self;
     NSApp.mainMenu=main;
 }
 
@@ -263,8 +272,11 @@ NSString *symbol(const std::string &type) {
     button(header,@"Save a Copy…",NSMakeRect(273,10,114,32),self,@selector(saveCopy:));
     _undo=button(header,@"Undo",NSMakeRect(402,10,64,32),self,@selector(undo:));
     _redo=button(header,@"Redo",NSMakeRect(465,10,64,32),self,@selector(redo:));
-    _feedback=label(header,@"",NSMakeRect(545,16,w-930,20),12);
+    _feedback=label(header,@"",NSMakeRect(545,16,w-1010,20),12);
     _feedback.autoresizingMask=NSViewWidthSizable;
+    auto graph=button(header,@"Nodes…",NSMakeRect(w-460,9,83,34),self,@selector(showNodes:));
+    graph.autoresizingMask=trailing;
+    graph.toolTip=@"Inspect and edit scene connections (⌘N)";
     auto queue=button(header,@"Wrangler…",NSMakeRect(w-375,9,104,34),self,@selector(showWrangler:));
     queue.autoresizingMask=trailing;
     queue.toolTip=@"View and run the A/B queue (⌘J)";
@@ -688,6 +700,7 @@ NSString *symbol(const std::string &type) {
     return input;
 }
 - (void)inspector {
+    [self refreshSceneTools];
     _building=true;
     [self refreshGroups];
     const CGFloat width=NSWidth(_properties.bounds)-30;
@@ -816,6 +829,7 @@ NSString *symbol(const std::string &type) {
         [_viewport load:_doc directory:_path.parent_path() reset:NO];
         [self syncSolo];
         [self refreshGroups];
+        [self refreshSceneTools];
         if (camera && key=="transform") [_viewport cameraView:nil];
         [self status];
         input.toolTip=input.stringValue;
@@ -1133,7 +1147,10 @@ NSString *symbol(const std::string &type) {
 }
 - (BOOL)windowShouldClose:(NSWindow *)window { return [self mayExit]; }
 - (void)windowWillClose:(NSNotification *)note {
-    if (note.object==_window) { _closed=true; [_workspace stop]; [_workspace close]; [_resultPanel close]; }
+    if (note.object==_window) {
+        _closed=true; [_workspace stop]; [_workspace close]; [_resultPanel close];
+        [_graph close]; [_particles close]; [_sheet close];
+    }
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
     if (!_closed && ![self mayExit]) return NSTerminateCancel;
@@ -1172,6 +1189,66 @@ NSString *symbol(const std::string &type) {
     NSString *file=ns((root()/"editor/examples/Copper-Court.vx").string());
     if (_path.empty()) [self loadInitialScene:file];
     else [self openPath:file];
+}
+- (NSString *)selectedPrototype {
+    if (_group || ![self hasSelection]) return nil;
+    const auto &n=_doc.nodes()[_selection];
+    if (!n.active()) return nil;
+    if (n.type=="vxGeometry" && number(n,"prototype")==1) return ns(n.name);
+    if (n.type=="vxInstance") return ns(unquote(n.get("source")));
+    return nil;
+}
+- (void)refreshSceneTools {
+    if (_graph.window.visible) [_graph refresh:_doc selection:_selection];
+    if (_particles.window.visible) [_particles setPrototype:[self selectedPrototype]];
+}
+- (void)showNodes:(id)sender {
+    if (![_window makeFirstResponder:_viewport]) return;
+    if (!_graph) _graph=[[NodeWindow alloc] initWithEditor:self];
+    [_graph refresh:_doc selection:_selection];
+    [_graph showWindow:nil];
+}
+- (void)selectGraphNode:(NSUInteger)index { [self pick:index]; }
+- (void)inspectGraphNode:(id)sender {
+    if ([self hasSelection] && _group) [self pick:_selection];
+    [_window makeKeyAndOrderFront:nil];
+}
+- (void)connectOutput:(NSUInteger)provider input:(NSUInteger)consumer field:(NSString *)field {
+    if (![_window makeFirstResponder:_viewport]) return;
+    try {
+        bool inherit=provider==NSNotFound;
+        bool changed=inherit?inheritShader(_doc,consumer):connectNode(_doc,consumer,str(field),provider);
+        if (!changed) { [_graph message:@"Already connected."]; return; }
+        _selection=consumer; _group=nil; _search.stringValue=@"";
+        [self sync:NO];
+        [_graph message:inherit?@"Material inherited from the mesh prototype.":@"Connection updated. Undo restores the previous input."];
+    } catch (const std::exception &e) { [_graph message:ns(e.what())]; }
+}
+- (BOOL)bake:(const InstanceSnapshot &)snapshot radius:(double)radius {
+    if (![_window makeFirstResponder:_viewport]) return NO;
+    try {
+        if (snapshot.prototype!=str([self selectedPrototype]))
+            throw std::runtime_error("Choose the current prototype again.");
+        auto first=bakeInstances(_doc,snapshot,radius,_path.parent_path());
+        _selection=first;
+        _group=snapshot.instances.size()>1?[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(first,snapshot.instances.size())]:nil;
+        _search.stringValue=@"";
+        [self sync:NO];
+        [_window makeKeyAndOrderFront:nil];
+        return YES;
+    } catch (const std::exception &e) { alert(ns(e.what())); return NO; }
+}
+- (void)showParticles:(id)sender {
+    if (![_window makeFirstResponder:_viewport]) return;
+    if (!_particles) {
+        _particles=[[ParticleWindow alloc] init];
+        __weak Studio *weak=self;
+        _particles.bake=^BOOL(const InstanceSnapshot &snapshot,double radius) {
+            return [weak bake:snapshot radius:radius];
+        };
+    }
+    [_particles setPrototype:[self selectedPrototype]];
+    [_particles showWindow:nil];
 }
 - (void)showWrangler:(id)sender { [_wrangler showWindow:nil]; }
 - (void)openSweep:(NSString *)identifier {

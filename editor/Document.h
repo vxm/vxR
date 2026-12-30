@@ -41,6 +41,8 @@ public:
     }
 
     bool set(std::size_t index, const std::string &key, const std::string &rawValue);
+    // Remove the complete assignment line to restore an optional field's default.
+    bool eraseField(std::size_t index, const std::string &key);
     // Validate and apply all fields of one node as a single undoable edit.
     bool setMany(std::size_t index, const std::vector<std::pair<std::string, std::string>> &changes);
     // One undo step. A clone, if given, appends an edited copy of an existing

@@ -262,6 +262,7 @@ struct Tile {
     }
 }
 - (void)drawRect:(NSRect)dirty {
+    NSRectClip(self.bounds);
     fill(dirty,0x181d25);
     if (_view.ready()) [self drawGrid:_view exporting:NO];
 }

@@ -77,9 +77,7 @@ struct PlyReader {
     }
 };
 
-} // namespace
-
-Mesh loadPLY(const std::filesystem::path &path, bool smooth) {
+Mesh readPLY(const std::filesystem::path &path, bool smooth, PLYBounds *bounds) {
     PlyReader in(path);
     const auto header = [&]() {
         std::string s(in.next());
@@ -119,7 +117,14 @@ Mesh loadPLY(const std::filesystem::path &path, bool smooth) {
     const auto bytes = std::filesystem::file_size(path);
     if (bytes < 6ULL*count + 8ULL*faces)
         throw std::runtime_error("Truncated PLY data");
-    const bool authored = std::max({nx, ny, nz}) < props.size();
+    if (bounds) {
+        auto u = field("u"), v = field("v");
+        if (std::min(u, v) == props.size()) { u = field("s"); v = field("t"); }
+        if (std::min(u, v) == props.size()) { u = field("texture_u"); v = field("texture_v"); }
+        if ((u == props.size()) != (v == props.size())) throw std::runtime_error("Incomplete PLY UV pair");
+        bounds->hasUV = u < props.size();
+    }
+    const bool authored = !bounds && std::max({nx, ny, nz}) < props.size();
     const bool flat = !smooth && !authored;
     std::vector<Vec> points(count), normals(flat ? 0 : count);
     for (Index i = 0; i < count; ++i) {
@@ -131,12 +136,23 @@ Mesh loadPLY(const std::filesystem::path &path, bool smooth) {
     }
 
     Mesh mesh;
-    mesh.vertices.reserve(flat ? 3*faces : count);
-    mesh.indices.reserve(3*faces);
+    std::vector<bool> used;
+    if (bounds) used.resize(count);
+    else {
+        mesh.vertices.reserve(flat ? 3*faces : count);
+        mesh.indices.reserve(3*faces);
+    }
+    Index triangles = 0;
+    bool hasArea = false;
     auto triangle = [&](Index a, Index b, Index c) {
-        if (a >= count || b >= count || c >= count || mesh.indices.size() >= maxTriangles*3)
+        if (a >= count || b >= count || c >= count || ++triangles > maxTriangles)
             throw std::runtime_error("PLY index or triangle count out of range");
         const Vec normal = (points[b]-points[a]).cross(points[c]-points[a]);
+        if (bounds) {
+            used[a] = used[b] = used[c] = true;
+            hasArea = hasArea || std::hypot(normal.x, normal.y, normal.z) > 0;
+            return;
+        }
         for (auto i : {a, b, c}) {
             if (flat) {
                 mesh.indices.push_back(Index(mesh.vertices.size()));
@@ -156,9 +172,41 @@ Mesh loadPLY(const std::filesystem::path &path, bool smooth) {
         if (n == 4) triangle(in.index(row), a, c);
         if (*in.skip(row)) throw std::runtime_error("Unexpected PLY face data");
     }
-    if (!flat)
+    if (bounds) {
+        if (!hasArea) throw std::runtime_error("Mesh has no nondegenerate faces");
+        bounds->minimum.fill(std::numeric_limits<double>::max());
+        bounds->maximum.fill(std::numeric_limits<double>::lowest());
+        for (Index i = 0; i < count; ++i) if (used[i]) {
+            const double p[] = {points[i].x, points[i].y, points[i].z};
+            for (int j = 0; j < 3; ++j) {
+                bounds->minimum[j] = std::min(bounds->minimum[j], p[j]);
+                bounds->maximum[j] = std::max(bounds->maximum[j], p[j]);
+            }
+        }
+        for (int j = 0; j < 3; ++j)
+            bounds->center[j] = .5*bounds->minimum[j] + .5*bounds->maximum[j];
+        const Vec center{bounds->center[0], bounds->center[1], bounds->center[2]};
+        for (Index i = 0; i < count; ++i) if (used[i]) {
+            const auto d = points[i] - center;
+            bounds->radius = std::max(bounds->radius, std::hypot(d.x, d.y, d.z));
+        }
+        if (!(bounds->radius > 0) || !std::isfinite(bounds->radius))
+            throw std::runtime_error("Invalid mesh extent");
+    } else if (!flat)
         for (Index i = 0; i < count; ++i) mesh.vertices.push_back(vertex(points[i], normals[i]));
     return mesh;
+}
+
+} // namespace
+
+Mesh loadPLY(const std::filesystem::path &path, bool smooth) {
+    return readPLY(path, smooth, nullptr);
+}
+
+PLYBounds loadPLYBounds(const std::filesystem::path &path) {
+    PLYBounds bounds;
+    readPLY(path, false, &bounds);
+    return bounds;
 }
 
 Mesh loadHeight(const std::filesystem::path &path, double width, double depth, double scale) {

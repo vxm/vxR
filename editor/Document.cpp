@@ -327,6 +327,25 @@ bool Document::set(std::size_t index, const std::string &key, const std::string 
     return setMany(index, {{key, rawValue}});
 }
 
+bool Document::eraseField(std::size_t index, const std::string &key) {
+    if (!validKey(key) || key == "name" || key == "type")
+        throw std::invalid_argument("Expected an optional field");
+    const auto range = ranges_.at(index);
+    const Field *match = nullptr;
+    for (const auto &field : nodes_[index].fields) if (field.key == key) {
+        if (match) throw std::invalid_argument("Duplicate field " + key);
+        match = &field;
+    }
+    if (!match) return false;
+    const auto before = text_.substr(range.offset, range.length);
+    const auto start = before.rfind('\n', match->offset);
+    const auto end = before.find('\n', match->offset);
+    if (start == std::string::npos || end == std::string::npos)
+        throw std::logic_error("Missing field boundaries");
+    commit(Edit{index, range.offset, before, before.substr(0, start+1) + before.substr(end+1)});
+    return true;
+}
+
 bool Document::setMany(std::size_t index,
                        const std::vector<std::pair<std::string, std::string>> &changes) {
     auto edit = prepare(index, changes);
