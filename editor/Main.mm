@@ -1171,8 +1171,8 @@ NSString *symbol(const std::string &type) {
     else [self openPath:file];
 }
 - (void)showWrangler:(id)sender { [_wrangler showWindow:nil]; }
-- (void)enqueue:(const ABTrial &)trial completion:(void (^)(NSString *,NSUInteger))completion {
-    [_wrangler enqueue:trial completion:completion];
+- (void)enqueue:(const ABTrial &)trial sweep:(SweepRange)range completion:(void (^)(NSString *,NSUInteger))completion {
+    [_wrangler enqueue:trial sweep:range completion:completion];
 }
 // Preparing a pin and reviewing saved files never launch a renderer.
 // Keep the stricter worker guard on Run, Resume and Start Queue.

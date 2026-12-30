@@ -5,6 +5,10 @@
 
 namespace studio {
 struct ABPixels;
+struct SweepRange {
+    double from=0, to=0;
+    NSUInteger count=0; // Zero keeps the single comparison workflow.
+};
 
 struct ABProgress {
     int leg=0, count=0;

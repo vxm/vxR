@@ -11,7 +11,7 @@
 - (void)openTrial:(id)sender;
 - (void)trialMenu:(NSButton *)sender;
 - (void)showWrangler:(id)sender;
-- (void)enqueue:(const studio::ABTrial &)trial completion:(void (^)(NSString *,NSUInteger))completion;
+- (void)enqueue:(const studio::ABTrial &)trial sweep:(studio::SweepRange)range completion:(void (^)(NSString *,NSUInteger))completion;
 @end
 
 @interface ABWorkspace : NSWindowController <NSWindowDelegate,NSTextFieldDelegate>

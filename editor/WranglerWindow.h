@@ -16,6 +16,6 @@
 @property(nonatomic,readonly) BOOL running;
 @property(nonatomic,readonly) BOOL adding;
 - (BOOL)recover;
-- (void)enqueue:(const studio::ABTrial &)trial completion:(void (^)(NSString *error,NSUInteger count))completion;
+- (void)enqueue:(const studio::ABTrial &)trial sweep:(studio::SweepRange)range completion:(void (^)(NSString *error,NSUInteger count))completion;
 - (void)pause:(id)sender;
 @end

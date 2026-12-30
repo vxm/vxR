@@ -208,6 +208,8 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     auto info=label(cell,NSMakeRect(12,8,336,19),12);
     info.stringValue=[NSString stringWithFormat:@"%@    %.4g → %.4g    ·    %@",j[@"shader"],
         [j[@"baseline"] doubleValue],[j[@"roughness"] doubleValue],[j[@"local"] boolValue]?@"Local copy":@"Shared shader"];
+    if (j[@"sweep"]) info.stringValue=[NSString stringWithFormat:@"Sweep %lu/%@   ·   %@    %.4g → %.4g",
+        [j[@"step"] unsignedIntegerValue]+1,j[@"steps"],j[@"shader"],[j[@"baseline"] doubleValue],[j[@"roughness"] doubleValue]];
     info.toolTip=info.stringValue;
     return cell;
 }
@@ -382,7 +384,7 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
         [_editor presentTrial:draft];
     } catch (const std::exception &e) { [self message:ns(e.what()) warning:YES]; }
 }
-- (void)enqueue:(const ABTrial &)trial completion:(void (^)(NSString *,NSUInteger))completion {
+- (void)enqueue:(const ABTrial &)trial sweep:(SweepRange)range completion:(void (^)(NSString *,NSUInteger))completion {
     if (_saving || _finishing) { completion(@"Wait for the current save to finish.",0); return; }
     _saving=YES;
     [self controls];
@@ -390,7 +392,12 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     ABQueue *queue=_owner ?: [ABQueue new];
     [queue scheduleAddition:^{
         NSString *error=nil, *identifier=nil;
-        try { identifier=[ABQueue enqueue:*snapshot]; }
+        try {
+            if (range.count) {
+                auto pins=[ABQueue enqueueSweep:*snapshot from:range.from to:range.to count:range.count];
+                identifier=pins.firstObject[@"id"];
+            } else identifier=[ABQueue enqueue:*snapshot];
+        }
         catch (const std::exception &e) { error=ns(e.what()); }
         dispatch_async(dispatch_get_main_queue(),^{
             self->_saving=NO;

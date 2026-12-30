@@ -59,7 +59,7 @@ NSString *selectionName(const ABTrial &trial) {
     NSArray<NSView *> *_inspection;
     NSTextField *_liveNote;
     int _liveLeg;
-    NSButton *_run,*_pause,*_apply,*_reveal,*_keep,*_open,*_clear,*_enqueue;
+    NSButton *_run,*_pause,*_apply,*_reveal,*_keep,*_open,*_clear,*_enqueue,*_sweep;
     NSSegmentedControl *_scope,*_mode,*_resolution;
     NSTextField *_zoom,*_budget,*_hints;
     NSProgressIndicator *_progress;
@@ -154,16 +154,18 @@ NSString *selectionName(const ABTrial &trial) {
     _warning=text(lhs,@"",NSMakeRect(20,49,264,50),12);
     _warning.usesSingleLineMode=NO;
     _warning.lineBreakMode=NSLineBreakByWordWrapping;
-    _enqueue=button(lhs,@"Add to Queue",NSMakeRect(13,9,143,33),self,@selector(enqueue:));
+    _enqueue=button(lhs,@"Add to Queue",NSMakeRect(8,9,110,33),self,@selector(enqueue:));
     _enqueue.toolTip=@"Pin this comparison in Render Wrangler with the selected resolution and settings";
-    auto wrangler=button(lhs,@"Wrangler…",NSMakeRect(156,9,131,33),_editor,@selector(showWrangler:));
+    _sweep=button(lhs,@"Sweep…",NSMakeRect(119,9,79,33),self,@selector(enqueue:));
+    _sweep.toolTip=@"Queue an evenly spaced roughness series with one pinned baseline.";
+    auto wrangler=button(lhs,@"Wrangler…",NSMakeRect(199,9,95,33),_editor,@selector(showWrangler:));
     wrangler.toolTip=@"View and run your comparison queue (⌘J)";
 
     lhs.autoresizingMask=NSViewHeightSizable;
     for (NSView *control in lhs.subviews) control.autoresizingMask=top;
     _users.autoresizingMask=NSViewHeightSizable;
     _timings.autoresizingMask=_warning.autoresizingMask=NSViewMaxYMargin;
-    _enqueue.autoresizingMask=wrangler.autoresizingMask=NSViewMaxYMargin;
+    _sweep.autoresizingMask=_enqueue.autoresizingMask=wrangler.autoresizingMask=NSViewMaxYMargin;
 
     _imageTitle=text(v,@"COMPARE",NSMakeRect(324,538,130,21),11,true);
     _imageTitle.autoresizingMask=top;
@@ -363,7 +365,7 @@ NSString *selectionName(const ABTrial &trial) {
     _run.enabled=!queueRunning && !_adding;
     _run.bezelColor=queueRunning?nil:ink(0x227a67);
     _run.toolTip=queueRunning?@"Pause Wrangler before starting a separate render.":nil;
-    _enqueue.enabled=!_paused && !_adding;
+    _sweep.enabled=_enqueue.enabled=!_paused && !_adding;
     _enqueue.bezelColor=queueRunning && !_paused?ink(0x227a67):nil;
 }
 - (void)monitor:(id)sender {
@@ -387,7 +389,7 @@ NSString *selectionName(const ABTrial &trial) {
     _run.toolTip=canStop?@"End the trial without saving a resume point. Use Pause to keep progress.":nil;
     _run.enabled=!busy || canStop;
     _amount.enabled=_slider.enabled=_scope.enabled=_prediction.enabled=_resolution.enabled=!busy && !_paused;
-    _enqueue.enabled=!busy && !_paused && !_adding;
+    _sweep.enabled=_enqueue.enabled=!busy && !_paused && !_adding;
     _keep.title=_paused?@"Close":@"Keep A";
     _reveal.hidden=canPause;
     _open.enabled=_keep.enabled=!_runner;
@@ -520,8 +522,10 @@ NSString *selectionName(const ABTrial &trial) {
 - (void)finishComparison:(ABCanvasContent *)content {
     try {
         auto t=_trial.times();
-        if (t) _timings.stringValue=[NSString stringWithFormat:@"A   %.1f s          B   %.1f s",
-                                      [t[@"A"] doubleValue],[t[@"B"] doubleValue]];
+        if (t) {
+            NSString *a=[t[@"A"] doubleValue]==0?@"reused":[NSString stringWithFormat:@"%.1f s",[t[@"A"] doubleValue]];
+            _timings.stringValue=[NSString stringWithFormat:@"A   %@          B   %.1f s",a,[t[@"B"] doubleValue]];
+        }
     } catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
     [_canvas present:content];
     _canvas.captionA=[NSString stringWithFormat:@"A    ·    Roughness %@",stringFromValue(_trial.material.roughness)];
@@ -549,20 +553,68 @@ NSString *selectionName(const ABTrial &trial) {
     next.detachOutputs();
     return next;
 }
+- (BOOL)chooseSweep:(SweepRange &)range forTrial:(const ABTrial &)trial {
+    NSAlert *dialog=[NSAlert new];
+    dialog.messageText=@"Roughness sweep";
+    dialog.informativeText=[NSString stringWithFormat:@"%@    ·    %@    ·    %d × %d\nA stays at %@. Both endpoints are included. Matching verified controls can be reused.",
+        ns(trial.scene.nodes()[trial.material.shader].name),trial.local?@"Local copy":@"Shared shader",
+        trial.width(),trial.height(),stringFromValue(trial.material.roughness)];
+    [dialog addButtonWithTitle:@"Add Sweep"];
+    [dialog addButtonWithTitle:@"Cancel"];
+    auto view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,330,92)];
+    auto field=[&](CGFloat x,NSString *name,NSString *value) {
+        auto title=[NSTextField labelWithString:name];
+        title.frame=NSMakeRect(x,68,100,20);
+        [view addSubview:title];
+        auto box=[NSTextField textFieldWithString:value];
+        box.frame=NSMakeRect(x,39,99,26);
+        box.accessibilityLabel=name;
+        [view addSubview:box];
+        return box;
+    };
+    auto from=field(0,@"From",@"0.1"),to=field(115,@"To",@"0.7"),count=field(230,@"Values",@"7");
+    auto help=[NSTextField labelWithString:@"Choose 2–15 values between 0 and 1."];
+    help.frame=NSMakeRect(0,3,330,26);
+    help.font=[NSFont systemFontOfSize:12];
+    [view addSubview:help];
+    dialog.accessoryView=view;
+    dialog.window.initialFirstResponder=from;
+    auto parse=[](NSTextField *box,double &out){
+        std::istringstream input(str(box.stringValue));
+        return (input>>out) && (input>>std::ws).eof() && std::isfinite(out);
+    };
+    while ([dialog runModal]==NSAlertFirstButtonReturn) {
+        double n;
+        if (parse(from,range.from) && parse(to,range.to) && parse(count,n) &&
+            range.from>=0 && range.to<=1 && range.from<range.to && n>=2 && n<=15 && n==std::floor(n)) {
+            range.count=static_cast<NSUInteger>(n);
+            return YES;
+        }
+        help.textColor=NSColor.systemRedColor;
+        help.stringValue=@"Use 0 ≤ From < To ≤ 1 and 2–15 whole values.";
+    }
+    return NO;
+}
 - (void)enqueue:(id)sender {
     if (!_enqueue.enabled || ![_editor draftAvailable]) return;
     [self.window makeFirstResponder:_canvas];
     try {
         auto draft=[self draft];
+        SweepRange range;
+        if (sender==_sweep && ![self chooseSweep:range forTrial:draft]) return;
         auto revision=_draftRevision;
         _adding=YES;
         [self refreshQueueControls];
-        [self message:@"Saving comparison…"];
-        [_editor enqueue:draft completion:^(NSString *error,NSUInteger count) {
+        [self message:range.count?@"Preparing sweep…":@"Saving comparison…"];
+        [_editor enqueue:draft sweep:range completion:^(NSString *error,NSUInteger count) {
             self->_adding=NO;
             if (self->_closed) return;
             [self refreshQueueControls];
             if (error) [self issue:error];
+            else if (range.count) {
+                [self message:[NSString stringWithFormat:@"Queued %lu roughness values.",range.count]];
+                [self->_editor showWrangler:nil];
+            }
             else [self message:[NSString stringWithFormat:@"Queued #%lu   ·   %@",count,
                 revision!=self->_draftRevision?@"Later edits are still a draft":
                 [self->_editor wranglerRunning]?@"Rendering continues":@"Open Wrangler (⌘J)"]];
