@@ -403,6 +403,37 @@ Once both renders finish, use the [4K slider](scenes/brutalist/compare.html#copp
 
 Exposed metal retains measured copper Fresnel. As coverage increases, dark oxide and then blue-green verdigris replace part of the metallic area with a rougher dielectric. These pigments use approximate linear RGB values and share one effective GGX roughness with the metal. The control describes an appearance and has no calibration in years.
 
+#### Measured mineral patina
+
+[Measured Venus](scenes/brutalist/measured.vx) adds `patinaSpectrum = "usgs"` to the aged copper shader. The amount stays at 0.625. Omit the spectrum to reproduce the original finish. Both variants use the same copper Fresnel, spatial pattern, surface normals, roughness field, camera and HDR dome.
+
+```sh
+mkdir -p images/brutalist
+./build/vxR -r -scene scenes/brutalist/measured.vx --accel bvh --seed 271828 --rng path --quiet \
+  --out brutalist/measured-4k.png --stats-out images/brutalist/measured-4k.json \
+  --checkpoint images/brutalist/measured-4k.vxcp
+```
+
+After rendering both aged versions, compare the [full frames](scenes/brutalist/compare.html#measured) or [matching detail crops](scenes/brutalist/compare.html#minerals). The [USGS spectra](data/spectra/README.md#copper-mineral-deposits) give the dark and green deposits their absolute reflectance. The shader treats this as a diffuse return on the converted area. It omits the original pigment brightness modulation and dielectric gloss on that area, so the comparison includes a change in angular response as well as colour. The measured samples represent minerals. The spatial coverage and scattering model are assumptions. The engine integrates the spectra under D65 once and continues tracing in RGB under the selected scene lighting.
+
+#### Sun Court under a concrete roof
+
+[Roof](scenes/brutalist/roof.vx) adds one mesh above Measured Venus. Slabs sit on the existing beams at 10.72 m. The openings admit sunlight onto the stair, a pier and the sand in front of Venus. A deep edge shades the foreground. The [direct control](scenes/brutalist/roof-direct.vx) changes only `rayDepth` from 10 to 0. Use the same HDRI and fixed exposure. The [generator](tools/brutalist_roof.py) rebuilds both scenes and their mesh from `measured.vx`.
+
+```sh
+mkdir -p images/brutalist
+for name in roof-direct roof
+do
+  ./build/vxR -r -scene "scenes/brutalist/$name.vx" --accel bvh --seed 271828 --rng path --quiet \
+    --out "brutalist/$name-4k.png" --stats-out "images/brutalist/$name-4k.json" \
+    --checkpoint "images/brutalist/$name-4k.vxcp"
+done
+```
+
+Use the slider to compare [open and covered](scenes/brutalist/compare.html#roof), [direct and total light](scenes/brutalist/compare.html#bounce) or [the face and drapery](scenes/brutalist/compare.html#shade). Once all four frames are available, run `python3 -B tools/compare_sun_court.py --save-indirect` with NumPy and Pillow. This subtracts the unfiltered depth-zero RGB64 array from depth ten before display conversion and writes `roof-indirect-4k.npy` and `roof-indirect-4k.png`. The PNG keeps the original exposure and will show sample noise.
+
+Depth zero retains direct sunlight, sky and their specular highlights. The difference includes diffuse and glossy reflections from all surfaces with up to ten additional hits. It cannot separate the contributions of individual objects. Keep both roof runs on identical assets and path-addressed sampling.
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.

@@ -153,9 +153,22 @@ Use the raw RGB64 arrays with weights (0.2126729, 0.7151522, 0.0721750). The thr
 
 **Weathered Gusts.** The [4K scene](README.md#weathered-sun-court-in-4k) uses a 961 × 1601 height map with 3,072,000 triangles. Compared at the original sample locations, the finer ripples and slope relaxation change the bed by 3.1 mm RMS. The camera, Venus and single HDR dome keep their original transforms. Mesh chips break up the concrete edges. A common wear pattern changes both reflected colour and roughness.
 
-**Copper patina.** [Aged Venus](README.md#aging-the-copper-venus) adds object-space oxide and verdigris coverage to measured copper, with curvature-dependent wear. The matched scenes differ only by `copperPatina`. [Regression tests](tools/test_copper_patina.py) check the zero setting, translation, repeatability across worker counts and invalid materials. Shader tests check reciprocity and the direction of wear. The pigments are approximate. Measured patina spectra, separate roughness lobes and a model of corrosion over time remain open.
+**Copper patina.** [Aged Venus](README.md#aging-the-copper-venus) adds object-space oxide and verdigris coverage to measured copper, with curvature-dependent wear. The matched scenes differ only by `copperPatina`. [Regression tests](tools/test_copper_patina.py) check the zero setting, translation, repeatability across worker counts and invalid materials. Shader tests check reciprocity and the direction of wear.
+
+**Measured mineral patina.** The optional [USGS profile](README.md#measured-mineral-patina) uses laboratory reflectance spectra of cuprite and malachite as proxies for deposits. The mineral area has a separate diffuse response. Tests cover the integrated RGB values, the original dielectric fraction, reciprocity, diffuse and specular separation, and the sampling density at full coverage. Measuring angular scattering on patinated copper, separating roughness by layer and relating corrosion to time or thickness remain open.
 
 **Sun Court copper comparison.** Both [4K frames](scenes/brutalist/compare.html#detail) used 256 fixed samples per pixel, depth 10, seed 271828, two workers and the same Kloofendal HDR dome and physical lens. With the same patch coordinates as above multiplied by six, mean unfiltered scene-linear luminance changed from 0.12974 to 0.07539 on the face and from 0.12690 to 0.04063 below the ribs at `copperPatina = 0.625`. The shaded step changed from 0.02786 to 0.02681. The comparison shows the response at one view and exposure. It does not establish optical accuracy against a measured sample.
+
+**Upper roof and indirect illumination.** The [roof study](README.md#sun-court-under-a-concrete-roof) keeps the lens, exposure, geometry below the roof and HDRI fixed. All four runs used 3840 × 2160, 256 samples per pixel, path sampling and seed 271828. The [analysis](tools/compare_sun_court.py) uses mean unfiltered RGB64 luminance and the same patches as the previous 4K test.
+
+| Region | Original patina | USGS minerals | Minerals under roof, direct | Minerals under roof, depth 10 | Indirect share under roof |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frame | 0.08523 | 0.08473 | 0.02765 | 0.03321 | 16.7% |
+| Face | 0.07539 | 0.07087 | 0.01624 | 0.03591 | 54.8% |
+| Below ribs | 0.04063 | 0.03616 | 0.00906 | 0.01821 | 50.2% |
+| Shaded step | 0.02681 | 0.02666 | 0.01157 | 0.01516 | 23.7% |
+
+The first two columns compare the full patina models in the open court. The roof lowers mean frame luminance by 60.8% relative to the open mineral version. The indirect share is the depth-ten minus direct mean divided by the depth-ten mean under that roof. It includes both diffuse and glossy paths from all surfaces. The unfiltered difference was nonnegative in every channel. Adding it back to direct light reconstructed the depth-ten array within 2.8 × 10⁻¹⁷ per channel. This checks the arithmetic on the matched frames. It does not measure convergence.
 
 **Open.** Test convergence at larger depths and across seeds. Compare the [broken crests](scenes/brutalist/gusts.vx) with measured ripple spacing in a real sheltered site. The current drift shapes use procedural waves with slope relaxation. A wind and sediment simulation and explicit scattering between grains remain separate research questions.
 

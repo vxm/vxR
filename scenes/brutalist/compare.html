@@ -35,6 +35,11 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
       <option value="gusts">Broken ripples · depth 10</option>
       <option value="copper">Aged copper · 4K</option>
       <option value="detail">Aged copper · detail</option>
+      <option value="measured">Mineral patina · 4K</option>
+      <option value="minerals">Mineral patina · detail</option>
+      <option value="roof">Upper roof · 4K</option>
+      <option value="bounce">Bounced light · 4K</option>
+      <option value="shade">Bounced light · detail</option>
     </select>
   </label>
 </header>
@@ -69,23 +74,39 @@ const notes = {
   neutral: 'Watch the band of light below the ribs. The neutral control changes the two sand pigments to greys of matching linear luminance. The quartz grains keep their colour.',
   gusts: 'Follow the lower edge of the frame. Two crossing ripple patterns break up the foreground crests. The statue and the slope at its waist stay in place.',
   copper: 'Drag across Venus to compare the two finishes. The only scene change is copperPatina at 0.625. Choose detail for a closer look.',
-  detail: 'Both crops show the same 864 × 1080 pixels of the 4K frames. Follow the copper highlights on the face and the blue-green deposits along the folds.'
+  detail: 'Both crops show the same 864 × 1080 pixels of the 4K frames. Follow the copper highlights on the face and the blue-green deposits along the folds.',
+  measured: 'Both finishes use the same weathering pattern. The right image uses measured cuprite and malachite reflectance with a diffuse response on the deposits.',
+  minerals: 'Compare the darker areas around the eyes and the deposits in the folds. The slider shows matching 864 × 1080 crops. Both finishes keep measured Fresnel on exposed copper.',
+  roof: 'Only the upper concrete structure changes. Both images use the mineral patina, the same exposure and up to ten bounces.',
+  bounce: 'The roof stays fixed. The left image includes the visible sky and direct HDR illumination. The right also includes light reflected from other surfaces.',
+  shade: 'Watch the cheek and the folds. The extra light includes diffuse interreflection and glossy reflections throughout the hall.'
 };
+const pairs = {
+  copper: ['weathered-4k', 'aged-4k', 'Original copper', 'Aged copper'],
+  measured: ['aged-4k', 'measured-4k', 'Original patina', 'USGS mineral patina'],
+  roof: ['measured-4k', 'roof-4k', 'Open court', 'Upper roof'],
+  bounce: ['roof-direct-4k', 'roof-4k', 'Direct light only', 'Up to ten bounces']
+};
+const crops = {detail: 'copper', minerals: 'measured', shade: 'bounce'};
 function display() {
-  const aged = mode.value === 'copper' || mode.value === 'detail';
+  const detail = Object.hasOwn(crops, mode.value);
+  const pair = pairs[crops[mode.value] || mode.value];
+  const is4k = Boolean(pair);
+  const [first, second, firstLabel, secondLabel] = pair ||
+      [mode.value, 'court', mode.selectedOptions[0].text, 'Golden sand · depth 10'];
   const folder = '../../images/brutalist/';
-  const a = folder + (aged ? 'weathered-4k' : mode.value);
-  const b = folder + (aged ? 'aged-4k' : 'court');
+  const a = folder + first;
+  const b = folder + second;
   missing.hidden = true;
-  frame.classList.toggle('detail', mode.value === 'detail');
-  document.querySelector('nav').hidden = aged;
-  if (!aged) for (const img of document.querySelectorAll('nav img')) img.src = img.parentElement.href;
+  frame.classList.toggle('detail', detail);
+  document.querySelector('nav').hidden = is4k;
+  if (!is4k) for (const img of document.querySelectorAll('nav img')) img.src = img.parentElement.href;
   left.src = a + '.png';
   right.src = b + '.png';
-  left.alt = aged ? 'Original copper' : mode.selectedOptions[0].text;
-  right.alt = aged ? 'Aged copper' : 'Golden sand · depth 10';
+  left.alt = firstLabel;
+  right.alt = secondLabel;
   document.querySelector('#settings').textContent = 'One Kloofendal HDR sky · ' +
-      (aged ? '3840 × 2160 · 256 samples per pixel' : '640 × 360 · 64 samples per pixel');
+      (is4k ? '3840 × 2160 · 256 samples per pixel' : '640 × 360 · 64 samples per pixel');
   document.querySelector('#label').textContent = left.alt;
   document.querySelector('#comparison').textContent = right.alt;
   document.querySelector('#note').textContent = notes[mode.value];
@@ -93,7 +114,7 @@ function display() {
   document.querySelector('#result').href = b + '.exr';
   document.querySelector('#left-raw').href = a + '.npy';
   document.querySelector('#right-raw').href = b + '.npy';
-  split.value = mode.value === 'copper' ? 64 : 50;
+  split.value = is4k && !detail ? 64 : 50;
   split.oninput();
 }
 split.oninput = () => frame.style.setProperty('--left', split.value + '%');
