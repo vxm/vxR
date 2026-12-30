@@ -40,6 +40,7 @@
 #include "NonSequentalPool.h"
 #include "PerfStats.h"
 #include "RenderProcess.h"
+#include "RenderWrangler.h"
 #include "SceneParser.h"
 #include "TimeUtils.h"
 #include "Temporal.h"
@@ -1466,26 +1467,30 @@ static int runQueue(int argc, char *argv[])
 		std::cerr << "Cannot create " << state << ": " << ec.message() << '\n';
 		return 1;
 	}
-	for (size_t i = 0; i < jobs.size(); ++i)
-	{
+	vxr::RenderWrangler queue(jobs.size());
+	const bool success = queue.run([&](size_t i) {
 		const auto &job = jobs[i];
-		std::cout << "[queue " << i + 1 << "/" << jobs.size() << "] " << job.scene << std::endl;
+		std::cout << "[queue " << i + 1 << "/" << queue.count() << "] " << job.scene << std::endl;
 		try
 		{
 			QueueCheckpoint checkpoint(state / std::to_string(i + 1), job.scene,
 									   job.options, resumeQueue);
-			if (renderScene(job.scene, job.options, &checkpoint) == 0)
-				continue;
+			return renderScene(job.scene, job.options, &checkpoint) == 0;
 		}
 		catch (const std::exception &e)
 		{
 			std::cerr << e.what() << '\n';
+			return false;
 		}
+	});
+	if (!success)
+	{
+		const auto &job = jobs[queue.completed()];
 		std::cerr << argv[2] << ':' << job.line << ": failed " << job.scene
-				  << " after " << i << " completed jobs\n";
+				  << " after " << queue.completed() << " completed jobs\n";
 		return 1;
 	}
-	std::cout << "[queue] Completed " << jobs.size() << " jobs\n";
+	std::cout << "[queue] Completed " << queue.completed() << " jobs\n";
 	return 0;
 }
 

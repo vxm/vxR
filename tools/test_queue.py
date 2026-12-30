@@ -36,10 +36,15 @@ with tempfile.TemporaryDirectory(prefix="vxR queue ") as tmp:
         run("-r", "-scene", f"scenes/{scene}.vx", *shared, "--samples", samples,
             "--out", root / f"{name}-single.png")
         assert (root / f"{name}.npy").read_bytes() == (root / f"{name}-single.npy").read_bytes()
-    queue.write_text(f'scenes/ab_grid.vx --out "{root}/bad.npy"\n'
-                     f'scenes/ab_grid.vx --out "{root}/skipped.png"\n')
-    run("--queue", queue, *shared, expected=1)
-    assert not (root / "skipped.npy").exists()
+    # Stop on the first failure, reporting both the source line and the
+    # completed prefix even when the failure is midway through the queue.
+    for completed, prefix in enumerate(("", first + "\n")):
+        queue.write_text(f'{prefix}scenes/ab_grid.vx --out "{root}/bad.npy"\n'
+                         f'scenes/ab_grid.vx --out "{root}/skipped.png"\n')
+        log = run("--queue", queue, *shared, expected=1)
+        assert f":{completed+1}: failed scenes/ab_grid.vx after {completed} completed jobs" in log
+        assert f"[queue {completed+2}/{completed+2}]" not in log
+        assert not (root / "skipped.npy").exists()
     # A tolerance change must invalidate only the adaptive job.
     queue.write_text(first + f'\nscenes/ab_spheres.vx --samples 96 --adaptive 0.08 --out "{root}/auto.png"\n')
     run("--queue", queue, *shared)
