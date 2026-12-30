@@ -1,4 +1,4 @@
-"""Build matched Sun Court roof and direct-only scenes from measured.vx."""
+"""Build the matched Sun Court roof scenes at depths 0, 10 and 20."""
 import brutalist as base
 
 
@@ -21,6 +21,7 @@ def main():
     covered = scene + roof.write("roof", (102, 102, 98))
     (base.OUT / "roof.vx").write_text(covered)
     (base.OUT / "roof-direct.vx").write_text(covered.replace("rayDepth = 10", "rayDepth = 0"))
+    (base.OUT / "roof-20.vx").write_text(covered.replace("rayDepth = 10", "rayDepth = 20"))
 
 
 if __name__ == "__main__":
