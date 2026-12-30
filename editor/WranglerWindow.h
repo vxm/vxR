@@ -3,6 +3,7 @@
 #import "ABQueue.h"
 
 @protocol WranglerDelegate
+- (void)composeComparison:(id)sender;
 - (BOOL)trialAvailable;
 - (void)reviewTrial:(NSString *)path;
 - (void)renderDidEnd:(BOOL)saved;

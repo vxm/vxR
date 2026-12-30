@@ -320,7 +320,8 @@ NSString *selectionName(const ABTrial &trial) {
     if (matches) [self describeResult];
     else {
         _imageTitle.stringValue=_trial.uhd()?@"PREVIOUS 4K":@"PREVIOUS PREVIEW";
-        [self message:@"Run again to compare these settings."];
+        [self message:[_editor wranglerRunning]?@"Add these settings to the running queue.":
+            @"Run again to compare these settings."];
     }
 }
 - (void)scope:(id)sender { [self updateScope]; [self draftChanged]; }
@@ -343,6 +344,19 @@ NSString *selectionName(const ABTrial &trial) {
 }
 - (BOOL)running { return _runner!=nil || _observing; }
 - (BOOL)ownsRun { return _runner!=nil; }
+- (BOOL)canCompose { return !_closed && !_paused && !self.running; }
+- (void)windowDidBecomeKey:(NSNotification *)notification { [self refreshQueueControls]; }
+- (void)refreshQueueControls {
+    // Wrangler can start or finish while the same pin stays open. Do not
+    // reset draft controls, zoom, marks or Apply B when focus returns.
+    if (_closed || _loading || self.running) return;
+    BOOL queueRunning=[_editor wranglerRunning];
+    _run.enabled=!queueRunning && !_adding;
+    _run.bezelColor=queueRunning?nil:ink(0x227a67);
+    _run.toolTip=queueRunning?@"Pause Wrangler before starting a separate render.":nil;
+    _enqueue.enabled=!_paused && !_adding;
+    _enqueue.bezelColor=queueRunning && !_paused?ink(0x227a67):nil;
+}
 - (void)monitor:(id)sender {
     BOOL active=_paused || (self.running && (_runner || _trial.liveView));
     BOOL showing=active && _monitor.selectedSegment==0;
@@ -373,6 +387,7 @@ NSString *selectionName(const ABTrial &trial) {
     _clear.enabled=_complete || _baselineRequested;
     _progress.hidden=!self.running && !_paused;
     [self monitor:nil];
+    if (!busy) [self refreshQueueControls];
 }
 - (void)pause:(id)sender {
     if (!_pause.enabled) return;
@@ -523,21 +538,26 @@ NSString *selectionName(const ABTrial &trial) {
     return next;
 }
 - (void)enqueue:(id)sender {
-    if (!_enqueue.enabled || ![_editor trialAvailable]) return;
+    if (!_enqueue.enabled || ![_editor draftAvailable]) return;
     [self.window makeFirstResponder:_canvas];
     try {
         auto draft=[self draft];
         _adding=YES;
-        _enqueue.enabled=NO;
+        [self refreshQueueControls];
         [self message:@"Saving comparison…"];
         [_editor enqueue:draft completion:^(NSString *error,NSUInteger count) {
             self->_adding=NO;
             if (self->_closed) return;
-            self->_enqueue.enabled=!self.running && !self->_paused && !self->_loading;
+            [self refreshQueueControls];
             if (error) [self issue:error];
-            else [self message:[NSString stringWithFormat:@"Queued #%lu   ·   Open Wrangler to start",count]];
+            else [self message:[NSString stringWithFormat:@"Queued #%lu   ·   %@",count,
+                [self->_editor wranglerRunning]?@"Rendering continues":@"Open Wrangler (⌘J)"]];
         }];
-    } catch (const std::exception &e) { [self issue:ns(e.what())]; }
+    } catch (const std::exception &e) {
+        _adding=NO;
+        [self refreshQueueControls];
+        [self issue:ns(e.what())];
+    }
 }
 - (void)run:(id)sender {
     if (_observing) {

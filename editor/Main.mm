@@ -1123,6 +1123,7 @@ NSString *symbol(const std::string &type) {
     return [self mayClose];
 }
 - (void)renderDidEnd:(BOOL)saved {
+    [_workspace refreshQueueControls];
     if (!_quitWhenSaved) return;
     _quitWhenSaved=NO;
     if (saved) dispatch_async(dispatch_get_main_queue(),^{ [NSApp terminate:nil]; });
@@ -1173,8 +1174,11 @@ NSString *symbol(const std::string &type) {
 - (void)enqueue:(const ABTrial &)trial completion:(void (^)(NSString *,NSUInteger))completion {
     [_wrangler enqueue:trial completion:completion];
 }
-- (BOOL)trialAvailable {
-    if (_wrangler.running) { [_wrangler showWindow:nil]; return NO; }
+// Preparing a pin and reviewing saved files never launch a renderer.
+// Keep the stricter worker guard on Run, Resume and Start Queue.
+- (BOOL)wranglerRunning { return _wrangler.running; }
+- (BOOL)draftAvailable {
+    if (_closed || _quitWhenSaved) return NO;
     if (_workspace.ownsRun) { [_workspace showWindow:nil]; return NO; }
     if (_task) {
         [_resultPanel makeKeyAndOrderFront:nil];
@@ -1183,21 +1187,35 @@ NSString *symbol(const std::string &type) {
     }
     return [_window makeFirstResponder:_viewport];
 }
+- (BOOL)trialAvailable {
+    if (_wrangler.running) { [_wrangler showWindow:nil]; return NO; }
+    return [self draftAvailable];
+}
 - (void)presentTrial:(const ABTrial &)trial {
     auto next=[[ABWorkspace alloc] initWithTrial:trial editor:self];
     [_workspace close];
     _workspace=next;
     [_workspace showWindow:nil];
 }
-- (void)pinA:(id)sender {
-    if (![self trialAvailable]) return;
+- (void)pinSelectionFromWrangler:(BOOL)fromWrangler {
+    if (![self draftAvailable]) return;
     try {
         auto selected=[self selectionIndexes];
         std::vector<size_t> targets;
         for (auto i=selected.firstIndex;i!=NSNotFound;i=[selected indexGreaterThanIndex:i])
             targets.push_back(i);
         [self presentTrial:ABTrial::pin(_doc,_path,targets)];
-    } catch (const std::exception &e) { alert(ns(e.what())); }
+    } catch (const std::exception &e) {
+        if (!fromWrangler) { alert(ns(e.what())); return; }
+        [_window makeKeyAndOrderFront:nil];
+        _feedback.stringValue=[NSString stringWithFormat:@"%@   ·   Pin A (⌘B)",ns(e.what())];
+        _feedback.toolTip=_feedback.stringValue;
+    }
+}
+- (void)pinA:(id)sender { [self pinSelectionFromWrangler:NO]; }
+- (void)composeComparison:(id)sender {
+    if (_workspace.canCompose) [_workspace showWindow:nil];
+    else [self pinSelectionFromWrangler:YES];
 }
 - (void)reviewTrial:(NSString *)path {
     try {
@@ -1216,10 +1234,10 @@ NSString *symbol(const std::string &type) {
     } catch (const std::exception &e) { alert(ns(e.what())); }
 }
 - (void)lastTrial:(id)sender {
-    if ([self trialAvailable]) [self reviewTrial:[NSUserDefaults.standardUserDefaults stringForKey:@"lastABTrial"]];
+    if ([self draftAvailable]) [self reviewTrial:[NSUserDefaults.standardUserDefaults stringForKey:@"lastABTrial"]];
 }
 - (void)openRecentTrial:(NSMenuItem *)sender {
-    if ([self trialAvailable]) [self reviewTrial:sender.representedObject];
+    if ([self draftAvailable]) [self reviewTrial:sender.representedObject];
 }
 - (void)trialMenu:(NSButton *)sender {
     auto menu=[NSMenu new];
@@ -1276,7 +1294,7 @@ NSString *symbol(const std::string &type) {
     if (pausedOnly && !menu.numberOfItems) [menu addItemWithTitle:@"No paused trials" action:nil keyEquivalent:@""];
 }
 - (void)openTrial:(id)sender {
-    if (![self trialAvailable]) return;
+    if (![self draftAvailable]) return;
     auto panel=[NSOpenPanel openPanel];
     panel.allowedFileTypes=@[@"json"]; panel.message=@"Choose a saved trial.json";
     panel.directoryURL=[NSURL fileURLWithPath:ns((root()/"images/editor/ab").string())];
@@ -1305,7 +1323,7 @@ NSString *symbol(const std::string &type) {
     if (menu==_pausedTrials) { [self populateTrials:menu pausedOnly:YES]; return; }
     if (menu!=_pausedPreviews) return;
     [menu removeAllItems];
-    if (_task || _workspace.running) {
+    if (_task || _workspace.running || _wrangler.running) {
         [menu addItemWithTitle:@"Pause or finish the current render first" action:nil keyEquivalent:@""];
         return;
     }

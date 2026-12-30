@@ -26,52 +26,121 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
 }
 }
 
+@interface WranglerWindow ()
+- (NSString *)movableIdentifier:(NSInteger)row;
+- (BOOL)moveIdentifier:(NSString *)identifier before:(NSInteger)target;
+@end
+
+// Local moves stay inside the list. Keep the original job identity across
+// progress updates and publish just once, when the pointer is released.
+@interface WranglerList : NSTableView
+@property(nonatomic,weak) WranglerWindow *owner;
+@end
+@implementation WranglerList {
+    NSString *_source;
+    NSPoint _origin;
+    NSView *_line;
+}
+- (void)clearDrag {
+    [_line removeFromSuperview];
+    _source=nil;
+}
+- (void)mouseDown:(NSEvent *)event {
+    [self clearDrag];
+    _origin=event.locationInWindow;
+    auto row=[self rowAtPoint:[self convertPoint:_origin fromView:nil]];
+    if (event.clickCount==1) _source=[_owner movableIdentifier:row];
+    if (!_source) { [super mouseDown:event]; return; }
+    [self.window makeFirstResponder:self];
+    [self selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+}
+- (NSInteger)insertionAt:(NSEvent *)event {
+    auto p=[self convertPoint:event.locationInWindow fromView:nil];
+    if (!NSPointInRect(p,self.visibleRect)) return -1;
+    auto row=[self rowAtPoint:p];
+    if (row<0) return self.numberOfRows;
+    if (p.y>=NSMidY([self rectOfRow:row])) ++row;
+    if (row<self.numberOfRows && ![_owner movableIdentifier:row]) return -1;
+    return row;
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_source) { [super mouseDragged:event]; return; }
+    if (!_line.superview && std::abs(event.locationInWindow.y-_origin.y)<3) return;
+    [self autoscroll:event];
+    NSInteger row=[self insertionAt:event];
+    if (row<0) { [_line removeFromSuperview]; return; }
+    if (!_line) {
+        _line=[NSView new];
+        _line.wantsLayer=YES;
+        _line.layer.backgroundColor=color(0x75dec4).CGColor;
+    }
+    CGFloat y=row==self.numberOfRows?NSMaxY([self rectOfRow:row-1]):NSMinY([self rectOfRow:row]);
+    _line.frame=NSMakeRect(6,y-1,self.bounds.size.width-12,2);
+    if (!_line.superview) [self addSubview:_line positioned:NSWindowAbove relativeTo:nil];
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (!_source) { [super mouseUp:event]; return; }
+    auto source=_source;
+    NSInteger row=_line.superview?[self insertionAt:event]:-1;
+    [self clearDrag];
+    if (row>=0) [_owner moveIdentifier:source before:row];
+}
+- (void)cancelOperation:(id)sender {
+    if (_source) [self clearDrag];
+    else [super cancelOperation:sender];
+}
+@end
+
 @implementation WranglerWindow {
     __weak id<WranglerDelegate> _editor;
     ABQueue *_owner;
-    NSTableView *_table;
+    WranglerList *_table;
     NSArray *_jobs;
-    NSUInteger _completed;
+    NSUInteger _completed,_firstWaiting;
     NSString *_state,*_shown;
     BOOL _saving,_finishing,_automatic;
-    NSButton *_start,*_stop,*_review,*_clear,*_remove;
+    NSButton *_start,*_stop,*_review,*_clear,*_remove,*_up,*_down,*_next;
     NSTextField *_count,*_message,*_estimate,*_empty,*_phase;
     NSProgressIndicator *_progress;
     LiveRenderView *_live;
     NSTimer *_timer;
 }
 - (instancetype)initWithEditor:(id<WranglerDelegate>)editor {
-    auto w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1016,548)
+    auto w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1016,596)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     if (!(self=[super initWithWindow:w])) return nil;
     _editor=editor;
     w.title=@"vxR Studio    /    Render Wrangler";
     w.releasedWhenClosed=NO;
-    w.contentMinSize=NSMakeSize(1016,548);
+    w.contentMinSize=NSMakeSize(1016,596);
     NSView *v=w.contentView;
     v.wantsLayer=YES;
     v.layer.backgroundColor=color(0x1c2027).CGColor;
     const auto top=NSViewMinYMargin, right=NSViewMinXMargin, grow=NSViewWidthSizable;
-    auto title=label(v,NSMakeRect(22,495,224,30),21,YES);
+    auto title=label(v,NSMakeRect(22,543,224,30),21,YES);
     title.stringValue=@"Render Wrangler";
     title.textColor=color(0x75dec4);
     title.autoresizingMask=top;
-    _count=label(v,NSMakeRect(243,499,296,20),13,YES);
+    _count=label(v,NSMakeRect(243,547,296,20),13,YES);
     _count.autoresizingMask=top;
-    auto settings=label(v,NSMakeRect(542,499,452,20),12);
-    settings.stringValue=@"One comparison at a time    ·    16 spp    ·    2 workers";
+    auto settings=label(v,NSMakeRect(540,547,290,20),12);
+    settings.stringValue=@"16 spp    ·    2 workers";
     settings.alignment=NSTextAlignmentRight;
     settings.autoresizingMask=top|right;
-    _progress=[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(22,477,972,8)];
+    auto add=button(v,@"A/B workspace…",NSMakeRect(846,539,155,35),editor,@selector(composeComparison:));
+    add.autoresizingMask=top|right;
+    add.toolTip=@"Return to your draft to add another comparison, or pin a selection from Studio.";
+    _progress=[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(22,525,972,8)];
     _progress.autoresizingMask=top|grow;
     _progress.indeterminate=NO;
     [v addSubview:_progress];
 
-    auto scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(22,106,372,354)];
+    auto scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(22,151,372,357)];
     scroll.autoresizingMask=NSViewHeightSizable;
     scroll.hasVerticalScroller=YES;
-    _table=[[NSTableView alloc] initWithFrame:scroll.bounds];
+    _table=[[WranglerList alloc] initWithFrame:scroll.bounds];
+    _table.owner=self;
     _table.headerView=nil;
     _table.rowHeight=62;
     _table.backgroundColor=color(0x232933);
@@ -83,10 +152,19 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     _table.target=self; _table.doubleAction=@selector(review:);
     scroll.documentView=_table;
     [v addSubview:scroll];
-    _live=[[LiveRenderView alloc] initWithFrame:NSMakeRect(410,106,584,354)];
+    _up=button(v,@"↑  Move up",NSMakeRect(15,105,121,34),self,@selector(move:));
+    _down=button(v,@"↓  Move down",NSMakeRect(135,105,135,34),self,@selector(move:));
+    _next=button(v,@"Run next",NSMakeRect(270,105,130,34),self,@selector(move:));
+    _up.keyEquivalent=[NSString stringWithFormat:@"%C",(unichar)NSUpArrowFunctionKey];
+    _down.keyEquivalent=[NSString stringWithFormat:@"%C",(unichar)NSDownArrowFunctionKey];
+    _up.keyEquivalentModifierMask=_down.keyEquivalentModifierMask=NSEventModifierFlagOption;
+    _up.toolTip=@"Move earlier (⌥↑) or drag a waiting row.";
+    _down.toolTip=@"Move later (⌥↓) or drag a waiting row.";
+    _next.toolTip=@"Make this the first waiting comparison. The current render continues.";
+    _live=[[LiveRenderView alloc] initWithFrame:NSMakeRect(410,106,584,402)];
     _live.autoresizingMask=grow|NSViewHeightSizable;
     [v addSubview:_live];
-    _empty=label(v,NSMakeRect(414,244,576,68),14);
+    _empty=label(v,NSMakeRect(414,268,576,68),14);
     _empty.alignment=NSTextAlignmentCenter;
     _empty.maximumNumberOfLines=3;
     _empty.usesSingleLineMode=NO;
@@ -121,9 +199,9 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     auto status=label(cell,NSMakeRect(239,32,97,20),11,YES);
     status.alignment=NSTextAlignmentRight;
     const bool done=(NSUInteger)row<_completed, current=(NSUInteger)row==_completed;
-    status.stringValue=done?@"SAVED":!current?@"WAITING":self.running?@"RENDERING":
+    status.stringValue=done?@"SAVED":!current?((NSUInteger)row==_firstWaiting?@"UP NEXT":@"WAITING"):self.running?@"RENDERING":
         [_state isEqual:@"paused"]?@"PAUSED":[_state isEqual:@"failed"]?@"CHECK JOB":@"NEXT";
-    status.textColor=color(done?0x75dec4:current?0xffbc78:0xaeb8c6);
+    status.textColor=color(done?0x75dec4:current?0xffbc78:(NSUInteger)row==_firstWaiting?0x9ddaf9:0xaeb8c6);
     auto info=label(cell,NSMakeRect(12,8,336,19),12);
     info.stringValue=[NSString stringWithFormat:@"%@    %.4g → %.4g    ·    %@",j[@"shader"],
         [j[@"baseline"] doubleValue],[j[@"roughness"] doubleValue],[j[@"local"] boolValue]?@"Local copy":@"Shared shader"];
@@ -134,15 +212,47 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     _message.stringValue=text; _message.toolTip=text;
     _message.textColor=color(warning?0xffbc78:0xb6c1d0);
 }
+- (BOOL)canMove:(NSInteger)row {
+    return !_saving && !_finishing && row>=0 && (NSUInteger)row>=_firstWaiting && (NSUInteger)row<_jobs.count;
+}
+- (NSString *)movableIdentifier:(NSInteger)row {
+    return [self canMove:row]?_jobs[row][@"id"]:nil;
+}
+- (void)move:(NSButton *)button {
+    auto row=_table.selectedRow;
+    if (![self canMove:row] || !button.enabled) return;
+    // A downward step drops after the next row in the original order.
+    NSInteger target=button==_next?(NSInteger)_firstWaiting:button==_up?row-1:row+2;
+    [self moveIdentifier:_jobs[row][@"id"] before:target];
+}
+- (BOOL)moveIdentifier:(NSString *)identifier before:(NSInteger)target {
+    if (!identifier || target<0 || (NSUInteger)target<_firstWaiting || (NSUInteger)target>_jobs.count) return NO;
+    NSUInteger from=[[_jobs valueForKey:@"id"] indexOfObject:identifier];
+    if (from==NSNotFound || ![self canMove:from] || (NSUInteger)target==from || (NSUInteger)target==from+1) return NO;
+    NSString *before=(NSUInteger)target<_jobs.count?_jobs[target][@"id"]:nil;
+    try {
+        [ABQueue moveJob:identifier beforeJob:before];
+        [self reloadSelecting:identifier];
+        [self message:@"Waiting order saved." warning:NO];
+        return YES;
+    } catch (const std::exception &e) {
+        [self showWindow:nil];
+        [self message:ns(e.what()) warning:YES];
+        return NO;
+    }
+}
 - (void)controls {
     NSInteger row=_table.selectedRow;
     BOOL idle=!self.running && !_saving;
+    BOOL movable=[self canMove:row];
+    _up.enabled=_next.enabled=movable && (NSUInteger)row>_firstWaiting;
+    _down.enabled=movable && (NSUInteger)row+1<_jobs.count;
     _remove.enabled=idle && row>=0;
     _clear.enabled=idle && _completed;
     _review.enabled=row>=0 && (NSUInteger)row<_completed;
     _stop.hidden=!self.running;
-    _stop.enabled=!_finishing;
-    _start.enabled=!_saving && !_finishing && _jobs.count>_completed;
+    _stop.enabled=!_finishing && _completed<_jobs.count;
+    _start.enabled=(!_saving || self.running) && !_finishing && _jobs.count>_completed;
     if (idle && _jobs.count>_completed &&
         [NSFileManager.defaultManager fileExistsAtPath:ns(([ABQueue directory:_jobs[_completed]]/"stop.request").string())])
         _start.enabled=NO;
@@ -201,10 +311,13 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
                            _automatic?@"Auto resume    ·    ":@"",index+1,_jobs.count,p.leg,p.count,p.label];
     } else _phase.stringValue=[NSString stringWithFormat:@"Stage %d of %d    ·    %@",p.leg,p.count,p.label];
 }
-- (void)reload {
+- (void)reload { [self reloadSelecting:nil]; }
+- (void)reloadSelecting:(NSString *)identifier {
     NSDictionary *s=[ABQueue snapshot];
     _jobs=s[@"jobs"];
     _completed=[s[@"completed"] unsignedIntegerValue];
+    _firstWaiting=[ABQueue firstWaiting:s];
+    if (self.running && _completed<_jobs.count) _firstWaiting=_completed+1;
     _state=s[@"state"];
     _count.stringValue=[NSString stringWithFormat:@"%lu of %lu comparisons saved",_completed,_jobs.count];
     _progress.doubleValue=_jobs.count?100.*_completed/_jobs.count:0;
@@ -223,10 +336,11 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
         _phase.stringValue=@"";
         _shown=nil;
     } else {
-        NSUInteger index=std::min(_completed,_jobs.count-1);
+        NSUInteger index=identifier?[[_jobs valueForKey:@"id"] indexOfObject:identifier]:NSNotFound;
+        if (index==NSNotFound) index=std::min(_completed,_jobs.count-1);
         [_table selectRowIndexes:[NSIndexSet indexSetWithIndex:index] byExtendingSelection:NO];
         [_table scrollRowToVisible:index];
-        [self showJob:index];
+        [self showJob:self.running?_completed:index];
     }
     [self controls];
     if (!self.running)
@@ -235,7 +349,9 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
 }
 - (void)showWindow:(id)sender {
     [super showWindow:sender];
-    try { [self reload]; }
+    NSInteger row=_table.selectedRow;
+    NSString *selected=row>=0 && (NSUInteger)row<_jobs.count?_jobs[row][@"id"]:nil;
+    try { [self reloadSelecting:selected]; }
     catch (const std::exception &e) { [self message:ns(e.what()) warning:YES]; _start.enabled=NO; }
 }
 - (void)remove:(id)sender {
@@ -256,7 +372,7 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     if (self.running || [_editor trialAvailable]) [_editor reviewTrial:ns((dir/"trial.json").string())];
 }
 - (void)enqueue:(const ABTrial &)trial completion:(void (^)(NSString *,NSUInteger))completion {
-    if (_saving || self.running) { completion(@"Pause the queue before adding comparisons.",0); return; }
+    if (_saving || _finishing) { completion(@"Wait for the current save to finish.",0); return; }
     _saving=YES;
     [self controls];
     auto snapshot=std::make_shared<ABTrial>(trial);
@@ -266,7 +382,15 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
         catch (const std::exception &e) { error=ns(e.what()); }
         dispatch_async(dispatch_get_main_queue(),^{
             self->_saving=NO;
-            try { [self reload]; completion(error,self->_jobs.count); }
+            try {
+                [self reload];
+                if (!error && self->_jobs.count) {
+                    auto last=self->_jobs.count-1;
+                    [self->_table selectRowIndexes:[NSIndexSet indexSetWithIndex:last] byExtendingSelection:NO];
+                    [self->_table scrollRowToVisible:last];
+                }
+                completion(error,self->_jobs.count);
+            }
             catch (const std::exception &e) { [self controls]; completion(ns(e.what()),0); }
         });
     });
@@ -284,7 +408,7 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     }
 }
 - (void)stop:(id)sender {
-    if (!_owner || _finishing) return;
+    if (!_owner || _finishing || _completed>=_jobs.count) return;
     auto owner=_owner;
     NSString *identifier=_jobs[_completed][@"id"];
     NSAlert *alert=[NSAlert new];
@@ -338,7 +462,10 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
                 dispatch_async(dispatch_get_main_queue(),^{
                     if (owner!=self->_owner || self->_finishing) return;
                     try {
-                        if (index!=self->_completed) { self->_automatic=NO; [self reload]; }
+                        if (index!=self->_completed) {
+                            self->_automatic=NO;
+                            [self reloadSelecting:[self movableIdentifier:self->_table.selectedRow]];
+                        }
                         [self message:text warning:NO];
                         [self showJob:index];
                     } catch (const std::exception &e) { [self message:ns(e.what()) warning:YES]; }
