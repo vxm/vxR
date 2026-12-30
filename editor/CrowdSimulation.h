@@ -18,7 +18,27 @@ struct CrowdSettings {
     }
 };
 
-enum class CrowdPolicy { Rules, Neural, NoHistory };
+enum class CrowdPolicy { Rules, Neural, NoHistory, Cooperative, Planned };
+
+inline constexpr int offerInterval=30, brakeTicks=24, benefitTicks=90;
+inline constexpr int lastOfferStart=5*simulationHz-benefitTicks;
+inline constexpr int offerCount=1+lastOfferStart/offerInterval;
+
+// Positive net means fewer person-ticks until clearance, capped per agent.
+struct YieldOffer {
+    int tick=0;
+    std::size_t actor=0,other=0;
+    int before=0,after=0,gain=0,cost=0,net=0,hurt=0,helped=0,censored=0;
+    bool actorObserved=false;
+    yieldnet::Features input{};
+    double score=0;
+    bool useful() const { return other && gain>=3 && net>0 && actorObserved; }
+};
+struct CrowdChoice {
+    int tick=0;
+    int considered=0,qualified=0;
+    YieldOffer selected;
+};
 
 inline constexpr int yieldHorizon=simulationHz/10;
 inline constexpr double yieldThreshold=.25;
@@ -47,17 +67,27 @@ struct CrowdMetrics {
 // Each evaluator owns one recipe. Rewinding restarts from the same seeded layout.
 class CrowdSimulation {
 public:
-    explicit CrowdSimulation(const CrowdSettings &,CrowdPolicy policy=CrowdPolicy::Rules);
+    explicit CrowdSimulation(const CrowdSettings &,CrowdPolicy policy=CrowdPolicy::Rules,
+                             const std::vector<int> &plan={});
     InstanceSnapshot evaluate(int tick);
     const std::vector<CrowdDecision> &decisions() const { return decisions_; }
     const CrowdMetrics &metrics() const { return metrics_; }
     // Diagnostic replay, including the current decision. ID zero averages
     // the whole population. Never feeds the model or advances the timeline.
     std::optional<LossWindow> inspectLoss(std::size_t id) const;
+    std::vector<YieldOffer> offers() const;
+    const std::vector<CrowdChoice> &choices() const { return choices_; }
+    void schedule(int actor);
 
 private:
     CrowdSettings settings_;
     CrowdPolicy policy_;
+    std::array<int,offerCount> plan_{};
+    std::vector<CrowdChoice> choices_;
+    std::size_t braking_=0;
+    int remaining_=0;
+    double benefitScore_=0;
+    bool probe_=false;
     CrowdMetrics metrics_;
     struct Memory {
         std::array<double,4> recent{};
@@ -69,6 +99,7 @@ private:
     std::vector<Vec> goals_;
     int tick_=0;
     void reset();
+    void choose();
     void step();
 };
 

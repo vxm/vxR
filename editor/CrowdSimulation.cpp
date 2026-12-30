@@ -1,5 +1,6 @@
 #include "CrowdSimulation.h"
 #include "YieldWeights.h"
+#include "BenefitWeights.h"
 
 #include <algorithm>
 #include <array>
@@ -125,7 +126,7 @@ public:
 
 } // namespace
 
-CrowdSimulation::CrowdSimulation(const CrowdSettings &settings,CrowdPolicy policy)
+CrowdSimulation::CrowdSimulation(const CrowdSettings &settings,CrowdPolicy policy,const std::vector<int> &plan)
     : settings_(settings),policy_(policy) {
     if (settings.prototype.empty() || settings.prototype.size()>1024 ||
         settings.prototype.find_first_not_of(" \t\r\n")==std::string::npos ||
@@ -134,13 +135,26 @@ CrowdSimulation::CrowdSimulation(const CrowdSettings &settings,CrowdPolicy polic
         !(settings.radius>=.10 && settings.radius<=.18 && settings.speed>=.7 && settings.speed<=2.2 &&
           settings.gap>=.9 && settings.gap<=3.4))
         throw std::invalid_argument("Invalid crowd prototype, count, radius, speed or opening.");
-    if (policy!=CrowdPolicy::Rules && policy!=CrowdPolicy::Neural && policy!=CrowdPolicy::NoHistory)
+    if (policy!=CrowdPolicy::Rules && policy!=CrowdPolicy::Neural && policy!=CrowdPolicy::NoHistory &&
+        policy!=CrowdPolicy::Cooperative && policy!=CrowdPolicy::Planned)
         throw std::invalid_argument("Unknown crowd steering policy.");
+    if (!plan.empty()) {
+        if (policy!=CrowdPolicy::Planned || plan.size()!=offerCount)
+            throw std::invalid_argument("Incomplete crowd plan.");
+        for (std::size_t i=0;i<plan.size();++i) {
+            if (plan[i]<0 || std::size_t(plan[i])>settings.count) throw std::invalid_argument("Invalid agent ID.");
+            plan_[i]=plan[i];
+        }
+    }
     reset();
 }
 
 void CrowdSimulation::reset() {
     tick_=0;
+    choices_.clear();
+    remaining_=0;
+    braking_=0;
+    benefitScore_=0;
     metrics_={};
     memory_.assign(settings_.count,{});
     decisions_.assign(settings_.count,{});
@@ -180,6 +194,8 @@ void CrowdSimulation::reset() {
 
 void CrowdSimulation::step() {
     const auto &s=settings_;
+    if (!probe_ && (policy_==CrowdPolicy::Cooperative || policy_==CrowdPolicy::Planned)
+        && tick_<=lastOfferStart && tick_%offerInterval==0) choose();
     const double stride=s.speed/simulationHz,edge=s.gap*.5;
     const Neighborhood neighbors(agents_);
     // Finish every observation and proposal before resolving any contacts.
@@ -211,11 +227,17 @@ void CrowdSimulation::step() {
         decision.desired=decision.requested=delta;
         if (dir*p.x>=s.radius) continue;
         decision.eligible=true;
+        if (remaining_ && braking_==i+1) {
+            decision.brake=.4;
+            decision.requested=delta*(1.-decision.brake);
+            decision.probability=benefitScore_;
+        }
+        if (probe_) continue;
         observe(decision,s,neighbors,agents_,i);
         const auto &past=memory_[i].recent;
         if (policy_!=CrowdPolicy::NoHistory)
             std::copy(past.begin(),past.end(),decision.input.begin()+14);
-        if (policy_==CrowdPolicy::Rules) continue;
+        if (policy_!=CrowdPolicy::Neural && policy_!=CrowdPolicy::NoHistory) continue;
         double score=yieldnet::predict(policy_==CrowdPolicy::Neural?yieldnet::full:yieldnet::instant,decision.input);
         if (!std::isfinite(score) || score<0 || score>1) {
             decision.fallback=true;
@@ -280,7 +302,101 @@ void CrowdSimulation::step() {
             metrics_.worstWait=std::max(metrics_.worstWait,double(memory.waitingTicks)/simulationHz);
         }
     }
+    if (remaining_) --remaining_;
     ++tick_;
+}
+
+std::vector<YieldOffer> CrowdSimulation::offers() const {
+    if (tick_>lastOfferStart || tick_%offerInterval || remaining_) return {};
+    const auto &s=settings_;
+    auto distance=[&](std::size_t i){ return s.radius-s.direction(i+1)*agents_[i].position.x; };
+    std::vector<std::size_t> candidates;
+    for (std::size_t i=0;i<s.count;++i)
+        if (distance(i)>0 && distance(i)<s.speed*benefitTicks/simulationHz) candidates.push_back(i);
+    if (candidates.size()<2) return {};
+    std::stable_sort(candidates.begin(),candidates.end(),[&](auto a,auto b){return distance(a)<distance(b);});
+    if (candidates.size()>8) candidates.resize(8);
+
+    // A disposable rules step captures only the pre-motion features. No
+    // crossing outcome or current solver response enters the learned score.
+    auto observation=*this;
+    observation.policy_=CrowdPolicy::Rules;
+    observation.step();
+    auto arrivals=[&](std::size_t actor) {
+        auto branch=*this;
+        branch.probe_=true;
+        branch.remaining_=brakeTicks;
+        branch.braking_=actor;
+        std::array<int,capacity> first{};
+        for (int t=1;t<=benefitTicks;++t) {
+            branch.step();
+            for (std::size_t i=0;i<s.count;++i)
+                if (!first[i] && s.direction(i+1)*branch.agents_[i].position.x>=s.radius) first[i]=t;
+        }
+        return first;
+    };
+    const auto baseline=arrivals(0);
+    std::vector<YieldOffer> result;
+    for (auto i:candidates) {
+        auto &proposal=observation.decisions_[i];
+        if (proposal.input[12]==0) continue;
+        auto &o=result.emplace_back();
+        o.tick=tick_+1;
+        o.actor=i+1;
+        o.input=proposal.input;
+        // Direct observations of traffic, heading and remaining distance.
+        o.input[2]=distance(i)/(s.speed*benefitTicks/simulationHz);
+        o.input[13]=s.opposing?1.:0.;
+        o.score=yieldnet::predict(yieldnet::benefit,o.input);
+        const auto alternative=arrivals(o.actor);
+        o.actorObserved=baseline[i] && alternative[i];
+        for (std::size_t j=0;j<s.count;++j) {
+            if (distance(j)<=0) continue;
+            const int a=baseline[j],b=alternative[j];
+            const int delta=(a?a:benefitTicks)-(b?b:benefitTicks);
+            o.net+=delta;
+            o.helped+=delta>0;
+            o.hurt+=delta<0;
+            o.censored+=!a || !b;
+            if (i==j) o.cost=-delta;
+            else if (a && b && delta>o.gain) {
+                o.gain=delta;
+                o.other=j+1;
+                o.before=a;
+                o.after=b;
+            }
+        }
+    }
+    std::stable_sort(result.begin(),result.end(),[](auto &a,auto &b){return a.score>b.score;});
+    return result;
+}
+
+void CrowdSimulation::schedule(int actor) {
+    if (policy_!=CrowdPolicy::Planned || tick_>lastOfferStart || tick_%offerInterval ||
+        actor<0 || std::size_t(actor)>settings_.count)
+        throw std::invalid_argument("Invalid crowd planning step.");
+    plan_[tick_/offerInterval]=actor;
+}
+
+void CrowdSimulation::choose() {
+    const auto options=offers();
+    CrowdChoice &choice=choices_.emplace_back();
+    choice.tick=tick_+1;
+    choice.considered=int(options.size());
+    const auto requested=std::size_t(plan_[tick_/offerInterval]);
+    for (const auto &o:options) {
+        if (!o.useful()) continue;
+        ++choice.qualified;
+        if (policy_==CrowdPolicy::Planned && o.actor!=requested) continue;
+        if (!choice.selected.actor) choice.selected=o;
+    }
+    if (!choice.selected.actor) {
+        if (requested) throw std::invalid_argument("Plan no longer matches a verified yield.");
+        return;
+    }
+    braking_=choice.selected.actor;
+    benefitScore_=choice.selected.score;
+    remaining_=brakeTicks;
 }
 
 std::optional<LossWindow> CrowdSimulation::inspectLoss(std::size_t id) const {
