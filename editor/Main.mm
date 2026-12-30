@@ -72,6 +72,8 @@ NSDictionary *previewRecord(NSString *folder) {
     if (![record[@"format"] isEqual:@"vxRStudio.Preview.1"] ||
         ![record[@"name"] isKindOfClass:NSString.class] ||
         ![record[@"digest"] isKindOfClass:NSData.class] ||
+        ([record[@"running"] isEqual:@YES] &&
+            (![record[@"renderer"] isKindOfClass:NSData.class] || [record[@"renderer"] length]!=CC_SHA256_DIGEST_LENGTH)) ||
         ![record[@"bytes"] isKindOfClass:NSNumber.class] ||
         ![record[@"live"] isKindOfClass:NSString.class] ||
         ![record[@"live"] isEqual:[record[@"live"] lastPathComponent]] ||
@@ -1416,7 +1418,9 @@ NSString *symbol(const std::string &type) {
             if (state[@"renderer"] && ![state[@"renderer"] isEqual:binary])
                 throw std::runtime_error("The renderer changed. Restore the original executable or start a fresh preview.");
             auto attrs=[NSFileManager.defaultManager attributesOfItemAtPath:checkpoint error:nil];
-            if ((attrs && ![attrs.fileType isEqual:NSFileTypeRegular]) || attrs.fileSize<[state[@"bytes"] unsignedLongLongValue])
+            if ((attrs && (![attrs.fileType isEqual:NSFileTypeRegular] ||
+                           [attrs[NSFileReferenceCount] unsignedIntegerValue]!=1)) ||
+                attrs.fileSize<[state[@"bytes"] unsignedLongLongValue])
                 throw std::runtime_error("The saved preview checkpoint is missing or truncated.");
             previous=[folder stringByAppendingPathComponent:state[@"live"]];
         }

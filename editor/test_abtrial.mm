@@ -130,7 +130,10 @@ void pauseRecovery(const ABTrial &preview) {
     paused.verifyPause();
     auto stopped=[ABRunner new];
     reject([&] {
-        [stopped resume:paused progress:^(NSString *,BOOL) { [stopped cancel]; }];
+        [stopped resume:paused progress:^(NSString *,BOOL) {
+            [stopped cancel];
+            check(fs::exists(dir/"stop.request"),"Stop during verification existed only in memory");
+        }];
     },"Stop during resume did not interrupt the run");
     check(!paused.paused() && !fs::exists(marker) && readFile(dir/"A.png")==a,
           "Stop during verification lost A or left a resumable run");
@@ -210,9 +213,11 @@ void crashRecovery(const ABTrial &preview) {
               [NSDate dateWithTimeIntervalSince1970:stopped]} ofItemAtPath:ns(partial.string()) error:nil],
           "Cannot set checkpoint modification time");
     writeFile(dir/"Binding.vxcheck","retire after commit");
+    writeFile(dir/"pause.request",""); // Interrupted between the click and sealing the checkpoint.
     auto worker=[ABRunner new];
     __block bool resumed=false;
     [worker resume:recovered progress:^(NSString *status,BOOL ready) {
+        check(!fs::exists(dir/"pause.request"),"Manual resume kept a stale pause request");
         if (!ready) return;
         resumed=[status containsString:@"4 / 4"] && [status containsString:@"Resuming B"];
         [worker pause];

@@ -67,7 +67,7 @@ NSString *selectionName(const ABTrial &trial) {
     NSTextField *_amount,*_prediction,*_status,*_readout,*_scopeLabel,*_warning,*_imageTitle,*_timings;
     NSScrollView *_users;
     NSSlider *_slider;
-    BOOL _complete,_observing,_loading,_closed,_baselineRequested,_paused;
+    BOOL _complete,_observing,_loading,_closed,_baselineRequested,_paused,_automatic;
 }
 - (instancetype)initWithTrial:(const ABTrial &)trial editor:(id<ABWorkspaceDelegate>)editor {
     auto w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1064,636)
@@ -376,7 +376,10 @@ NSString *selectionName(const ABTrial &trial) {
         else return;
         _pause.enabled=_run.enabled=NO;
         [self message:@"Saving progress…"];
-    } catch (const std::exception &e) { [self issue:ns(e.what())]; }
+    } catch (const std::exception &e) {
+        [_editor renderDidEnd:NO];
+        [self issue:ns(e.what())];
+    }
 }
 - (void)showPaused {
     _paused=YES;
@@ -437,7 +440,7 @@ NSString *selectionName(const ABTrial &trial) {
                     width:_trial.width() height:_trial.height()];
     }
     _progress.doubleValue=((p.leg-1)*100+(p.exporting?100:p.percent))/p.count;
-    _imageTitle.stringValue=_observing?@"FOLLOWING RUN":@"RENDERING";
+    _imageTitle.stringValue=_observing?@"FOLLOWING RUN":_automatic?@"AUTO RESUME":@"RENDERING";
     if (_run.enabled || (_observing && !_trial.liveView))
         [self message:[NSString stringWithFormat:@"%d / %d    %@    ·    %@",p.leg,p.count,p.label,
                        p.exporting?@"Exporting…":[NSString stringWithFormat:@"%.1f%%",p.percent]]];
@@ -521,6 +524,7 @@ NSString *selectionName(const ABTrial &trial) {
     if (![_editor trialAvailable]) return;
     [self.window makeFirstResponder:_canvas];
     const BOOL resume=_paused;
+    _automatic=resume && !sender && _trial.interrupted();
     auto next=std::make_shared<ABTrial>(_trial);
     if (!resume) try {
         next->roughness=[self roughness];

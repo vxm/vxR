@@ -360,11 +360,14 @@ id checkpointHash(const fs::path &path) {
     checkOutputPath(path);
     return fs::exists(path)?(id)digest(path):NSNull.null;
 }
-NSDictionary *verifiedPause(const ABTrial &t) {
+void requireRecoveryFolder(const ABTrial &t) {
     const auto &dir=t.directory;
     if (!t.paused() || !fs::is_directory(fs::symlink_status(dir)) ||
         !fs::equivalent(dir.parent_path(),root()/"images/editor/ab"))
         throw std::runtime_error("Choose a paused Studio trial from this workspace.");
+}
+NSDictionary *verifiedPause(const ABTrial &t) {
+    const auto &dir=t.directory;
     t.verifyInputs();
     t.verifySnapshots();
     auto state=readJSON(dir/"paused.json");
@@ -410,7 +413,7 @@ NSDictionary *verifiedPause(const ABTrial &t) {
     return state;
 }
 }
-void ABTrial::verifyPause() const { verifiedPause(*this); }
+void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(*this); }
 
 @implementation ABRunner {
     NSTask *_task;
@@ -419,7 +422,7 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
 }
 - (void)cancel {
     @synchronized(self) {
-        if (!_directory.empty() && !_cancelled)
+        if (!_directory.empty() && !_cancelled && !fs::exists(_directory/"stop.request"))
             publishRecovery(_directory/"stop.request",NSData.data);
         _cancelled=YES;
         if (_task.running) [_task terminate];
@@ -427,7 +430,7 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
 }
 - (void)pause {
     @synchronized(self) {
-        if (!_directory.empty() && !_pausing)
+        if (!_directory.empty() && !_pausing && !fs::exists(_directory/"pause.request"))
             publishRecovery(_directory/"pause.request",NSData.data);
         _pausing=YES;
         if (_task.running) [_task terminate];
@@ -440,17 +443,43 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
     [self execute:trial resume:YES progress:progress];
 }
 - (void)execute:(ABTrial &)trial resume:(BOOL)resuming progress:(void (^)(NSString *,BOOL))progress {
-    progress(resuming?@"Checking saved stages and pixels…":@"Checking scene and asset fingerprints…",NO);
-    if (!resuming) trial.prepare();
+    if (!resuming) {
+        progress(@"Checking scene and asset fingerprints…",NO);
+        trial.prepare();
+    }
     auto dir=trial.directory;
+    const auto pauseFile=dir/"pause.request";
+    const bool pending=resuming && fs::exists(pauseFile) && !trial.progress().active;
     RunLock running(dir,resuming);
+    if (resuming) {
+        requireRecoveryFolder(trial);
+        // Manual resume after a crash while handling Pause. Do not consume
+        // a new request received after acquiring the lease.
+        if (pending && [readJSON(dir/"paused.json")[@"format"] isEqual:@"vxRStudio.Running.1"])
+            fs::remove(pauseFile);
+    }
+    // Stop can arrive while the previous 4K masters are being hashed.
+    // Persist requests as soon as we own the folder, before verification.
+    @synchronized(self) {
+        _directory=dir;
+        if (_cancelled) publishRecovery(dir/"stop.request",NSData.data);
+        else if (_pausing) publishRecovery(pauseFile,NSData.data);
+    }
+    if (resuming) progress(@"Checking saved stages and pixels…",NO);
     auto list=stages(trial);
-    NSDictionary *saved=resuming?verifiedPause(trial):nil;
+    NSDictionary *saved=nil;
+    if (resuming) {
+        try { saved=verifiedPause(trial); }
+        catch (const std::exception &) {
+            // Leave rejected automatic jobs for manual inspection.
+            if (trial.interrupted()) publishRecovery(pauseFile,NSData.data);
+            throw;
+        }
+    }
     const auto first=saved?[list indexOfObject:saved[@"stage"]]:0;
     NSMutableDictionary *times=saved?[saved[@"processSeconds"] mutableCopy]:[NSMutableDictionary dictionary];
     NSMutableDictionary *files=saved?[saved[@"files"] mutableCopy]:[NSMutableDictionary dictionary];
     auto recipe=digest(dir/"trial.json");
-    const auto pauseFile=dir/"pause.request";
     if (!resuming) {
         for (auto name:{"pinned.vx","A.vx","B.vx"}) syncRecoveryFile(dir/name);
         if (trial.local) syncRecoveryFile(dir/"Binding.vx");
@@ -477,7 +506,6 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
             fs::remove(dir/(previous+".vxcheck"));
             fs::remove(dir/(previous+".last.vxlive"));
         }
-        @synchronized(self) { _directory=dir; }
         NSString *title=leg=="Repeat"?@"A/A repeat":leg=="Binding"?@"Local shader control":ns(leg);
         progress([NSString stringWithFormat:@"%lu / %lu    %@ %@…",i+1,list.count,
                   continuing?@"Resuming":@"Rendering",title],i>0);
