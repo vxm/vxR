@@ -1,6 +1,7 @@
 #import "SweepCanvas.h"
 #import "StudioIO.h"
 #include "SweepView.h"
+#include "PixelIO.h"
 #include <charconv>
 #include <iomanip>
 #include <sstream>
@@ -104,11 +105,15 @@ struct Tile {
     _view.resize(size.width,size.height,_tiles.size());
     [self changed];
 }
+- (NSString *)sampleSize {
+    const size_t n=_patch?(_w==3840?54:9):1;
+    auto area=pixelio::bounds(_w,_h,n,_x,_y);
+    return [NSString stringWithFormat:@"%zu × %zu",area.x1-area.x0+1,area.y1-area.y0+1];
+}
 - (void)changed {
     self.needsDisplay=YES;
     if (!_update || !_view.ready()) return;
-    auto patch=_w==3840?54:9;
-    NSString *kind=_patch?[NSString stringWithFormat:@"%d × %d mean",patch,patch]:@"Pixel";
+    NSString *kind=_patch?[[self sampleSize] stringByAppendingString:@" mean"]:@"Pixel";
     NSString *probe=[NSString stringWithFormat:@"%@   (%zu, %zu)   ·   %@   ·   Linear RGB64",
         _pinned?@"Pinned":@"Probe",_x,_y,kind];
     NSString *zoom=[NSString stringWithFormat:@"%.1f%%",100*_view.scale()];
@@ -292,7 +297,7 @@ struct Tile {
     label([NSString stringWithFormat:@"%zu × %zu   /   16 spp   /   Seed 271828   /   %@",_w,_h,
            [first[@"local"] boolValue]?@"Local copy":@"Shared shader"],24,61,0xbac5d4,12);
     NSUInteger n=_patch?_tiles[0].frame->pixels->patchSize():1;
-    label([NSString stringWithFormat:@"Linear RGB64    ·    (%zu, %zu)    ·    %lu × %lu",_x,_y,n,n],1416,61,0xf2f5fa,12,1);
+    label([NSString stringWithFormat:@"Linear RGB64    ·    (%zu, %zu)    ·    %@",_x,_y,[self sampleSize]],1416,61,0xf2f5fa,12,1);
     SweepView grid;
     grid.resize(1392,680,_tiles.size());
     CGContextTranslateCTM(cg,24,82);

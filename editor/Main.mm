@@ -173,7 +173,7 @@ NSString *symbol(const std::string &type) {
     WranglerWindow *_wrangler;
     SweepWindow *_sheet;
     NodeWindow *_graph;
-    ParticleWindow *_particles;
+    ParticleWindow *_particles,*_crowds;
     std::vector<size_t> _rows;
     NSInteger _selection;
     NSIndexSet *_group;
@@ -246,6 +246,7 @@ NSString *symbol(const std::string &type) {
     auto scene=group(@"Scene");
     [scene addItemWithTitle:@"Node Editor…" action:@selector(showNodes:) keyEquivalent:@"n"].target=self;
     [scene addItemWithTitle:@"Particle Lab…" action:@selector(showParticles:) keyEquivalent:@"p"].target=self;
+    [scene addItemWithTitle:@"Crowd Lab…" action:@selector(showCrowd:) keyEquivalent:@"P"].target=self;
     NSApp.mainMenu=main;
 }
 
@@ -1149,7 +1150,7 @@ NSString *symbol(const std::string &type) {
 - (void)windowWillClose:(NSNotification *)note {
     if (note.object==_window) {
         _closed=true; [_workspace stop]; [_workspace close]; [_resultPanel close];
-        [_graph close]; [_particles close]; [_sheet close];
+        [_graph close]; [_particles close]; [_crowds close]; [_sheet close];
     }
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
@@ -1201,6 +1202,7 @@ NSString *symbol(const std::string &type) {
 - (void)refreshSceneTools {
     if (_graph.window.visible) [_graph refresh:_doc selection:_selection];
     if (_particles.window.visible) [_particles setPrototype:[self selectedPrototype]];
+    if (_crowds.window.visible) [_crowds setPrototype:[self selectedPrototype]];
 }
 - (void)showNodes:(id)sender {
     if (![_window makeFirstResponder:_viewport]) return;
@@ -1238,17 +1240,22 @@ NSString *symbol(const std::string &type) {
         return YES;
     } catch (const std::exception &e) { alert(ns(e.what())); return NO; }
 }
-- (void)showParticles:(id)sender {
+- (void)showParticles:(id)sender { [self showSimulation:NO]; }
+- (void)showCrowd:(id)sender { [self showSimulation:YES]; }
+- (void)showSimulation:(BOOL)crowd {
     if (![_window makeFirstResponder:_viewport]) return;
-    if (!_particles) {
-        _particles=[[ParticleWindow alloc] init];
+    auto panel=crowd?_crowds:_particles;
+    if (!panel) {
+        panel=[[ParticleWindow alloc] initWithCrowd:crowd];
+        if (crowd) _crowds=panel;
+        else _particles=panel;
         __weak Studio *weak=self;
-        _particles.bake=^BOOL(const InstanceSnapshot &snapshot,double radius) {
+        panel.bake=^BOOL(const InstanceSnapshot &snapshot,double radius) {
             return [weak bake:snapshot radius:radius];
         };
     }
-    [_particles setPrototype:[self selectedPrototype]];
-    [_particles showWindow:nil];
+    [panel setPrototype:[self selectedPrototype]];
+    [panel showWindow:nil];
 }
 - (void)showWrangler:(id)sender { [_wrangler showWindow:nil]; }
 - (void)openSweep:(NSString *)identifier {

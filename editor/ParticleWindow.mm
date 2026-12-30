@@ -1,4 +1,5 @@
 #import "ParticleWindow.h"
+#include "CrowdSimulation.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <charconv>
@@ -55,6 +56,8 @@ struct Projection {
 @public
     std::shared_ptr<const InstanceSnapshot> frameData;
     ParticleEmitter emitter;
+    std::optional<CrowdSettings> crowd;
+    BOOL vectors;
 }
 @end
 
@@ -68,10 +71,44 @@ struct Projection {
     _background=[[NSGradient alloc] initWithStartingColor:ink(0x10151e) endingColor:ink(0x202c3a)];
     return self;
 }
+- (void)drawCrowd {
+    auto bounds=self.bounds;
+    bounds.size.height-=36;
+    const double s=std::min((NSWidth(bounds)-28)/11.,(NSHeight(bounds)-28)/9.);
+    auto point=[&](double x,double z){ return NSMakePoint(NSMidX(bounds)+s*x,NSMidY(bounds)-s*z); };
+    for (int i=-5;i<=5;++i) {
+        line(point(i,-5),point(i,5),ink(muted,.14));
+        line(point(-5,i),point(5,i),ink(muted,.14));
+    }
+    for (double side:{-1.,1.}) {
+        auto jamb=point(0,side*crowd->gap/2);
+        line(jamb,point(0,side*5),ink(0xb3bed1),3);
+        line({jamb.x-5,jamb.y},{jamb.x+5,jamb.y},ink(white),3);
+    }
+    double r=crowd->radius*s;
+    for (auto &p:frameData->instances) {
+        auto q=point(p.position.x,p.position.z);
+        auto color=p.position.x>=crowd->radius?mint:amber;
+        auto disc=[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(q.x-r,q.y-r,2*r,2*r)];
+        [ink(color,.9) setFill]; [disc fill];
+        [ink(0x12171e) setStroke]; [disc stroke];
+        if (vectors) {
+            auto tip=p.position+p.velocity*.3;
+            line(q,point(tip.x,tip.z),ink(white,.86),1.25);
+        } else {
+            auto idText=@(p.id).stringValue;
+            auto attrs=@{NSForegroundColorAttributeName:ink(0x151c24),
+                NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:std::min(11.,r*1.1) weight:NSFontWeightSemibold]};
+            auto size=[idText sizeWithAttributes:attrs];
+            [idText drawAtPoint:{q.x-size.width/2,q.y-size.height/2} withAttributes:attrs];
+        }
+    }
+}
 - (void)drawRect:(NSRect)dirty {
     NSRectClip(self.bounds);
     [_background drawInRect:self.bounds angle:90];
     if (!frameData) return;
+    if (crowd) { [self drawCrowd]; return; }
     Projection camera(self.bounds.size,emitter.gravity);
     for (int i=-6;i<=6;++i) {
         double q=i;
@@ -116,13 +153,16 @@ struct Projection {
     int _tick,_startTick;
     double _started;
     BOOL _badSeed;
+    BOOL _crowd;
+    std::unique_ptr<CrowdSimulation> _walkers;
 }
-- (instancetype)init {
+- (instancetype)initWithCrowd:(BOOL)crowd {
     auto w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,988,644)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     if (!(self=[super initWithWindow:w])) return nil;
-    w.title=@"vxR Studio    /    Particle lab";
+    _crowd=crowd;
+    w.title=crowd?@"vxR Studio    /    Crowd lab":@"vxR Studio    /    Particle lab";
     w.releasedWhenClosed=NO;
     w.delegate=self;
     w.contentMinSize=NSMakeSize(988,644);
@@ -146,23 +186,24 @@ struct Projection {
         b.frame=r;
         [view addSubview:b]; return b;
     };
-    label(v,@"Particle lab",NSMakeRect(20,597,167,31),22,mint).autoresizingMask=top;
+    label(v,_crowd?@"Crowd lab":@"Particle lab",NSMakeRect(20,597,167,31),22,mint).autoresizingMask=top;
     _name=label(v,@"",NSMakeRect(195,599,580,23),14,white);
     _name.autoresizingMask=top|grow;
     _place=button(v,@"Bake instances",NSMakeRect(802,592,173,35),@selector(place:));
     _place.autoresizingMask=top|right;
-    _place.toolTip=@"Add the visible particles as static placements at this tick. No simulation is written.";
+    _place.toolTip=@"Add the current snapshot as static placements. No simulation is written.";
 
     auto side=[[NSView alloc] initWithFrame:NSMakeRect(16,108,248,472)];
     fill(side,0x232933);
     side.autoresizingMask=top;
     [v addSubview:side];
-    label(side,@"EMISSION",NSMakeRect(17,436,213,19),11,mint);
-    _mode=[NSSegmentedControl segmentedControlWithLabels:@[@"Stream",@"Burst"]
+    label(side,_crowd?@"OVERLAY":@"EMISSION",NSMakeRect(17,436,213,19),11,mint);
+    _mode=[NSSegmentedControl segmentedControlWithLabels:_crowd?@[@"Velocity",@"Agent IDs"]:@[@"Stream",@"Burst"]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(change:)];
     _mode.selectedSegment=0;
     _mode.frame=NSMakeRect(12,397,224,32);
-    _mode.toolTip=@"Stream emits 60 per second. Burst emits the full count at tick zero.";
+    _mode.toolTip=_crowd?@"Show velocity scaled by 0.3 seconds or each agent’s stable ID.":
+        @"Stream emits 60 per second. Burst emits the full count at tick zero.";
     [side addSubview:_mode];
 
     _preview=[[ParticlePreview alloc] initWithFrame:NSMakeRect(278,108,694,472)];
@@ -182,23 +223,35 @@ struct Projection {
         [side addSubview:s];
         _controls[i]=s;
     };
-    control(0,@"Count",1,240,e.count);
-    control(1,@"Gravity",1,24,e.gravity);
-    control(2,@"Restitution",0,1,e.restitution);
-    control(3,@"Proxy radius",.03,.25,e.radius);
-    _controls[1].toolTip=@"Downward acceleration in scene units per second squared.";
-    _controls[2].toolTip=@"Fraction of vertical speed retained after a floor impact.";
-    _controls[3].toolTip=@"Radius of the collision sphere in scene units.";
+    if (_crowd) {
+        auto &c=_preview->crowd.emplace();
+        _preview->vectors=YES;
+        control(0,@"Agents",1,64,c.count);
+        control(1,@"Walking speed",.7,2.2,c.speed);
+        control(2,@"Door width",.9,3.4,c.gap);
+        control(3,@"Agent radius",.1,.18,c.radius);
+        _controls[1].toolTip=@"Preferred speed in scene units per second.";
+        _controls[2].toolTip=@"Width of the opening in the test wall at x = 0.";
+        _controls[3].toolTip=@"Separation uses discs with this radius.";
+    } else {
+        control(0,@"Count",1,240,e.count);
+        control(1,@"Gravity",1,24,e.gravity);
+        control(2,@"Restitution",0,1,e.restitution);
+        control(3,@"Proxy radius",.03,.25,e.radius);
+        _controls[1].toolTip=@"Downward acceleration in scene units per second squared.";
+        _controls[2].toolTip=@"Fraction of vertical speed retained after a floor impact.";
+        _controls[3].toolTip=@"Radius of the collision sphere in scene units.";
+    }
     label(side,@"Seed",NSMakeRect(17,93,200,20),13,white);
     _seed=[NSTextField textFieldWithString:@(e.seed).stringValue];
     _seed.delegate=self;
-    _seed.accessibilityLabel=@"Emission seed";
+    _seed.accessibilityLabel=_crowd?@"Crowd seed":@"Emission seed";
     _seed.frame=NSMakeRect(17,61,141,25);
     [side addSubview:_seed];
     button(side,@"Next",NSMakeRect(160,56,76,34),@selector(nextSeed:)).toolTip=@"Increase the seed by one.";
-    label(side,@"Floor  y = 0    ·    Emitter  y = 2",NSMakeRect(17,15,220,23),12);
+    label(side,_crowd?@"Passage   →    1 unit per cell":@"Floor  y = 0    ·    Emitter  y = 2",NSMakeRect(17,15,220,23),12);
 
-    label(v,@"SPHERE PROXIES",NSMakeRect(295,544,150,20),11,white).autoresizingMask=top;
+    label(v,_crowd?@"DOORWAY    /    TOP VIEW":@"SPHERE PROXIES",NSMakeRect(295,544,193,20),11,white).autoresizingMask=top;
     _counts[0]=label(v,@"",NSMakeRect(657,544,142,20),12,amber);
     _counts[1]=label(v,@"",NSMakeRect(803,544,150,20),12,mint);
     for (auto f:_counts) {
@@ -228,18 +281,35 @@ struct Projection {
         @"Preview only    /    Select one mesh prototype to bake";
     _name.toolTip=_name.stringValue;
     _preview->emitter.prototype=(_prototype ?: @"Proxy").UTF8String;
+    if (_crowd && _preview->crowd->prototype!=_preview->emitter.prototype) {
+        _preview->crowd->prototype=_preview->emitter.prototype;
+        _walkers.reset();
+    }
     [self evaluate];
 }
 - (void)evaluate {
     auto &e=_preview->emitter;
-    _readout[0].stringValue=@(e.count).stringValue;
-    _readout[1].stringValue=[NSString stringWithFormat:@"%.2f  u/s²",e.gravity];
-    _readout[2].stringValue=[NSString stringWithFormat:@"%.2f",e.restitution];
-    _readout[3].stringValue=[NSString stringWithFormat:@"%.2f  u",e.radius];
+    if (_crowd) {
+        auto &c=*_preview->crowd;
+        _readout[0].stringValue=@(c.count).stringValue;
+        _readout[1].stringValue=[NSString stringWithFormat:@"%.2f  u/s",c.speed];
+        _readout[2].stringValue=[NSString stringWithFormat:@"%.2f  u",c.gap];
+        _readout[3].stringValue=[NSString stringWithFormat:@"%.2f  u",c.radius];
+    } else {
+        _readout[0].stringValue=@(e.count).stringValue;
+        _readout[1].stringValue=[NSString stringWithFormat:@"%.2f  u/s²",e.gravity];
+        _readout[2].stringValue=[NSString stringWithFormat:@"%.2f",e.restitution];
+        _readout[3].stringValue=[NSString stringWithFormat:@"%.2f  u",e.radius];
+    }
     _timeline.integerValue=_tick;
     _time.stringValue=[NSString stringWithFormat:@"Tick %d / %d     %.3f s",_tick,lastTick,double(_tick)/simulationHz];
     try {
-        _preview->frameData=std::make_shared<const InstanceSnapshot>(evaluateParticles(e,_tick));
+        if (_crowd) {
+            auto &c=*_preview->crowd;
+            if (c.seed!=e.seed) { c.seed=e.seed; _walkers.reset(); }
+            if (!_walkers) _walkers=std::make_unique<CrowdSimulation>(c);
+            _preview->frameData=std::make_shared<const InstanceSnapshot>(_walkers->evaluate(_tick));
+        } else _preview->frameData=std::make_shared<const InstanceSnapshot>(evaluateParticles(e,_tick));
     } catch (const std::exception &error) {
         [self pause];
         _preview->frameData.reset();
@@ -250,16 +320,32 @@ struct Projection {
         return;
     }
     const auto &particles=_preview->frameData->instances;
-    const auto grounded=std::count_if(particles.begin(),particles.end(),[](const auto &p){return p.grounded;});
-    _counts[0].stringValue=[NSString stringWithFormat:@"%zu in flight",particles.size()-grounded];
-    _counts[1].stringValue=[NSString stringWithFormat:@"%zu grounded",size_t(grounded)];
+    auto n=std::count_if(particles.begin(),particles.end(),[&](const auto &p){
+        return _crowd?p.position.x>=_preview->crowd->radius:p.grounded;
+    });
+    _counts[0].stringValue=[NSString stringWithFormat:_crowd?@"%zu approaching":@"%zu in flight",particles.size()-n];
+    _counts[1].stringValue=[NSString stringWithFormat:_crowd?@"%zu through":@"%zu grounded",size_t(n)];
     _preview.needsDisplay=YES;
     _place.enabled=_prototype && !_badSeed && _bake;
     _status.textColor=ink(_badSeed?amber:muted);
     _status.stringValue=_badSeed?@"Use a whole-number seed from 0 to 18446744073709551615.":
+        _crowd?@"120 ticks/s    ·    Discs steer through a test doorway on y = 0    ·    Bake places only the agents, without the wall.":
         @"120 ticks/s    ·    Frictionless floor    ·    Particles pass through each other    ·    Bake saves static placements at the current tick.";
 }
 - (void)change:(id)sender {
+    if (_crowd) {
+        _preview->vectors=_mode.selectedSegment==0;
+        if (sender!=_mode) {
+            auto &c=*_preview->crowd;
+            c.count=std::lround(_controls[0].doubleValue);
+            c.speed=std::round(100*_controls[1].doubleValue)/100;
+            c.gap=std::round(100*_controls[2].doubleValue)/100;
+            c.radius=std::round(100*_controls[3].doubleValue)/100;
+            _walkers.reset();
+        }
+        [self evaluate];
+        return;
+    }
     auto &e=_preview->emitter;
     e.intervalTicks=_mode.selectedSegment==0?2:0;
     e.count=std::lround(_controls[0].doubleValue);
@@ -323,7 +409,7 @@ struct Projection {
     // Baking can change the document selection and refresh the preview.
     auto snapshot=_preview->frameData;
     if (!_prototype || !_bake || _badSeed || !snapshot) return;
-    if (_bake(*snapshot,_preview->emitter.radius)) {
+    if (_bake(*snapshot,_crowd?_preview->crowd->radius:_preview->emitter.radius)) {
         _status.textColor=ink(mint);
         _status.stringValue=[NSString stringWithFormat:@"Baked %zu static placements at tick %d.",
                              snapshot->instances.size(),snapshot->tick];
