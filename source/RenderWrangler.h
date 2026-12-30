@@ -21,6 +21,15 @@ public:
 	std::size_t count() const { return m_count; }
 	bool finished() const { return m_completed == m_count; }
 
+	// Called by the dispatch thread at a verified job boundary. A producer
+	// may have appended comparisons while the current job was in flight.
+	void extendTo(std::size_t count)
+	{
+		if (count < m_count)
+			throw std::out_of_range("Cannot shrink a running queue");
+		m_count = count;
+	}
+
 	template<class Run>
 	bool run(Run execute)
 	{

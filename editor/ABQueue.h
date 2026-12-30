@@ -1,14 +1,17 @@
 #pragma once
 #import "ABTrial.h"
 
-// One durable queue per checkout. Read-only snapshots are safe to display
-// while the worker holds the exclusive writer lease.
+// One runner per checkout. Live edits publish a new immutable waiting list
+// while the renderer keeps its own trial lock.
 @interface ABQueue : NSObject
 // Keys: jobs (array), completed (first unfinished index), state (ready,
 // running, paused, failed, finished), message. Each job has id (trial
 // folder UUID), digest, scene, shader, baseline, roughness, local, uhd.
 + (NSDictionary *)snapshot;
 + (void)enqueue:(studio::ABTrial)trial;
+// The target is another waiting job, or nil for the end of the list.
++ (void)moveJob:(NSString *)identifier beforeJob:(NSString *)target;
++ (NSUInteger)firstWaiting:(NSDictionary *)snapshot;
 + (void)removeJob:(NSString *)identifier;
 + (void)clearCompleted;
 + (std::filesystem::path)directory:(NSDictionary *)job;

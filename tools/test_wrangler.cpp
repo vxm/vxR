@@ -42,4 +42,17 @@ int main()
 		return 5;
 	if (!recovered.run(run) || calls != std::vector<size_t>{1, 2, 2, 2, 3})
 		return 6;
+	RenderWrangler live(1);
+	calls.clear();
+	if (!live.run([&](size_t i) {
+		if (i == 0) live.extendTo(3);
+		return run(i);
+	}) || calls != std::vector<size_t>{0, 1, 2} || live.completed() != 3)
+		return 7;
+	try
+	{
+		live.extendTo(2);
+		return 8;
+	}
+	catch (const std::out_of_range &) {}
 }

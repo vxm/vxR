@@ -18,6 +18,21 @@ struct Lease {
     Lease(const Lease &)=delete;
     ~Lease() { ::close(fd); }
 };
+// The runner lease above excludes other consumers for the entire run.
+// This second lock covers only a read-modify-publish of the manifest.
+// Never hold it while pinning assets, checking images or running a child.
+struct Edit {
+    int fd;
+    Edit() {
+        if (fs::create_directories(base())) syncRecoveryFile(base().parent_path());
+        do {
+            fd=::open((base()/"wrangler.edit.lock").c_str(),O_RDWR|O_CREAT|O_EXLOCK|O_CLOEXEC|O_NOFOLLOW,0600);
+        } while (fd<0 && errno==EINTR);
+        if (fd<0) throw std::runtime_error("Cannot lock the Render Wrangler list.");
+    }
+    Edit(const Edit &)=delete;
+    ~Edit() { ::close(fd); }
+};
 NSDictionary *state(NSArray *jobs,NSUInteger completed,NSString *status,NSString *message=@"",NSString *seal=@"") {
     return @{@"format":@"vxRStudio.Wrangler.1",@"jobs":[jobs copy],@"completed":@(completed),
              @"state":status,@"message":message,@"resumeSeal":seal};
@@ -97,20 +112,45 @@ ABTrial openJob(NSDictionary *job) {
 }
 
 + (void)enqueue:(ABTrial)trial {
-    Lease lease;
-    auto old=[self snapshot];
-    requireIdle(old);
-    NSMutableArray *jobs=[old[@"jobs"] mutableCopy];
     auto digest=trial.prepareQueued();
+    Edit lock;
+    auto old=[self snapshot];
+    NSMutableArray *jobs=[old[@"jobs"] mutableCopy];
     [jobs addObject:@{@"id":ns(trial.directory.filename().string()),@"digest":ns(digest),
         @"scene":ns(trial.source.stem().string()),@"shader":ns(trial.scene.nodes().at(trial.material.shader).name),
         @"baseline":@(trial.material.roughness),@"roughness":@(trial.roughness),@"local":@(trial.local),@"uhd":@(trial.uhd())}];
     NSString *status=[old[@"state"] isEqual:@"finished"]?@"ready":old[@"state"];
-    save(state(jobs,[old[@"completed"] unsignedIntegerValue],status,old[@"message"]));
+    save(state(jobs,[old[@"completed"] unsignedIntegerValue],status,old[@"message"],old[@"resumeSeal"] ?: @""));
+}
+
++ (NSUInteger)firstWaiting:(NSDictionary *)snapshot {
+    NSUInteger cursor=[snapshot[@"completed"] unsignedIntegerValue];
+    if (cursor==[snapshot[@"jobs"] count] || [snapshot[@"state"] isEqual:@"ready"]) return cursor;
+    return cursor+1; // Running, parked or failed. Keep the recovery point in place.
+}
+
++ (void)moveJob:(NSString *)identifier beforeJob:(NSString *)target {
+    Edit lock;
+    auto old=[self snapshot];
+    NSArray *jobs=old[@"jobs"];
+    NSArray *ids=[jobs valueForKey:@"id"];
+    NSUInteger first=[self firstWaiting:old];
+    NSUInteger from=[ids indexOfObject:identifier];
+    NSUInteger to=target?[ids indexOfObject:target]:jobs.count;
+    if (from==NSNotFound || to==NSNotFound || from<first || to<first)
+        throw std::runtime_error("The queue advanced. Choose a waiting comparison.");
+    if (to==from || to==from+1) return;
+    NSMutableArray *order=[jobs mutableCopy];
+    [order removeObjectAtIndex:from];
+    [order insertObject:jobs[from] atIndex:to-(from<to)];
+    NSMutableDictionary *updated=[old mutableCopy];
+    updated[@"jobs"]=order;
+    save(updated);
 }
 
 + (void)removeJob:(NSString *)identifier {
     Lease lease;
+    Edit lock;
     auto old=[self snapshot];
     requireIdle(old);
     NSMutableArray *jobs=[old[@"jobs"] mutableCopy];
@@ -126,6 +166,7 @@ ABTrial openJob(NSDictionary *job) {
 
 + (void)clearCompleted {
     Lease lease;
+    Edit lock;
     auto old=[self snapshot];
     requireIdle(old);
     NSArray *jobs=old[@"jobs"];
@@ -134,10 +175,29 @@ ABTrial openJob(NSDictionary *job) {
                count==jobs.count?@"ready":old[@"state"],old[@"message"]));
 }
 
+// Called under the owner's monitor. Always merge the latest waiting rows,
+// including on pause and failure. The just-finished job and the verified
+// prefix must still match the snapshot used to launch the child.
+- (NSArray *)publish:(NSString *)status advance:(BOOL)advance message:(NSString *)message {
+    Edit lock;
+    auto latest=[ABQueue snapshot];
+    NSArray *jobs=latest[@"jobs"];
+    if ([latest[@"completed"] unsignedIntegerValue]!=_completed || jobs.count<_jobs.count ||
+        ![[jobs subarrayWithRange:NSMakeRange(0,_completed+1)]
+            isEqual:[_jobs subarrayWithRange:NSMakeRange(0,_completed+1)]])
+        throw std::runtime_error("The active comparison or completed queue entries changed.");
+    auto cursor=_completed+(advance?1:0);
+    if (cursor==jobs.count) status=@"finished";
+    save(state(jobs,cursor,status,message));
+    _completed=cursor;
+    _jobs=cursor==jobs.count?nil:jobs;
+    return jobs;
+}
+
 // Persist intent even during previous-stage verification and between jobs.
 - (void)pause {
     @synchronized(self) {
-        if (_jobs) save(state(_jobs,_completed,@"paused"));
+        if (_jobs) [self publish:@"paused" advance:NO message:@""];
         _pausing=YES;
         [_worker pause];
     }
@@ -146,7 +206,7 @@ ABTrial openJob(NSDictionary *job) {
     @synchronized(self) {
         // The confirmation sheet may still be open when the worker advances.
         if (!_worker || _completed>=_jobs.count || ![_jobs[_completed][@"id"] isEqual:identifier]) return NO;
-        save(state(_jobs,_completed,@"paused"));
+        [self publish:@"paused" advance:NO message:@""];
         _stopping=YES;
         [_worker cancel];
         return YES;
@@ -156,21 +216,22 @@ ABTrial openJob(NSDictionary *job) {
 
 - (void)runAutomatic:(BOOL)automatic progress:(void (^)(NSUInteger,NSString *))progress {
     Lease lease;
-    auto old=[ABQueue snapshot];
-    NSArray *jobs=old[@"jobs"];
-    auto completed=[old[@"completed"] unsignedIntegerValue];
-    if (completed==jobs.count || (automatic && ![old[@"state"] isEqual:@"running"])) return;
-    vxr::RenderWrangler queue(jobs.count,completed);
+    NSArray *jobs;
+    NSUInteger completed;
+    NSString *seal;
     @synchronized(self) {
+        Edit lock;
+        auto old=[ABQueue snapshot];
+        jobs=old[@"jobs"];
+        completed=[old[@"completed"] unsignedIntegerValue];
+        if (completed==jobs.count || (automatic && ![old[@"state"] isEqual:@"running"])) return;
+        seal=automatic?(old[@"resumeSeal"] ?: @""):pauseSeal([ABQueue directory:jobs[completed]]);
+        save([self halted]?state(jobs,completed,@"paused"):state(jobs,completed,@"running",@"",seal));
         _completed=completed;
         _jobs=jobs;
     }
+    vxr::RenderWrangler queue(jobs.count,completed);
     try {
-        auto firstDir=[ABQueue directory:jobs[completed]];
-        NSString *seal=automatic?(old[@"resumeSeal"] ?: @""):pauseSeal(firstDir);
-        @synchronized(self) {
-            save([self halted]?state(jobs,completed,@"paused"):state(jobs,completed,@"running",@"",seal));
-        }
         for (NSUInteger i=0;i<completed && ![self halted];++i) {
             @autoreleasepool {
                 progress(completed,[NSString stringWithFormat:@"Verifying completed comparison %lu…",i+1]);
@@ -214,27 +275,26 @@ ABTrial openJob(NSDictionary *job) {
                     if (!fs::exists(dir/"results.json")) throw std::runtime_error("Trial did not publish results.");
                 }
                 @synchronized(self) {
-                    auto next=i+1;
-                    save(state(jobs,next,next==jobs.count?@"finished":[self halted]?@"paused":@"running"));
-                    _completed=next;
-                    if (next==jobs.count) _jobs=nil;
+                    jobs=[self publish:[self halted]?@"paused":@"running" advance:YES message:@""];
+                    queue.extendTo(jobs.count);
                 }
                 return true;
             }
         });
         @synchronized(self) {
-            if (!queue.finished()) save(state(jobs,queue.completed(),@"paused"));
+            if (!queue.finished()) [self publish:@"paused" advance:NO message:@""];
             _jobs=nil;
         }
     } catch (const std::exception &e) {
         @synchronized(self) {
             _worker=nil;
-            _jobs=nil;
             if (_stopping) {
-                save(state(jobs,_completed,@"paused",@"Stopped. Remove this comparison to continue."));
+                [self publish:@"paused" advance:NO message:@"Stopped. Remove this comparison to continue."];
+                _jobs=nil;
                 return;
             }
-            save(state(jobs,_completed,@"failed",ns(e.what())));
+            [self publish:@"failed" advance:NO message:ns(e.what())];
+            _jobs=nil;
         }
         throw;
     }

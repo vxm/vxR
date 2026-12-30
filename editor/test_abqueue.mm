@@ -1,5 +1,8 @@
 #import "ABQueue.h"
+#include <chrono>
+#include <future>
 #include <iostream>
+#include <thread>
 #include <unistd.h>
 
 using namespace studio;
@@ -44,6 +47,15 @@ ABTrial setup() {
 set -eu
 while [ "$1" != "--out" ]; do shift; done
 echo "$2" >> calls
+if [ -e hold ]; then
+    touch rendering
+    attempts=0
+    while [ -e hold ]; do
+        attempts=$((attempts+1))
+        [ "$attempts" -lt 200 ] || exit 1
+        sleep 0.05
+    done
+fi
 echo png > "$2"
 echo exr > "${2%.png}.exr"
 cp master.npy "${2%.png}.npy"
@@ -70,19 +82,126 @@ void expect(NSString *state,NSUInteger completed,NSUInteger count) {
 // Lose the owner without executing any clean-up code. The second trial
 // must resume from Repeat and the third trial must still be pending.
 constexpr int crashStatus=73;
-void interrupt(bool duringResume) {
+void interrupt(const std::string &mode) {
     check(fs::equivalent(root().parent_path(),fs::temp_directory_path()) &&
           [[NSUUID alloc] initWithUUIDString:ns(root().filename().string())] && fs::exists("master.npy"),
           "Expected disposable fixture");
-    auto second=[ABQueue directory:[ABQueue snapshot][@"jobs"][1]];
+    NSArray *jobs=[ABQueue snapshot][@"jobs"];
+    auto second=[ABQueue directory:jobs[1]];
+    const bool duringResume=mode=="--resume-crash", editing=mode=="--edit-crash";
     [[ABQueue new] runAutomatic:NO progress:^(NSUInteger index,NSString *) {
         if (duringResume && index==1 && !ABTrial::open(second/"trial.json").interrupted())
             _exit(crashStatus);
         if (duringResume) return;
-        if (index==1 && fs::exists(second/"A.npy") && fs::exists(second/"paused.json"))
+        if (index==1 && fs::exists(second/"A.npy") && fs::exists(second/"paused.json")) {
+            if (editing) {
+                auto draft=ABTrial::open(second/"trial.json");
+                draft.roughness=.77;
+                [ABQueue enqueue:draft];
+                NSString *added=[ABQueue snapshot][@"jobs"][3][@"id"];
+                [ABQueue moveJob:added beforeJob:jobs[2][@"id"]];
+            }
             _exit(crashStatus);
+        }
     }];
     throw std::runtime_error("Missed the interruption point");
+}
+
+void crash(const fs::path &exe,NSString *mode) {
+    NSTask *child=[NSTask new];
+    child.executableURL=[NSURL fileURLWithPath:ns(exe.string())];
+    child.currentDirectoryURL=[NSURL fileURLWithPath:ns(root().string())];
+    child.arguments=@[mode];
+    check([child launchAndReturnError:nil],"Cannot launch test owner");
+    [child waitUntilExit];
+    check(child.terminationStatus==crashStatus,"Did not interrupt at the second job");
+}
+
+std::string checkLaunches(NSArray *jobs) {
+    std::string expected;
+    for (NSDictionary *entry in jobs) {
+        auto dir=[ABQueue directory:entry];
+        auto trial=ABTrial::openQueued(dir/"trial.json",str(entry[@"digest"]));
+        trial.verifyResults();
+        for (auto leg:{"A.png","Repeat.png","Binding.png","B.png"})
+            if (trial.local || std::string(leg)!="Binding.png")
+                expected+=(dir/leg).string()+"\n";
+    }
+    check(readFile("calls")==expected,"Skipped, repeated or reordered a stage");
+    return expected;
+}
+
+void liveEdits() {
+    Fixture f;
+    auto draft=setup();
+    [ABQueue enqueue:draft];
+    NSDictionary *first=[ABQueue snapshot][@"jobs"][0];
+    auto dir=[ABQueue directory:first];
+    // Hold the actual child open while editing from the other thread.
+    // An owner that cached the original count would exit after this job.
+    writeFile("hold","");
+    auto run=std::async(std::launch::async,[] {
+        @autoreleasepool { [[ABQueue new] runAutomatic:NO progress:progress]; }
+    });
+    for (int i=0;!fs::exists("rendering") && i<200;++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    check(fs::exists("rendering"),"First queued renderer did not launch");
+    const auto active=readFile(dir/"paused.json");
+    draft.roughness=.42;
+    [ABQueue enqueue:draft];
+    draft.roughness=.58;
+    draft.local=false;
+    [ABQueue enqueue:draft];
+    expect(@"running",0,3);
+    check([ABQueue firstWaiting:[ABQueue snapshot]]==1,"Active job was marked movable");
+    NSArray *original=[ABQueue snapshot][@"jobs"];
+    NSString *a=first[@"id"], *b=original[1][@"id"], *c=original[2][@"id"];
+    NSString *stale=NSUUID.UUID.UUIDString;
+    reject([&]{ [ABQueue moveJob:a beforeJob:nil]; },"Moved the active comparison");
+    reject([&]{ [ABQueue moveJob:b beforeJob:a]; },"Moved ahead of the active comparison");
+    reject([&]{ [ABQueue moveJob:stale beforeJob:b]; },"Accepted a stale source");
+    reject([&]{ [ABQueue moveJob:b beforeJob:stale]; },"Accepted a stale destination");
+    check([[ABQueue snapshot][@"jobs"] isEqual:original],"Rejected move changed the queue");
+    [ABQueue moveJob:c beforeJob:b];
+    NSArray *reordered=@[first,original[2],original[1]];
+    check([[ABQueue snapshot][@"jobs"] isEqual:reordered],"Move before lost a pin");
+    [ABQueue moveJob:c beforeJob:nil];
+    check([[ABQueue snapshot][@"jobs"] isEqual:original],"Move to end failed");
+    [ABQueue moveJob:c beforeJob:b];
+    check(readFile(dir/"paused.json")==active && readFile("calls")==(dir/"A.png").string()+"\n" &&
+          !fs::exists(dir/"pause.request") && !fs::exists(dir/"stop.request"),"Queue edits disturbed active work");
+    fs::remove("hold");
+    run.get();
+    expect(@"finished",3,3);
+    checkLaunches(reordered);
+}
+
+void recoverEdits(const fs::path &exe) {
+    Fixture f;
+    auto draft=setup();
+    for (int i=0;i<3;++i) {
+        draft.roughness=.4+.1*i;
+        [ABQueue enqueue:draft];
+    }
+    NSArray *jobs=[ABQueue snapshot][@"jobs"];
+    crash(exe,@"--edit-crash");
+    expect(@"running",1,4);
+    NSArray *edited=[ABQueue snapshot][@"jobs"];
+    check([edited isEqual:@[jobs[0],jobs[1],edited[2],jobs[2]]] &&
+          [edited[2][@"roughness"] isEqual:@0.77],"Crash lost the pending order");
+    ABQueue *owner=[ABQueue new];
+    [owner runAutomatic:YES progress:^(NSUInteger,NSString *status) {
+        if ([status containsString:@"Resuming"]) [owner pause];
+    }];
+    expect(@"paused",1,4);
+    check([ABQueue firstWaiting:[ABQueue snapshot]]==2,"Paused recovery point was marked movable");
+    reject([&]{ [ABQueue moveJob:jobs[0][@"id"] beforeJob:nil]; },"Moved a completed comparison");
+    reject([&]{ [ABQueue moveJob:jobs[1][@"id"] beforeJob:nil]; },"Moved the paused comparison");
+    reject([&]{ [ABQueue moveJob:jobs[2][@"id"] beforeJob:jobs[1][@"id"]]; },"Bypassed the paused comparison");
+    check([[ABQueue snapshot][@"jobs"] isEqual:edited],"Pause lost the pending order");
+    [[ABQueue new] runAutomatic:NO progress:progress];
+    expect(@"finished",4,4);
+    checkLaunches(edited);
 }
 
 void test(const fs::path &exe) {
@@ -106,6 +225,10 @@ void test(const fs::path &exe) {
     NSArray *jobs=[ABQueue snapshot][@"jobs"];
     reject([&]{ [ABQueue removeJob:job[@"id"]]; },"A stale selection removed the wrong job");
     expect(@"ready",0,3);
+    check([ABQueue firstWaiting:[ABQueue snapshot]]==0,"Unstarted first job was locked");
+    [ABQueue moveJob:jobs[0][@"id"] beforeJob:jobs[2][@"id"]];
+    check([[ABQueue snapshot][@"jobs"] isEqual:@[jobs[1],jobs[0],jobs[2]]],"Forward move used the wrong index");
+    [ABQueue moveJob:jobs[0][@"id"] beforeJob:jobs[1][@"id"]];
     auto first=[ABQueue directory:jobs[0]],second=[ABQueue directory:jobs[1]];
     auto third=[ABQueue directory:jobs[2]];
     check(first!=second && first!=third && second!=third,"Reused a pinned trial folder");
@@ -132,16 +255,7 @@ void test(const fs::path &exe) {
     check(paused && readFile("calls").empty(),"Pause before launch did not hold the queue");
     ABTrial::open(first/"trial.json").verifyPause();
 
-    auto crash=[&](NSString *mode) {
-        NSTask *child=[NSTask new];
-        child.executableURL=[NSURL fileURLWithPath:ns(exe.string())];
-        child.currentDirectoryURL=[NSURL fileURLWithPath:ns(root().string())];
-        child.arguments=@[mode];
-        check([child launchAndReturnError:nil],"Cannot launch test owner");
-        [child waitUntilExit];
-        check(child.terminationStatus==crashStatus,"Did not interrupt at the second job");
-    };
-    crash(@"--interrupt");
+    crash(exe,@"--interrupt");
     expect(@"running",1,3);
     check(ABTrial::open(second/"trial.json").interrupted() && !fs::exists(third/"A.log"),
           "Interrupted queue lost its active stage or started a later job");
@@ -154,19 +268,11 @@ void test(const fs::path &exe) {
     expect(@"paused",1,3);
     // Losing Studio while checking job 1 must retain the explicit resume
     // request even though job 2 still carries its old sealed pause.
-    crash(@"--resume-crash");
+    crash(exe,@"--resume-crash");
     expect(@"running",1,3);
     [[ABQueue new] runAutomatic:YES progress:progress];
     expect(@"finished",3,3);
-    std::string expected;
-    for (NSDictionary *entry in jobs) {
-        auto dir=[ABQueue directory:entry];
-        ABTrial::open(dir/"trial.json").verifyResults();
-        for (auto leg:{"A.png","Repeat.png","Binding.png","B.png"})
-            if (dir!=second || std::string(leg)!="Binding.png")
-                expected+=(dir/leg).string()+"\n";
-    }
-    check(readFile("calls")==expected,"Skipped, repeated or reordered a stage after restart");
+    auto expected=checkLaunches(jobs);
 
     // Publication can outlive the queue cursor. Verify before skipping and
     // never regenerate a completed image in place to cover up damage.
@@ -202,8 +308,11 @@ void test(const fs::path &exe) {
 int main(int argc,char **argv) {
     @autoreleasepool {
         try {
-            if (argc==2) interrupt(std::string(argv[1])=="--resume-crash");
-            test(fs::absolute(argv[0]));
+            if (argc==2) interrupt(argv[1]);
+            auto exe=fs::absolute(argv[0]);
+            test(exe);
+            liveEdits();
+            recoverEdits(exe);
         } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }
     }
     return 0;
