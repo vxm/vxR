@@ -18,9 +18,17 @@ struct Lease {
     Lease(const Lease &)=delete;
     ~Lease() { ::close(fd); }
 };
-NSDictionary *state(NSArray *jobs,NSUInteger completed,NSString *status,NSString *message=@"") {
+NSDictionary *state(NSArray *jobs,NSUInteger completed,NSString *status,NSString *message=@"",NSString *seal=@"") {
     return @{@"format":@"vxRStudio.Wrangler.1",@"jobs":[jobs copy],@"completed":@(completed),
-             @"state":status,@"message":message};
+             @"state":status,@"message":message,@"resumeSeal":seal};
+}
+// The active trial can still be sealed while an explicit Resume rechecks
+// earlier jobs. Only authorize that exact pause record across a second crash.
+NSString *pauseSeal(const fs::path &dir) {
+    auto path=dir/"paused.json";
+    if (!fs::is_regular_file(fs::symlink_status(path)) || fs::file_size(path)>65536) return @"";
+    auto data=[NSData dataWithContentsOfFile:ns(path.string())];
+    return [data base64EncodedStringWithOptions:0] ?: @"";
 }
 void save(NSDictionary *record) {
     NSError *error=nil;
@@ -38,6 +46,7 @@ void validate(NSDictionary *record) {
     if (![record isKindOfClass:NSDictionary.class] || ![record[@"format"] isEqual:@"vxRStudio.Wrangler.1"] ||
         ![record[@"completed"] isKindOfClass:NSNumber.class] || ![record[@"jobs"] isKindOfClass:NSArray.class] ||
         ![record[@"message"] isKindOfClass:NSString.class] ||
+        (record[@"resumeSeal"] && ![record[@"resumeSeal"] isKindOfClass:NSString.class]) ||
         ![@[@"ready",@"running",@"paused",@"finished",@"failed"] containsObject:record[@"state"]]) invalid();
     NSArray *jobs=record[@"jobs"];
     NSNumber *completed=record[@"completed"];
@@ -100,15 +109,16 @@ ABTrial openJob(NSDictionary *job) {
     save(state(jobs,[old[@"completed"] unsignedIntegerValue],status,old[@"message"]));
 }
 
-+ (void)removeAt:(NSUInteger)index {
++ (void)removeJob:(NSString *)identifier {
     Lease lease;
     auto old=[self snapshot];
     requireIdle(old);
     NSMutableArray *jobs=[old[@"jobs"] mutableCopy];
-    if (index>=jobs.count) throw std::runtime_error("Select a comparison to remove.");
+    NSUInteger index=[[jobs valueForKey:@"id"] indexOfObject:identifier];
+    if (index==NSNotFound) throw std::runtime_error("This entry is no longer in the queue.");
     auto completed=[old[@"completed"] unsignedIntegerValue];
     [jobs removeObjectAtIndex:index];
-    bool reset=index<=completed;
+    bool reset=index==completed;
     if (index<completed) --completed;
     NSString *status=!jobs.count?@"ready":jobs.count==completed?@"finished":reset?@"ready":old[@"state"];
     save(state(jobs,completed,status,reset?@"":old[@"message"]));
@@ -132,11 +142,14 @@ ABTrial openJob(NSDictionary *job) {
         [_worker pause];
     }
 }
-- (void)stop {
+- (BOOL)stopJob:(NSString *)identifier {
     @synchronized(self) {
-        if (_jobs) save(state(_jobs,_completed,@"paused"));
+        // The confirmation sheet may still be open when the worker advances.
+        if (!_worker || _completed>=_jobs.count || ![_jobs[_completed][@"id"] isEqual:identifier]) return NO;
+        save(state(_jobs,_completed,@"paused"));
         _stopping=YES;
         [_worker cancel];
+        return YES;
     }
 }
 - (BOOL)halted { @synchronized(self) { return _pausing || _stopping; } }
@@ -153,7 +166,11 @@ ABTrial openJob(NSDictionary *job) {
         _jobs=jobs;
     }
     try {
-        @synchronized(self) { save(state(jobs,completed,[self halted]?@"paused":@"running")); }
+        auto firstDir=[ABQueue directory:jobs[completed]];
+        NSString *seal=automatic?(old[@"resumeSeal"] ?: @""):pauseSeal(firstDir);
+        @synchronized(self) {
+            save([self halted]?state(jobs,completed,@"paused"):state(jobs,completed,@"running",@"",seal));
+        }
         for (NSUInteger i=0;i<completed && ![self halted];++i) {
             @autoreleasepool {
                 progress(completed,[NSString stringWithFormat:@"Verifying completed comparison %lu…",i+1]);
@@ -178,8 +195,11 @@ ABTrial openJob(NSDictionary *job) {
                     trial.verifyResults();
                 } else {
                     if (trial.stopRequested()) throw std::runtime_error("Stopped comparison. Remove its row to continue.");
-                    if (automatic && (fs::exists(dir/"pause.request") || (trial.paused() && !trial.interrupted())))
-                        return false;
+                    if (automatic) {
+                        if (fs::exists(dir/"pause.request")) return false;
+                        if (trial.paused() && !trial.interrupted() &&
+                            !(i==completed && seal.length && [pauseSeal(dir) isEqual:seal])) return false;
+                    }
                     if (!automatic && !trial.paused()) fs::remove(dir/"pause.request");
                     ABRunner *runner=[ABRunner new];
                     @synchronized(self) {
@@ -210,6 +230,10 @@ ABTrial openJob(NSDictionary *job) {
         @synchronized(self) {
             _worker=nil;
             _jobs=nil;
+            if (_stopping) {
+                save(state(jobs,_completed,@"paused",@"Stopped. Remove this comparison to continue."));
+                return;
+            }
             save(state(jobs,_completed,@"failed",ns(e.what())));
         }
         throw;

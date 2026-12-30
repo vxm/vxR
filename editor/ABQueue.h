@@ -9,7 +9,7 @@
 // folder UUID), digest, scene, shader, baseline, roughness, local, uhd.
 + (NSDictionary *)snapshot;
 + (void)enqueue:(studio::ABTrial)trial;
-+ (void)removeAt:(NSUInteger)index;
++ (void)removeJob:(NSString *)identifier;
 + (void)clearCompleted;
 + (std::filesystem::path)directory:(NSDictionary *)job;
 // Use one instance per execution. Blocks the calling worker. When automatic
@@ -17,5 +17,5 @@
 // from the UI thread. Exceptions report failures, including lock contention.
 - (void)runAutomatic:(BOOL)automatic progress:(void (^)(NSUInteger index,NSString *status))progress;
 - (void)pause;
-- (void)stop;
+- (BOOL)stopJob:(NSString *)identifier;
 @end

@@ -139,10 +139,13 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     BOOL idle=!self.running && !_saving;
     _remove.enabled=idle && row>=0;
     _clear.enabled=idle && _completed;
-    _review.enabled=idle && row>=0 && (NSUInteger)row<_completed;
+    _review.enabled=row>=0 && (NSUInteger)row<_completed;
     _stop.hidden=!self.running;
     _stop.enabled=!_finishing;
     _start.enabled=!_saving && !_finishing && _jobs.count>_completed;
+    if (idle && _jobs.count>_completed &&
+        [NSFileManager.defaultManager fileExistsAtPath:ns(([ABQueue directory:_jobs[_completed]]/"stop.request").string())])
+        _start.enabled=NO;
     _start.title=self.running?@"Pause Queue":[_state isEqual:@"failed"]?@"Retry Queue":
                  [_state isEqual:@"paused"] || [_state isEqual:@"running"]?@"Resume Queue":@"Start Queue";
 }
@@ -237,7 +240,7 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
 }
 - (void)remove:(id)sender {
     try {
-        if (_remove.enabled) [ABQueue removeAt:_table.selectedRow];
+        if (_remove.enabled) [ABQueue removeJob:_jobs[_table.selectedRow][@"id"]];
         [self reload];
     } catch (const std::exception &e) { [self message:ns(e.what()) warning:YES]; }
 }
@@ -248,7 +251,9 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
 - (void)review:(id)sender {
     if (!_review.enabled || _table.selectedRow<0) return;
     auto dir=[ABQueue directory:_jobs[_table.selectedRow]];
-    if ([_editor trialAvailable]) [_editor reviewTrial:ns((dir/"trial.json").string())];
+    // Review is read-only with respect to the queued snapshots. Studio
+    // continues to guard all standalone render launches while we own a run.
+    if (self.running || [_editor trialAvailable]) [_editor reviewTrial:ns((dir/"trial.json").string())];
 }
 - (void)enqueue:(const ABTrial &)trial completion:(void (^)(NSString *,NSUInteger))completion {
     if (_saving || self.running) { completion(@"Pause the queue before adding comparisons.",0); return; }
@@ -281,16 +286,19 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
 - (void)stop:(id)sender {
     if (!_owner || _finishing) return;
     auto owner=_owner;
-    auto job=_completed;
+    NSString *identifier=_jobs[_completed][@"id"];
     NSAlert *alert=[NSAlert new];
     alert.messageText=@"Stop this comparison?";
     alert.informativeText=@"The active checkpoint will be discarded. Other entries stay in the queue. Choose Pause Queue to keep progress.";
     [alert addButtonWithTitle:@"Keep Rendering"];
     [alert addButtonWithTitle:@"Stop Comparison"];
     [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
-        if (result!=NSAlertSecondButtonReturn || owner!=self->_owner || job!=self->_completed) return;
+        if (result!=NSAlertSecondButtonReturn || owner!=self->_owner) return;
         try {
-            [owner stop];
+            if (![owner stopJob:identifier]) {
+                [self message:@"That comparison is no longer rendering." warning:NO];
+                return;
+            }
             self->_finishing=YES;
             [self controls];
             [self message:@"Stopping…" warning:NO];
