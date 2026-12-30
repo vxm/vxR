@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InstanceSimulation.h"
+#include "YieldNetwork.h"
 
 namespace studio {
 
@@ -11,16 +12,43 @@ struct CrowdSettings {
     std::uint64_t seed=271828;
 };
 
+enum class CrowdPolicy { Rules, Neural, NoHistory };
+
+// At tick t>0 these describe the step from t-1 to t. The observation
+// precedes all motion and contact resolution. Vectors are displacements.
+struct CrowdDecision {
+    yieldnet::Features input{};
+    Vec desired, requested, accepted;
+    double probability=0, brake=0, forcedLoss=0;
+    bool eligible=false, fallback=false;
+};
+
+struct CrowdMetrics {
+    std::size_t through=0, approachSteps=0, corrections=0, yields=0, fallbacks=0;
+    double waitSeconds=0, worstWait=0, correctionDistance=0, brakeDistance=0;
+    double correctionPercent() const { return approachSteps ? 100.*corrections/approachSteps : 0.; }
+};
+
 // Fixed five-second doorway experiment. Upright agents use circular footprints
 // on y=0. A zero-thickness wall at x=0 leaves an opening |z| < gap/2.
 // Each evaluator owns one recipe. Rewinding restarts from the same seeded layout.
 class CrowdSimulation {
 public:
-    explicit CrowdSimulation(const CrowdSettings &);
+    explicit CrowdSimulation(const CrowdSettings &,CrowdPolicy policy=CrowdPolicy::Rules);
     InstanceSnapshot evaluate(int tick);
+    const std::vector<CrowdDecision> &decisions() const { return decisions_; }
+    const CrowdMetrics &metrics() const { return metrics_; }
 
 private:
     CrowdSettings settings_;
+    CrowdPolicy policy_;
+    CrowdMetrics metrics_;
+    struct Memory {
+        std::array<double,4> recent{};
+        int waitingTicks=0;
+    };
+    std::vector<Memory> memory_;
+    std::vector<CrowdDecision> decisions_;
     std::vector<EvaluatedInstance> agents_;
     std::vector<Vec> goals_;
     int tick_=0;

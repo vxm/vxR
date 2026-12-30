@@ -1,4 +1,5 @@
 #include "CrowdSimulation.h"
+#include "YieldWeights.h"
 
 #include <algorithm>
 #include <array>
@@ -31,13 +32,54 @@ struct Neighborhood {
         }
     }
 
-    template<class F> void visit(Vec p,F f) const {
+    template<class F> void visit(Vec p,F f,int cells=1) const {
         const auto x=cellIndex(p.x),z=cellIndex(p.z);
-        for (int j=std::max(0,z-1);j<=std::min(side-1,z+1);++j)
-            for (int i=std::max(0,x-1);i<=std::min(side-1,x+1);++i)
+        for (int j=std::max(0,z-cells);j<=std::min(side-1,z+cells);++j)
+            for (int i=std::max(0,x-cells);i<=std::min(side-1,x+cells);++i)
                 for (int k=head[i+side*j];k>=0;k=next[k]) f(std::size_t(k));
     }
 };
+
+// Local observations use the preferred direction as the longitudinal axis.
+// Reflect the transverse axis towards the door center. Pool threats rather
+// than passing agent IDs, solver priority or a variable length neighbor list.
+void observe(CrowdDecision &d,const CrowdSettings &s,const Neighborhood &neighbors,
+             const std::vector<EvaluatedInstance> &agents,std::size_t i) {
+    const auto p=agents[i].position;
+    const double stride=s.speed/simulationHz;
+    const Vec forward=d.desired*(1./stride);
+    const Vec inward=Vec{-forward.z,0,forward.x}*(p.z<0?1.:-1.);
+    auto &x=d.input;
+    x[0]=(s.radius-.14)/.04;
+    x[1]=(s.speed-1.45)/.75;
+    x[2]=std::clamp(-p.x/2.,-1.,1.);
+    x[3]=std::clamp((std::abs(p.z)+s.radius-.5*s.gap)/(4*s.radius),-1.,1.);
+    x[4]=std::abs(forward.z);
+    x[5]=(s.gap-2.15)/1.25;
+    const double diameter=2*s.radius;
+    // 100 ms of relative motion can bring initially distant discs together
+    // (up to .36 + .44 units). Use a wider search than the contact pass.
+    neighbors.visit(p,[&](std::size_t j) {
+        if (j==i) return;
+        const auto offset=agents[j].position-p;
+        const double r2=offset.dot(offset);
+        if (r2>=1.) return;
+        const double r=std::sqrt(r2), gap=std::max(0.,r-diameter);
+        const auto n=offset*(1./r);
+        const double ahead=std::max(0.,forward.dot(n));
+        const double side=inward.dot(n);
+        const double closing=forward.dot(n)-agents[j].velocity.dot(n)/s.speed;
+        const double near=1./(1.+gap/diameter);
+        x[6]=std::max(x[6],near*ahead);
+        x[7]=std::max(x[7],near*side);
+        x[8]=std::max(x[8],-near*side);
+        x[9]=std::max(x[9],std::max(0.,ahead-gap/stride));
+        x[10]=std::max(x[10],std::clamp(closing-gap/(s.speed*.1),0.,1.)*ahead);
+        x[11]=std::max(x[11],std::clamp(closing-gap/(s.speed*.025),0.,1.)*ahead);
+        x[12]+=near*near/6.;
+        x[13]=std::max(x[13],near*std::max(0.,-forward.dot(n)));
+    },2);
+}
 
 // Project the desired displacement onto the convex set allowed by nearby
 // footprints. Each constraint bounds approach along a separating normal.
@@ -82,7 +124,8 @@ public:
 
 } // namespace
 
-CrowdSimulation::CrowdSimulation(const CrowdSettings &settings) : settings_(settings) {
+CrowdSimulation::CrowdSimulation(const CrowdSettings &settings,CrowdPolicy policy)
+    : settings_(settings),policy_(policy) {
     if (settings.prototype.empty() || settings.prototype.size()>1024 ||
         settings.prototype.find_first_not_of(" \t\r\n")==std::string::npos ||
         settings.prototype.find('\0')!=std::string::npos ||
@@ -90,11 +133,16 @@ CrowdSimulation::CrowdSimulation(const CrowdSettings &settings) : settings_(sett
         !(settings.radius>=.10 && settings.radius<=.18 && settings.speed>=.7 && settings.speed<=2.2 &&
           settings.gap>=.9 && settings.gap<=3.4))
         throw std::invalid_argument("Invalid crowd prototype, count, radius, speed or opening.");
+    if (policy!=CrowdPolicy::Rules && policy!=CrowdPolicy::Neural && policy!=CrowdPolicy::NoHistory)
+        throw std::invalid_argument("Unknown crowd steering policy.");
     reset();
 }
 
 void CrowdSimulation::reset() {
     tick_=0;
+    metrics_={};
+    memory_.assign(settings_.count,{});
+    decisions_.assign(settings_.count,{});
     agents_.clear();
     goals_.clear();
     const auto &s=settings_;
@@ -122,10 +170,7 @@ void CrowdSimulation::step() {
     const auto &s=settings_;
     const double stride=s.speed/simulationHz,edge=s.gap*.5;
     const Neighborhood neighbors(agents_);
-    // Stable ID priority lets a leader release space for followers. Both
-    // agents use the same separating line from the start of the tick, so
-    // linear interpolation between their snapshots also stays collision free.
-    std::array<Vec,capacity> displacements{};
+    // Finish every observation and proposal before resolving any contacts.
     for (std::size_t i=0;i<agents_.size();++i) {
         auto &agent=agents_[i];
         const auto p=agent.position;
@@ -141,7 +186,36 @@ void CrowdSimulation::step() {
         auto delta=target-p;
         const double d=std::hypot(delta.x,delta.z);
         if (d>stride) delta=delta*(stride/d);
-        Motion motion(delta,stride);
+        auto &decision=decisions_[i];
+        decision={};
+        decision.desired=decision.requested=delta;
+        if (p.x>=s.radius) continue;
+        decision.eligible=true;
+        observe(decision,s,neighbors,agents_,i);
+        const auto &past=memory_[i].recent;
+        if (policy_!=CrowdPolicy::NoHistory)
+            std::copy(past.begin(),past.end(),decision.input.begin()+14);
+        if (policy_==CrowdPolicy::Rules) continue;
+        double score=yieldnet::predict(policy_==CrowdPolicy::Neural?yieldnet::full:yieldnet::instant,decision.input);
+        if (!std::isfinite(score) || score<0 || score>1) {
+            decision.fallback=true;
+            ++metrics_.fallbacks;
+            continue;
+        }
+        decision.probability=score;
+        // Keep the existing heading. Do not brake a solitary agent.
+        if (decision.input[6]>0) {
+            decision.brake=.40*std::max(0.,(score-.50)/.50);
+            decision.requested=delta*(1.-decision.brake);
+        }
+    }
+    // Stable ID priority lets a leader release space for followers. Both
+    // agents use the same separating line from the start of the tick, so
+    // linear interpolation between their snapshots also stays collision free.
+    std::array<Vec,capacity> displacements{};
+    for (std::size_t i=0;i<agents_.size();++i) {
+        const auto p=agents_[i].position;
+        Motion motion(decisions_[i].requested,stride);
         // The closest point on either half-wall defines its support plane.
         // At most one wall can be within reach for the permitted openings.
         const double closest=std::copysign(std::max(std::abs(p.z),edge),p.z);
@@ -151,10 +225,36 @@ void CrowdSimulation::step() {
         });
         displacements[i]=motion.move();
     }
+    metrics_.through=0;
     for (std::size_t i=0;i<agents_.size();++i) {
         auto &agent=agents_[i];
         agent.position=agent.position+displacements[i];
         agent.velocity=displacements[i]*simulationHz;
+        metrics_.through+=agent.position.x>=s.radius;
+        auto &d=decisions_[i];
+        d.accepted=displacements[i];
+        if (!d.eligible) continue;
+        const double norm=d.requested.dot(d.requested);
+        d.forcedLoss=norm>0?std::clamp(1.-d.accepted.dot(d.requested)/norm,0.,1.):0.;
+        auto &memory=memory_[i];
+        auto &recent=memory.recent;
+        recent[0]=d.forcedLoss;
+        recent[1]+=(d.forcedLoss-recent[1])/6.;
+        recent[2]+=(d.forcedLoss-recent[2])/24.;
+        const bool waiting=d.accepted.dot(d.accepted)<.01*stride*stride;
+        recent[3]+=(double(waiting)-recent[3])/12.;
+        ++metrics_.approachSteps;
+        const auto correction=d.requested-d.accepted;
+        const double distance=std::hypot(correction.x,correction.z);
+        metrics_.corrections+=distance>.05*stride;
+        metrics_.correctionDistance+=distance;
+        metrics_.brakeDistance+=stride*d.brake;
+        metrics_.yields+=d.brake>0;
+        if (waiting) {
+            ++memory.waitingTicks;
+            metrics_.waitSeconds+=1./simulationHz;
+            metrics_.worstWait=std::max(metrics_.worstWait,double(memory.waitingTicks)/simulationHz);
+        }
     }
     ++tick_;
 }

@@ -21,30 +21,68 @@ void identical(const InstanceSnapshot &a,const InstanceSnapshot &b) {
     }
 }
 
-void replay() {
-    CrowdSettings settings{"Copper"};
-    CrowdSimulation simulation(settings),direct(settings);
+void replay(CrowdPolicy policy) {
+    CrowdSettings settings{"Copper",32,.14,1.4,.9,271828};
+    CrowdSimulation simulation(settings,policy),direct(settings,policy);
     const auto start=simulation.evaluate(0);
     simulation.evaluate(116);
     const auto middle=simulation.evaluate(271);
+    const auto metrics=simulation.metrics();
+    const auto decisions=simulation.decisions();
     simulation.evaluate(600);
     identical(middle,simulation.evaluate(271));
+    const auto &replayed=simulation.metrics();
+    check(metrics.through==replayed.through && metrics.approachSteps==replayed.approachSteps &&
+          metrics.corrections==replayed.corrections && metrics.yields==replayed.yields &&
+          metrics.waitSeconds==replayed.waitSeconds && metrics.worstWait==replayed.worstWait &&
+          metrics.correctionDistance==replayed.correctionDistance && metrics.brakeDistance==replayed.brakeDistance,
+          "Different metrics after rewind");
+    check(decisions.size()==settings.count && simulation.decisions().size()==settings.count,"Missing decisions");
+    for (std::size_t i=0;i<decisions.size();++i) {
+        const auto &a=decisions[i], &b=simulation.decisions()[i];
+        check(same(a.desired,b.desired) && same(a.requested,b.requested) && same(a.accepted,b.accepted) &&
+              a.input==b.input && a.probability==b.probability && a.brake==b.brake &&
+              a.forcedLoss==b.forcedLoss && a.eligible==b.eligible && a.fallback==b.fallback,
+              "Different decision after rewind");
+    }
     identical(middle,direct.evaluate(271));
+    identical(simulation.evaluate(380),direct.evaluate(380));
     identical(start,simulation.evaluate(0));
     ++settings.seed;
-    const auto other=CrowdSimulation(settings).evaluate(0);
+    const auto other=CrowdSimulation(settings,policy).evaluate(0);
     check(!same(other.instances.front().position,start.instances.front().position),"Seed ignored");
+}
+
+// The endpoints can clear the wall even though an interpolated disc hits
+// a jamb. Check the whole segment, including a crossing outside the gap.
+void wallClearance(Vec a,Vec b,const CrowdSettings &s) {
+    if (std::min(a.x,b.x)>=s.radius || std::max(a.x,b.x)<=-s.radius) return;
+    const double edge=s.gap*.5;
+    check(std::hypot(b.x,std::max(0.,edge-std::abs(b.z)))>=s.radius-1e-12,"Wall penetration");
+    const auto step=b-a;
+    if (step.x!=0 && a.x*b.x<=0)
+        check(std::abs(a.z-step.z*a.x/step.x)<=edge-s.radius+1e-12,"Missed doorway");
+    const double norm=step.dot(step);
+    if (!norm) return;
+    for (double z:{-edge,edge}) {
+        const auto offset=Vec{0,s.radius,z}-a;
+        const auto near=offset-step*std::clamp(offset.dot(step)/norm,0.,1.);
+        check(near.length()>=s.radius-1e-12,"Interpolated contact with jamb");
+    }
 }
 
 // Check all pairs independently of the spatial bins, including the exact
 // closest approach during linear interpolation between adjacent snapshots.
-int traverse(const CrowdSettings &s) {
-    CrowdSimulation simulation(s);
+int traverse(const CrowdSettings &s,CrowdPolicy policy=CrowdPolicy::Rules) {
+    CrowdSimulation simulation(s,policy);
     auto prior=simulation.evaluate(0).instances;
     int crossed=0;
+    bool braked=false;
     for (int t=0;t<=600;++t) {
         auto frame=simulation.evaluate(t);
         check(frame.prototype==s.prototype && frame.instances.size()==s.count && frame.tick==t,"Recipe mismatch");
+        const auto &decisions=simulation.decisions();
+        if (t) check(decisions.size()==s.count,"Missing steering decisions");
         crossed=0;
         for (std::size_t i=0;i<s.count;++i) {
             const auto &agent=frame.instances[i];
@@ -56,8 +94,26 @@ int traverse(const CrowdSettings &s) {
             if (t==0) check(p.x<0,"Agent started across wall");
             // Match Studio's counter. The entire disc has to clear the wall.
             if (p.x>=s.radius) ++crossed;
-            check(std::hypot(p.x,std::max(0.,s.gap*.5-std::abs(p.z)))>=s.radius-1e-12,"Wall penetration");
-            if (p.x>=0 && prior[i].position.x<0) check(std::abs(p.z)<s.gap/2,"Missed doorway");
+            wallClearance(prior[i].position,p,s);
+            if (t) {
+                const auto &d=decisions[i];
+                check(!d.fallback && d.probability>=0 && d.probability<=1,"Invalid prediction or fallback");
+                check(d.brake>=0 && d.brake<=.4,"Braking exceeded the bound");
+                check(d.eligible==(prior[i].position.x<s.radius),"Eligibility used a future state");
+                if (policy==CrowdPolicy::NoHistory)
+                    for (std::size_t k=14;k<d.input.size();++k) check(!d.input[k],"History input leaked");
+                check((p-prior[i].position-d.accepted).length()<1e-12,"Wrong accepted motion");
+                check(d.desired.length()<=s.speed/simulationHz+1e-12 &&
+                      d.requested.length()<=d.desired.length()+1e-12,"Policy accelerated beyond preference");
+                check(d.desired.dot(d.requested)>=0 && d.desired.cross(d.requested).length()<1e-12,
+                      "Braking changed heading");
+                if (policy==CrowdPolicy::Rules || !d.eligible || prior[i].position.x>=s.radius)
+                    check(same(d.desired,d.requested),"Unexpected braking");
+                if (d.requested.length()+1e-6<d.desired.length()) {
+                    check(d.probability>0,"Braking without a prediction");
+                    braked=true;
+                }
+            }
             for (std::size_t j=0;j<i;++j) {
                 const auto offset=prior[i].position-prior[j].position;
                 const auto relative=(p-frame.instances[j].position)-offset;
@@ -67,9 +123,38 @@ int traverse(const CrowdSettings &s) {
                 check(near.dot(near)>=4*s.radius*s.radius-1e-12,"Agents intersect");
             }
         }
+        const auto &metrics=simulation.metrics();
+        check(metrics.through==std::size_t(crossed) && metrics.fallbacks==0,"Inconsistent crowd metrics");
+        check(metrics.correctionPercent()>=0 && metrics.correctionPercent()<=100 &&
+              metrics.waitSeconds>=0 && metrics.worstWait>=0,"Out of range crowd metrics");
         prior=frame.instances;
     }
+    if (policy!=CrowdPolicy::Rules && s.count==64 && s.gap==.9)
+        check(braked,"Dense crowd never requested a yield");
     return crossed;
+}
+
+void comparePolicies() {
+    const CrowdSettings single{"Copper",1,.14,1.4,.9,271828};
+    const CrowdSettings queue{"Copper",64,.14,1.4,.9,271828};
+    CrowdSimulation alone(single),rules(queue),full(queue,CrowdPolicy::Neural),noHistory(queue,CrowdPolicy::NoHistory);
+    auto start=rules.evaluate(0);
+    identical(start,full.evaluate(0));
+    identical(start,noHistory.evaluate(0));
+    const auto reference=rules.evaluate(240);
+    const auto a=full.evaluate(240), b=noHistory.evaluate(240);
+    auto distinct=[](const InstanceSnapshot &u,const InstanceSnapshot &v) {
+        for (std::size_t i=0;i<u.instances.size();++i)
+            if ((u.instances[i].position-v.instances[i].position).length()>1e-6) return true;
+        return false;
+    };
+    check(distinct(a,b) && distinct(a,reference) && distinct(b,reference),"Policies produced the same motion");
+    for (auto policy:{CrowdPolicy::Neural,CrowdPolicy::NoHistory}) {
+        CrowdSimulation free(single,policy);
+        for (int t=0;t<=600;++t) identical(alone.evaluate(t),free.evaluate(t));
+        check(traverse(queue,policy)>0,"Learned policy stalled");
+        check(traverse({"Copper",64,.18,2.2,.9,73},policy)>0,"Dense flow stalled");
+    }
 }
 
 void invalid() {
@@ -89,7 +174,8 @@ void invalid() {
 } // namespace
 
 int main() {
-    replay();
+    for (auto policy:{CrowdPolicy::Rules,CrowdPolicy::Neural,CrowdPolicy::NoHistory}) replay(policy);
+    comparePolicies();
     invalid();
     check(traverse({"Copper",1,.10,.7,.9,0})==1,"Single transit");
     check(traverse({"Copper"})==32,"Default crowd did not clear");
