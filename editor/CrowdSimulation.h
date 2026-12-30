@@ -11,6 +11,11 @@ struct CrowdSettings {
     std::size_t count=32;
     double radius=.14, speed=1.4, gap=1.6;
     std::uint64_t seed=271828;
+    bool opposing=false,mirror=false;
+    // Stable IDs start at one. Mirroring flips x without changing solver order.
+    double direction(std::size_t id) const {
+        return opposing && ((id%2==0)!=mirror)?-1.:1.;
+    }
 };
 
 enum class CrowdPolicy { Rules, Neural, NoHistory };
@@ -32,6 +37,7 @@ struct CrowdDecision {
 
 struct CrowdMetrics {
     std::size_t through=0, approachSteps=0, corrections=0, yields=0, fallbacks=0;
+    std::size_t right=0,left=0;
     double waitSeconds=0, worstWait=0, correctionDistance=0, brakeDistance=0;
     double correctionPercent() const { return approachSteps ? 100.*corrections/approachSteps : 0.; }
 };

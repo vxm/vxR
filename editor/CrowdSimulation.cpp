@@ -48,11 +48,12 @@ void observe(CrowdDecision &d,const CrowdSettings &s,const Neighborhood &neighbo
     const auto p=agents[i].position;
     const double stride=s.speed/simulationHz;
     const Vec forward=d.desired*(1./stride);
-    const Vec inward=Vec{-forward.z,0,forward.x}*(p.z<0?1.:-1.);
+    const double direction=s.direction(i+1);
+    const Vec inward=Vec{-forward.z,0,forward.x}*((p.z<0?1.:-1.)*direction);
     auto &x=d.input;
     x[0]=(s.radius-.14)/.04;
     x[1]=(s.speed-1.45)/.75;
-    x[2]=std::clamp(-p.x/2.,-1.,1.);
+    x[2]=std::clamp(-p.x*direction/2.,-1.,1.);
     x[3]=std::clamp((std::abs(p.z)+s.radius-.5*s.gap)/(4*s.radius),-1.,1.);
     x[4]=std::abs(forward.z);
     x[5]=(s.gap-2.15)/1.25;
@@ -159,6 +160,17 @@ void CrowdSimulation::reset() {
     };
     for (std::size_t i=0;i<s.count;++i) {
         const double row=i/8;
+        if (s.opposing) {
+            // Stagger the two incoming files around the center. Inner agents
+            // must change line before entering, outer agents merge at the jamb.
+            const double dir=s.direction(i+1), flank=i%2?-1.:1.;
+            const double lane=(i%8)/2;
+            const double z=flank*(.45*lane-.09)+jitter();
+            Vec start{dir*(-1.15-.45*row+jitter()),s.radius,z};
+            agents_.push_back({i+1,start,{},true});
+            goals_.push_back({dir*(4.30-.45*row),s.radius,flank*(.20+.45*lane)});
+            continue;
+        }
         const double z=.45*(.5+((i%8)/2))*(i%2?-1:1)+jitter();
         Vec start{-1.15-.45*row+jitter(),s.radius,z};
         agents_.push_back({i+1,start,{},true});
@@ -174,14 +186,22 @@ void CrowdSimulation::step() {
     for (std::size_t i=0;i<agents_.size();++i) {
         auto &agent=agents_[i];
         const auto p=agent.position;
+        const double dir=s.direction(i+1);
         Vec target=goals_[i];
-        if (p.x<s.radius) {
+        if (dir*p.x<s.radius) {
             const double opening=edge-s.radius-.025;
             // Aim into the opening before reaching the posts. Agents already
             // near the wall sidestep rather than pressing into a jamb.
-            const double approach=std::abs(p.z)>opening+.01 ? -3*s.radius : 0.;
-            target.x=std::max(approach,p.x+stride);
-            target.z=std::clamp(p.z,-opening,opening);
+            if (s.opposing) {
+                const double flank=i%2?-1.:1.;
+                target.z=flank*std::clamp(flank*p.z,s.radius+.015,opening);
+                const double approach=std::abs(target.z-p.z)>.01?-3*s.radius:0.;
+                target.x=dir*std::max(approach,dir*p.x+stride);
+            } else {
+                const double approach=std::abs(p.z)>opening+.01 ? -3*s.radius : 0.;
+                target.x=std::max(approach,p.x+stride);
+                target.z=std::clamp(p.z,-opening,opening);
+            }
         }
         auto delta=target-p;
         const double d=std::hypot(delta.x,delta.z);
@@ -189,7 +209,7 @@ void CrowdSimulation::step() {
         auto &decision=decisions_[i];
         decision={};
         decision.desired=decision.requested=delta;
-        if (p.x>=s.radius) continue;
+        if (dir*p.x>=s.radius) continue;
         decision.eligible=true;
         observe(decision,s,neighbors,agents_,i);
         const auto &past=memory_[i].recent;
@@ -225,12 +245,16 @@ void CrowdSimulation::step() {
         });
         displacements[i]=motion.move();
     }
-    metrics_.through=0;
+    metrics_.through=metrics_.left=metrics_.right=0;
     for (std::size_t i=0;i<agents_.size();++i) {
         auto &agent=agents_[i];
         agent.position=agent.position+displacements[i];
         agent.velocity=displacements[i]*simulationHz;
-        metrics_.through+=agent.position.x>=s.radius;
+        const auto dir=s.direction(i+1);
+        if (dir*agent.position.x>=s.radius) {
+            ++metrics_.through;
+            ++(dir>0?metrics_.right:metrics_.left);
+        }
         auto &d=decisions_[i];
         d.accepted=displacements[i];
         if (!d.eligible) continue;
