@@ -136,6 +136,17 @@ When the folder is present the helper launches a private loopback server via `/A
 
 **Logs.** Both labs automatically write JSON Lines in `images/editor/simulations/`. **Log** reveals the session in Finder. Each file records recipe revisions, displayed ticks, measurements, selected agent transitions and cooperative choices between redraws. Planning produces a linked log with the options, measured outcomes, reason codes and action sequence. Visual plans also store the exact observation PNGs and synthesized WAVs. Logs contain structured decision evidence. A 64 MiB session log limit or a failed write stops playback and raises a visible warning. Keep log files with their observations. See [replay](INSTANCE_RESEARCH.md#evidence-and-replay) for offline playback from the CLI.
 
+### The meeting
+
+Try [the four-person meeting](meeting/README.md) outside Studio. The rules run needs Python 3.10 or newer. The optional language-model trial uses the local Rocket-Next checkout and the small Qwen weights above. Both produce a self-contained replay and per-turn logs. Neither opens a viewport or changes the scene.
+
+```sh
+python3 -B editor/meeting/run.py
+editor/meeting/rocket.sh
+```
+
+Open `meeting.html` in the printed directory. Jump to **Missed line**, then advance one step to see whether the chair asks for clarification. **Objection** appears when the first vote triggers a second round.
+
 ### Place a snapshot
 
 Open **Copper Court** and select `venus_proto` or one of its instances. Choose a small count and click **Bake instances** in Particle Lab or **Bake A** or **Bake B** in Crowd Lab. Each agent or particle becomes a static `vxInstance` of that prototype, uniformly scaled and translated so the lowest vertex follows the proxy's bottom. The new placements are selected together. Use **Undo** to remove the batch or **Save a Copy** to keep it. The labs use their own flat floor and test wall. They ignore the scene's sand and architecture. Baking keeps the original mesh orientation and prototype material. It omits the test wall, emitter, motion, simulation controls and any selected placement's local material override.
