@@ -1,9 +1,13 @@
 #import "ParticleWindow.h"
 #include "CrowdSimulation.h"
+#include "CrowdSenses.h"
+#include "LabLog.h"
+#import "StudioIO.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <charconv>
 #include <memory>
+#include <cstring>
 
 using namespace studio;
 namespace {
@@ -212,7 +216,8 @@ struct DoorView {
     for (auto &p:frame->instances) {
         auto q=point(p.position.x,p.position.z);
         const auto brake=decisions[p.id-1].brake;
-        auto color=brake>0?0xff878c:p.position.x>=crowd->radius?mint:amber;
+        const auto dir=crowd->direction(p.id);
+        auto color=brake>0?0xff878c:dir*p.position.x>=crowd->radius?mint:dir<0?0x83b9ff:amber;
         auto disc=[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(q.x-r,q.y-r,2*r,2*r)];
         [ink(color,.9) setFill]; [disc fill];
         [ink(0x12171e) setStroke]; [disc stroke];
@@ -232,6 +237,23 @@ struct DoorView {
         auto q=point(p.x,p.z);
         auto ring=[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(q.x-r-3,q.y-r-3,2*r+6,2*r+6)];
         [ink(white) setStroke]; ring.lineWidth=2; [ring stroke];
+    }
+    if (trial && !trials[trial]->choices().empty()) {
+        const auto &o=trials[trial]->choices().back().selected;
+        if (o.actor && frame->tick<o.tick+brakeTicks) {
+            auto pos=[&](std::size_t id){
+                auto p=frame->instances[id-1].position;
+                return point(p.x,p.z);
+            };
+            const auto q=pos(o.other);
+            auto link=[NSBezierPath bezierPath];
+            [link moveToPoint:pos(o.actor)]; [link lineToPoint:q];
+            CGFloat dash[]={3,4};
+            [link setLineDash:dash count:2 phase:0];
+            [ink(mint) setStroke]; link.lineWidth=2; [link stroke];
+            auto ring=[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(q.x-r-3,q.y-r-3,2*r+6,2*r+6)];
+            ring.lineWidth=2; [ring stroke];
+        }
     }
     [NSGraphicsContext restoreGraphicsState];
 }
@@ -279,8 +301,18 @@ struct DoorView {
     NSString *_prototype;
     NSTextField *_name,*_status,*_counts[2],*_readout[4],*_time,*_seed;
     NSSlider *_timeline,*_controls[4];
-    NSSegmentedControl *_mode,*_model;
-    NSButton *_play,*_place,*_placeB,*_find;
+    NSSegmentedControl *_mode;
+    NSPopUpButton *_model;
+    NSButton *_play,*_place,*_placeB,*_find,*_preset,*_opposing,*_run,*_logButton,*_eye;
+    std::unique_ptr<LabLog> _log;
+    NSTask *_planner;
+    NSString *_planKey,*_planInfo;
+    std::vector<int> _actions;
+    NSPanel *_observer;
+    NSImageView *_image;
+    NSTextField *_hearing,*_observerTitle;
+    CrowdSenses _senses;
+    NSSound *_sound;
     NSTimer *_timer;
     int _tick,_startTick;
     double _started;
@@ -293,6 +325,7 @@ struct DoorView {
         backing:NSBackingStoreBuffered defer:NO];
     if (!(self=[super initWithWindow:w])) return nil;
     _crowd=crowd;
+    _log=std::make_unique<LabLog>(root()/"images/editor/simulations",crowd);
     w.title=crowd?@"vxR Studio    /    Crowd lab":@"vxR Studio    /    Particle lab";
     w.releasedWhenClosed=NO;
     w.delegate=self;
@@ -333,19 +366,28 @@ struct DoorView {
         [view addSubview:b]; return b;
     };
     label(v,_crowd?@"Crowd lab":@"Particle lab",NSMakeRect(20,597,167,31),22,mint).autoresizingMask=top;
-    _name=label(v,@"",NSMakeRect(195,599,_crowd?350:580,23),14,white);
+    _name=label(v,@"",NSMakeRect(_crowd?147:195,599,_crowd?100:490,23),14,white);
     _name.autoresizingMask=top|grow;
     _place=button(v,_crowd?@"Bake A":@"Bake instances",
                   _crowd?NSMakeRect(796,592,87,35):NSMakeRect(802,592,173,35),@selector(place:));
     _place.autoresizingMask=top|right;
     _place.toolTip=@"Add the current snapshot as static placements. No simulation is written.";
+    _logButton=button(v,@"Log",NSMakeRect(_crowd?481:710,592,67,35),@selector(showLog:));
+    _logButton.autoresizingMask=top|right;
+    _logButton.toolTip=@"Reveal this session’s decision log and observations in Finder.";
     if (_crowd) {
-        auto preset=button(v,@"Bottleneck",NSMakeRect(554,592,113,35),@selector(bottleneck:));
-        preset.toolTip=@"Compare 64 agents at a 0.90 unit doorway with seed 271828.";
+        _opposing=[NSButton checkboxWithTitle:@"Opposing" target:self action:@selector(change:)];
+        _opposing.frame=NSMakeRect(254,595,105,28);
+        [v addSubview:_opposing];
+        _eye=button(v,@"Agent view",NSMakeRect(360,592,115,35),@selector(agentView:));
+        _eye.toolTip=@"Inspect the selected agent in B and hear the simulated footsteps.";
+        _preset=button(v,@"Bottleneck",NSMakeRect(554,592,113,35),@selector(bottleneck:));
+        _preset.toolTip=@"Load a 64-agent single or opposing traffic test with seed 271828.";
         _find=button(v,@"Find yield",NSMakeRect(667,592,111,35),@selector(findYield:));
         _find.toolTip=@"Locate the first agent braking at least 10% while losing under 1% to the solver.";
         _placeB=button(v,@"Bake B",NSMakeRect(886,592,89,35),@selector(place:));
-        preset.autoresizingMask=_find.autoresizingMask=_placeB.autoresizingMask=top|right;
+        _opposing.autoresizingMask=_eye.autoresizingMask=top|right;
+        _preset.autoresizingMask=_find.autoresizingMask=_placeB.autoresizingMask=top|right;
         _place.toolTip=@"Place the A (rules) agents as static instances, without the wall.";
         _placeB.toolTip=@"Place the B (neural) agents as static instances, without the wall.";
     }
@@ -410,13 +452,15 @@ struct DoorView {
     [side addSubview:_seed];
     button(side,@"Next",NSMakeRect(160,seedY-37,76,34),@selector(nextSeed:)).toolTip=@"Increase the seed by one.";
     if (_crowd) {
-        label(side,@"B    /    NEURAL MODEL",NSMakeRect(17,63,218,19),11,mint);
-        _model=[NSSegmentedControl segmentedControlWithLabels:@[@"With history",@"No history"]
-            trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(change:)];
-        _model.selectedSegment=0;
-        _model.frame=NSMakeRect(12,22,224,32);
-        _model.toolTip=@"Compare two trained models. No history omits the agent’s recent slowdowns and waits.";
+        label(side,@"B    /    STEERING",NSMakeRect(17,65,132,19),11,mint);
+        _model=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(12,19,224,32) pullsDown:NO];
+        [_model addItemsWithTitles:@[@"Slowdown · With history",@"Slowdown · No history",
+            @"Cooperate",@"oMLX · Group",@"oMLX · Eyes + ears"]];
+        _model.target=self;
+        _model.action=@selector(change:);
         [side addSubview:_model];
+        _run=button(side,@"Plan",NSMakeRect(147,58,89,35),@selector(plan:));
+        _run.toolTip=@"Ask oMLX locally, then replay recorded actions without further model calls.";
         _plot=[[LossPlot alloc] initWithFrame:NSMakeRect(16,108,248,130)];
         [v addSubview:_plot];
         for (int i=0;i<2;++i) {
@@ -454,7 +498,8 @@ struct DoorView {
 
 - (void)setPrototype:(NSString *)name {
     _prototype=name.length?[name copy]:nil;
-    _name.stringValue=_prototype?[NSString stringWithFormat:@"Prototype    /    %@",_prototype]:
+    _name.stringValue=_crowd?(_prototype?:@"Preview only"):
+        _prototype?[NSString stringWithFormat:@"Prototype    /    %@",_prototype]:
         @"Preview only    /    Select one mesh prototype to bake";
     _name.toolTip=_name.stringValue;
     _preview->emitter.prototype=(_prototype ?: @"Proxy").UTF8String;
@@ -464,8 +509,159 @@ struct DoorView {
     }
     [self evaluate];
 }
+- (NSArray<NSString *> *)recipe {
+    const auto &c=*_preview->crowd;
+    return @[@(c.count).stringValue,@(c.radius).stringValue,@(c.speed).stringValue,
+             @(c.gap).stringValue,@(c.seed).stringValue,c.opposing?@"1":@"0"];
+}
+- (NSString *)planKey {
+    return [NSString stringWithFormat:@"%ld/%@",(long)_model.indexOfSelectedItem,[[self recipe] componentsJoinedByString:@"/"]];
+}
 - (CrowdPolicy)learnedPolicy {
-    return _model.selectedSegment==0?CrowdPolicy::Neural:CrowdPolicy::NoHistory;
+    switch (_model.indexOfSelectedItem) {
+        case 0: return CrowdPolicy::Neural;
+        case 1: return CrowdPolicy::NoHistory;
+        case 2: return CrowdPolicy::Cooperative;
+        default: return [_planKey isEqualToString:[self planKey]]?CrowdPolicy::Planned:CrowdPolicy::Rules;
+    }
+}
+- (BOOL)needsPlan {
+    return _crowd && _model.indexOfSelectedItem>=3 && [self learnedPolicy]==CrowdPolicy::Rules;
+}
+- (void)showLog:(id)sender {
+    if (!_log->path().empty())
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:ns(_log->path().string())]]];
+}
+- (void)plan:(id)sender {
+    if (_planner || _badSeed || !_log->ok()) return;
+    [self pause];
+    NSString *key=[self planKey];
+    auto args=[self recipe];
+    const auto build=root()/"editor/build";
+    auto folder=_log->path().parent_path();
+    auto history=folder/("plan-"+str(NSUUID.UUID.UUIDString)+".jsonl");
+    auto command=[NSMutableArray arrayWithObjects:@"-B",ns((root()/"editor/omlx_crowd.py").string()),
+        @"--engine",ns((build/"crowd_cooperate").string()),@"--log",ns(history.string()),nil];
+    NSArray *keys=@[@"--count",@"--radius",@"--speed",@"--gap",@"--seed",@"--opposing"];
+    for (NSUInteger i=0;i<args.count;++i) {
+        [command addObject:keys[i]]; [command addObject:args[i]];
+    }
+    if (_model.indexOfSelectedItem==4) [command addObject:@"--vision"];
+    const auto models=build/"omlx-models";
+    if ([NSFileManager.defaultManager fileExistsAtPath:ns(models.string())]) {
+        [command addObject:@"--isolated-models"]; [command addObject:ns(models.string())];
+    }
+    _log->note("plan_started",history.filename().string());
+    auto reader=[NSPipe pipe];
+    auto task=[NSTask new];
+    task.executableURL=[NSURL fileURLWithPath:@"/usr/bin/python3"];
+    task.arguments=command;
+    task.standardOutput=reader;
+    task.standardError=NSFileHandle.fileHandleWithNullDevice;
+    __weak ParticleWindow *weak=self;
+    task.terminationHandler=^(NSTask *finished){
+        NSData *data=[reader.fileHandleForReading readDataToEndOfFile];
+        id reply=finished.terminationStatus==0 && data.length?
+            [NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+        dispatch_async(dispatch_get_main_queue(),^{
+            [weak finishPlan:reply key:key task:finished];
+        });
+    };
+    NSError *error=nil;
+    if (![task launchAndReturnError:&error]) {
+        _log->note("plan_failed","launch");
+        _status.stringValue=error.localizedDescription;
+        return;
+    }
+    _planner=task;
+    [self evaluate];
+}
+- (void)finishPlan:(NSDictionary *)reply key:(NSString *)key task:(NSTask *)task {
+    if (task!=_planner) return;
+    _planner=nil;
+    [self pause];
+    NSArray *ids=[reply isKindOfClass:NSDictionary.class]?reply[@"actions"]:nil;
+    std::vector<int> plan;
+    if ([ids isKindOfClass:NSArray.class] && ids.count==offerCount) {
+        for (NSNumber *actor in ids) {
+            if (![actor isKindOfClass:NSNumber.class] || actor.intValue<0 || actor.intValue>64) break;
+            plan.push_back(actor.intValue);
+        }
+    }
+    if (![key isEqualToString:[self planKey]] || _badSeed || plan.size()!=offerCount) {
+        _log->note("plan_discarded",plan.size()==offerCount?"changed settings":"planner failed");
+        [self evaluate];
+        _status.stringValue=plan.size()==offerCount?@"Settings changed. Run Plan again for the current layout.":
+            @"Local planner failed. Check the oMLX server or model folder and open the session log.";
+        return;
+    }
+    _actions=std::move(plan); _planKey=key;
+    const auto chosen=std::count_if(_actions.begin(),_actions.end(),[](int id){return id>0;});
+    _planInfo=[NSString stringWithFormat:@"oMLX    ·    %@    ·    %@ / %@ valid replies    ·    %zu yields in five seconds    ·    Replay is offline",
+        reply[@"model"],reply[@"valid"],reply[@"calls"],size_t(chosen)];
+    _log->note("plan_ready",str(_planInfo));
+    _preview->trials[1].reset();
+    _preview->selected=0;
+    [self evaluate];
+    if (chosen && _preview->alternative) [self findYield:nil];
+}
+- (void)agentView:(id)sender {
+    [self pause];
+    if (!_preview->selected) [self inspectAgent:1];
+    if (!_observer) {
+        _observer=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,476,392)
+            styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskUtilityWindow
+            backing:NSBackingStoreBuffered defer:NO];
+        _observer.releasedWhenClosed=NO;
+        _observer.title=@"Crowd Lab   /   Agent view";
+        _observer.floatingPanel=YES;
+        _observer.appearance=self.window.appearance;
+        NSView *v=_observer.contentView;
+        fill(v,0x1c2027);
+        _observerTitle=label(v,@"",NSMakeRect(14,354,300,23),14,mint);
+        _image=[[NSImageView alloc] initWithFrame:NSMakeRect(14,65,448,280)];
+        _image.imageScaling=NSImageScaleProportionallyUpOrDown;
+        [v addSubview:_image];
+        _hearing=label(v,@"",NSMakeRect(14,34,448,22),12,white);
+        label(v,@"Blue approaches from ahead   ·   Amber moves your way   ·   B only",NSMakeRect(14,9,448,20),12);
+        auto listen=[NSButton buttonWithTitle:@"Hear footsteps" target:self action:@selector(listen:)];
+        listen.frame=NSMakeRect(323,349,144,33);
+        [v addSubview:listen];
+        auto rect=self.window.frame;
+        [_observer setFrameTopLeftPoint:NSMakePoint(NSMaxX(rect)-475,NSMaxY(rect)-92)];
+    }
+    [self updateObserver];
+    [_observer orderFront:nil];
+}
+- (void)updateObserver {
+    if (!_preview->alternative) return;
+    const auto observerID=_preview->selected?_preview->selected:1;
+    _senses=senseCrowd(*_preview->crowd,*_preview->alternative,observerID);
+    auto rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr pixelsWide:_senses.width
+        pixelsHigh:_senses.height bitsPerSample:8 samplesPerPixel:3 hasAlpha:NO isPlanar:NO
+        colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:_senses.width*3 bitsPerPixel:24];
+    std::memcpy(rep.bitmapData,_senses.rgb.data(),_senses.rgb.size());
+    auto picture=[[NSImage alloc] initWithSize:NSMakeSize(_senses.width,_senses.height)];
+    [picture addRepresentation:rep]; _image.image=picture;
+    _observerTitle.stringValue=[NSString stringWithFormat:@"Agent %zu   ·   Tick %d   ·   Trial B",size_t(observerID),_tick];
+    _hearing.stringValue=ns(_senses.summary());
+    _log->note("agent_view",str(_observerTitle.stringValue)+" "+_senses.summary());
+}
+- (void)listen:(id)sender {
+    [self pause]; [_sound stop];
+    auto pcm=_senses.stereo();
+    // macOS targets are little-endian. PCM16 is only the listening copy.
+    const auto bytes=std::uint32_t(pcm.size()*sizeof(pcm[0]));
+    auto wave=[NSMutableData data];
+    auto put=[&](std::uint32_t value){[wave appendBytes:&value length:4];};
+    [wave appendBytes:"RIFF" length:4]; put(36+bytes);
+    [wave appendBytes:"WAVEfmt " length:8]; put(16); put(0x00020001);
+    put(_senses.sampleRate); put(4*_senses.sampleRate); put(0x00100004);
+    [wave appendBytes:"data" length:4]; put(bytes);
+    [wave appendBytes:pcm.data() length:bytes];
+    _sound=[[NSSound alloc] initWithData:wave];
+    BOOL playing=[_sound play];
+    _log->note("listen",playing?"stereo preview started":"audio unavailable");
 }
 - (void)inspectAgent:(NSUInteger)agent {
     [self pause];
@@ -480,7 +676,7 @@ struct DoorView {
     _seed.stringValue=@(_preview->emitter.seed).stringValue;
     _controls[0].doubleValue=64;
     _controls[1].doubleValue=1.4;
-    _controls[2].doubleValue=.9;
+    _controls[2].doubleValue=_opposing.state?1.05:.9;
     _controls[3].doubleValue=.14;
     _preview->selected=0;
     _tick=2*simulationHz;
@@ -489,7 +685,19 @@ struct DoorView {
 - (void)findYield:(id)sender {
     [self pause];
     if (_badSeed || !_preview->alternative) return;
-    CrowdSimulation scan(*_preview->crowd,[self learnedPolicy]);
+    if ([self needsPlan]) return;
+    const auto policy=[self learnedPolicy];
+    CrowdSimulation scan(*_preview->crowd,policy,policy==CrowdPolicy::Planned?_actions:std::vector<int>{});
+    if (_model.indexOfSelectedItem>=2) {
+        scan.evaluate(lastTick);
+        for (const auto &c:scan.choices()) if (c.selected.actor) {
+            _tick=c.tick;
+            [self inspectAgent:c.selected.actor];
+            return;
+        }
+        _status.stringValue=@"No cooperative yield in this run. Try Opposing and Crossing.";
+        return;
+    }
     for (int t=1;t<=lastTick;++t) {
         scan.evaluate(t);
         const auto &steps=scan.decisions();
@@ -512,26 +720,42 @@ struct DoorView {
     }
     for (int i=0;i<2;++i) {
         auto &trial=_preview->trials[i];
-        if (!trial) trial=std::make_unique<CrowdSimulation>(c,i?[self learnedPolicy]:CrowdPolicy::Rules);
+        auto policy=i?[self learnedPolicy]:CrowdPolicy::Rules;
+        if (!trial) trial=std::make_unique<CrowdSimulation>(c,policy,policy==CrowdPolicy::Planned?_actions:std::vector<int>{});
         auto &snapshot=i?_preview->alternative:_preview->frameData;
         snapshot=std::make_shared<const InstanceSnapshot>(trial->evaluate(_tick));
         const auto &m=trial->metrics();
-        NSString *title=i?(_model.selectedSegment==0?@"B    Neural":@"B    No history"):@"A    Rules";
+        NSString *title=i?([self needsPlan]?@"B   Unplanned":@[@"B   Neural",@"B   No history",@"B   Cooperate",
+            @"B   Group",@"B   Eyes + ears"][_model.indexOfSelectedItem]):@"A   Rules";
         const auto &d=trial->decisions();
         const size_t braking=std::count_if(d.begin(),d.end(),[](const auto &step){return step.brake>0;});
-        _counts[i].stringValue=[NSString stringWithFormat:@"%@     %zu / %zu through    ·    %.3f u correction / agent    ·    %.3f s mean wait    ·    %zu yielding",
-            title,m.through,c.count,m.correctionDistance/c.count,m.waitSeconds/c.count,braking];
+        NSString *split=c.opposing?[NSString stringWithFormat:@"  (→ %zu   ← %zu)",m.right,m.left]:@"";
+        _counts[i].stringValue=[NSString stringWithFormat:@"%@    %zu/%zu through%@   ·   %.3f u correction/agent   ·   %.3f s wait   ·   %zu yielding",
+            title,m.through,c.count,split,m.correctionDistance/c.count,m.waitSeconds/c.count,braking];
     }
     [_plot showRules:*_preview->trials[0] neural:*_preview->trials[1] agent:_preview->selected tick:_tick];
 }
 - (NSString *)inspection {
     const auto id=_preview->selected;
+    if (_planner) return @"Planning locally with oMLX…    ·    One request at a time. Playback uses recorded actions.";
+    if ([self needsPlan]) return @"Click Plan to ask oMLX about this layout. B shows the rules until the plan is ready.";
+    if (_model.indexOfSelectedItem>=2) {
+        auto &choices=_preview->trials[1]->choices();
+        for (auto it=choices.rbegin();it!=choices.rend();++it) {
+            const auto &o=it->selected;
+            if (!o.actor || (id && id!=o.actor && id!=o.other)) continue;
+            return [NSString stringWithFormat:@"Tick %d  ·  #%zu yields   →   #%zu clears %d ticks earlier   ·   Actor delay %+d ticks   ·   Net %+d person-ticks   ·   %d helped / %d delayed   ·   0.75 s test",
+                o.tick,o.actor,o.other,o.gain,o.cost,o.net,o.helped,o.hurt];
+        }
+        if (!id && [self learnedPolicy]==CrowdPolicy::Planned) return _planInfo;
+        if (!id) return @"Find yield highlights the actor in white and the largest observed gain in mint. Only verified gains qualify.";
+    }
     if (!id) return @"Select an agent in either view to compare its decisions    ·    Amber approaches    /    Coral yields    /    Mint clears the door    ·    1 unit per cell";
     if (!_tick) return [NSString stringWithFormat:@"Agent %zu     ·     Starting layout. Step forward to compare decisions.",size_t(id)];
     const auto &a=_preview->trials[0]->decisions()[id-1];
     const auto &b=_preview->trials[1]->decisions()[id-1];
     auto speed=[](Vec d){return simulationHz*std::hypot(d.x,d.z);};
-    NSString *signal=b.fallback?@"Rules fallback":!b.eligible?@"Door cleared":
+    NSString *signal=b.fallback?@"Rules fallback":!b.eligible?@"Door cleared":_model.indexOfSelectedItem>=2?@"Keep walking":
         [NSString stringWithFormat:@"Slowdown score %.1f%%    ·    Brake %.1f%%",100*b.probability,100*b.brake];
     return [NSString stringWithFormat:@"Agent %zu   ·   %@   ·   u/s   desired → requested → actual    A   %.2f → %.2f → %.2f    B   %.2f → %.2f → %.2f   ·   B loss %.1f%%",
         size_t(id),signal,speed(a.desired),speed(a.requested),speed(a.accepted),
@@ -573,19 +797,41 @@ struct DoorView {
         return;
     }
     _preview.needsDisplay=YES;
-    _find.enabled=!_badSeed;
-    _placeB.enabled=_place.enabled=_prototype && !_badSeed && _bake;
+    _find.enabled=!_badSeed && ![self needsPlan];
+    _eye.enabled=!_badSeed;
+    _run.hidden=_model.indexOfSelectedItem<3;
+    _run.enabled=!_planner && !_badSeed;
+    _place.enabled=_prototype && !_badSeed && _bake;
+    _placeB.enabled=_place.enabled && ![self needsPlan];
     _status.textColor=ink(_badSeed?amber:muted);
     _status.stringValue=_badSeed?@"Use a whole-number seed from 0 to 18446744073709551615.":
         _crowd?[self inspection]:
         @"120 ticks/s    ·    Frictionless floor    ·    Particles pass through each other    ·    Bake saves static placements at the current tick.";
+    const char *event=_badSeed?"invalid_seed":_timer?"play":"inspect";
+    if (_crowd) {
+        _log->crowd(*_preview->crowd,[self learnedPolicy],*_preview->frameData,*_preview->trials[0],
+                    *_preview->alternative,*_preview->trials[1],_preview->selected,event);
+        if (_observer.visible) [self updateObserver];
+    } else _log->particles(e,*_preview->frameData,event);
+    if (!_log->ok()) {
+        [self pause];
+        _logButton.title=@"Log !";
+        _status.stringValue=@"Session log unavailable or full. Playback stopped.";
+        _status.textColor=ink(amber);
+        _play.enabled=_run.enabled=_place.enabled=_placeB.enabled=NO;
+    }
 }
 - (void)change:(id)sender {
     if (_crowd) {
         _preview->vectors=_mode.selectedSegment==0;
+        if (sender==_opposing) {
+            _preset.title=_opposing.state?@"Crossing":@"Bottleneck";
+            if (_opposing.state && _model.indexOfSelectedItem<2) [_model selectItemAtIndex:2];
+        }
         if (sender==_model) _preview->trials[1].reset();
         else if (sender!=_mode) {
             auto &c=*_preview->crowd;
+            c.opposing=_opposing.state==NSControlStateValueOn;
             c.count=std::lround(_controls[0].doubleValue);
             c.speed=std::round(100*_controls[1].doubleValue)/100;
             c.gap=std::round(100*_controls[2].doubleValue)/100;
@@ -659,11 +905,16 @@ struct DoorView {
     auto snapshot=_crowd && sender==_placeB?_preview->alternative:_preview->frameData;
     if (!_prototype || !_bake || _badSeed || !snapshot) return;
     if (_bake(*snapshot,_crowd?_preview->crowd->radius:_preview->emitter.radius)) {
+        _log->note("bake",sender==_placeB?"B":"A");
         _status.textColor=ink(mint);
         _status.stringValue=[NSString stringWithFormat:@"Baked %zu static placements at tick %d.",
                              snapshot->instances.size(),snapshot->tick];
     }
 }
-- (void)windowWillClose:(NSNotification *)note { [self pause]; }
+- (void)windowWillClose:(NSNotification *)note {
+    [self pause]; [_observer orderOut:nil]; [_sound stop];
+    if (_planner.running) [_planner terminate];
+    _log->note("close","session window closed");
+}
 - (void)windowWillMiniaturize:(NSNotification *)note { [self pause]; }
 @end

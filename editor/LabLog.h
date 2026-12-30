@@ -26,7 +26,7 @@ public:
 private:
     std::filesystem::path path_;
     std::FILE *file_=nullptr;
-    std::size_t bytes_=0,revision_=0;
+    std::size_t bytes_=0,revision_=0,loggedChoices_=0;
     std::string recipe_;
     void close() noexcept;
     void write(const std::string &line) noexcept;

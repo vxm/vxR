@@ -59,7 +59,8 @@ void trial(std::ostream &out,const InstanceSnapshot &frame,const CrowdSimulation
             policy==CrowdPolicy::Rules?"rules":d.brake>0?"yield":"keep_speed";
         out<<",\"decision\":{\"id\":"<<agent.id<<",\"reason\":\""<<reason
            <<"\",\"position\":"<<agent.position<<",\"score\":";
-        if (d.eligible && !d.fallback && policy!=CrowdPolicy::Rules && std::isfinite(d.probability))
+        if (d.eligible && !d.fallback &&
+            (policy==CrowdPolicy::Neural || policy==CrowdPolicy::NoHistory) && std::isfinite(d.probability))
             out<<d.probability;
         else out<<"null";
         out<<",\"brake\":"<<d.brake<<",\"desired\":"<<d.desired<<",\"requested\":"<<d.requested
@@ -115,6 +116,7 @@ void LabLog::write(const std::string &line) noexcept {
 
 void LabLog::recipe(std::string fields) {
     if (fields==recipe_) return;
+    loggedChoices_=0;
     recipe_=std::move(fields);
     write("{\"type\":\"recipe\",\"revision\":"+std::to_string(++revision_)+","+recipe_+"}");
 }
@@ -132,6 +134,30 @@ void LabLog::crowd(const CrowdSettings &s,CrowdPolicy policy,
          <<",\"policy_a\":"<<int(CrowdPolicy::Rules)
          <<",\"policy_b\":"<<int(policy);
         recipe(r.str());
+        // A redraw can skip multiple planning ticks. Record their evidence
+        // before the displayed frame, including the decision to abstain.
+        const auto &choices=b.choices();
+        loggedChoices_=std::min(loggedChoices_,choices.size());
+        for (;loggedChoices_<choices.size();++loggedChoices_) {
+            const auto &c=choices[loggedChoices_];
+            const auto &o=c.selected;
+            auto entry=record();
+            entry<<"{\"type\":\"choice\",\"revision\":"<<revision_<<",\"tick\":"<<c.tick
+                 <<",\"considered\":"<<c.considered<<",\"qualified\":"<<c.qualified
+                 <<",\"reason\":\""<<(!c.qualified?"no_verified_gain":!o.actor?"plan_declined":
+                     policy==CrowdPolicy::Planned?"plan_verified":"ranked_verified")<<'"';
+            if (o.actor) {
+                entry<<",\"actor\":"<<o.actor<<",\"other\":"<<o.other<<",\"score\":"<<o.score
+                     <<",\"gain_ticks\":"<<o.gain<<",\"cost_ticks\":"<<o.cost
+                     <<",\"net_person_ticks\":"<<o.net<<",\"helped\":"<<o.helped<<",\"hurt\":"<<o.hurt
+                     <<",\"censored\":"<<o.censored<<",\"window_ticks\":"<<benefitTicks
+                     <<",\"clear_without\":"<<o.before<<",\"clear_with\":"<<o.after<<",\"features\":[";
+                for (std::size_t i=0;i<o.input.size();++i) entry<<(i?",":"")<<o.input[i];
+                entry<<']';
+            }
+            entry<<'}';
+            write(entry.str());
+        }
         auto out=record();
         out<<"{\"type\":\"frame\",\"revision\":"<<revision_<<",\"tick\":"<<aFrame.tick
            <<",\"event\":"<<quote(event)<<",\"selected\":"<<selected<<",\"a\":";

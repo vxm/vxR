@@ -6,14 +6,18 @@ uses the recorded IDs and never needs a running model.
 
 import argparse
 import base64
+import contextlib
 import http.client
 import json
 import math
 import os
 import signal
+import socket
+import struct
 import subprocess
 import sys
-import struct
+import tempfile
+import time
 import wave
 import zlib
 from pathlib import Path
@@ -22,6 +26,9 @@ from pathlib import Path
 FIELDS = ("count", "radius", "speed", "gap", "seed", "opposing")
 MODEL = "Qwen2.5-0.5B-Instruct-4bit"
 VISION_MODEL = "SmolVLM-500M-Instruct-4bit"
+OMLX_CLI = "/Applications/oMLX.app/Contents/MacOS/omlx-cli"
+MAX_WEIGHTS = 750 * 1024 * 1024
+SERVER_GRACE = 5
 INSTRUCTION = (
     "Choose one action at a doorway. Save time for the group. Prefer higher net "
     "time saved, fewer delayed people and lower cost to the person yielding. "
@@ -33,6 +40,90 @@ INSTRUCTION = (
 
 def compact(value):
     return json.dumps(value, separators=(",", ":"), allow_nan=False)
+
+
+def weight_size(directory):
+    """Bound the entire supplied model library without reading the tensors."""
+    size = 0
+    for path in directory.rglob("*"):
+        if path.is_symlink() and path.is_dir():
+            raise ValueError("Nested model directory links are not supported")
+        if path.suffix.lower() == ".safetensors":
+            size += path.stat().st_size
+            if size > MAX_WEIGHTS:
+                raise ValueError("Model library exceeds 750 MiB")
+    if size == 0:
+        raise ValueError("No local model weights")
+    return size
+
+
+def wait_ready(server, port, model):
+    while server.poll() is None:
+        client = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        try:
+            client.request("GET", "/v1/models")
+            reply = client.getresponse()
+            if reply.status == 200:
+                models = json.loads(reply.read(65537))["data"]
+                if not any(item["id"] == model for item in models):
+                    raise ValueError("Missing requested local model")
+                return
+            if reply.status != 503:
+                raise RuntimeError("Unexpected local oMLX status")
+        except (ConnectionError, socket.timeout):
+            pass  # The server is still binding the socket or loading the catalog.
+        finally:
+            client.close()
+        time.sleep(.2)
+    raise RuntimeError("Local oMLX exited during startup")
+
+
+@contextlib.contextmanager
+def local_server(args, log):
+    if not args.isolated_models:
+        yield
+        return
+    server = None
+    with tempfile.TemporaryDirectory(prefix="vxr-omlx-") as base:
+        try:
+            models = args.isolated_models.expanduser().resolve(strict=True)
+            size = weight_size(models)
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                args.port = sock.getsockname()[1]
+            # Keep the normal account, cache and tokens out of this server.
+            env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=base, TMPDIR=base,
+                       HF_HOME=base+"/hf", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
+                       OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1")
+            command = [OMLX_CLI, "serve", "--host", "127.0.0.1", "--port", str(args.port),
+                       "--base-path", base, "--model-dir", str(models),
+                       "--max-concurrent-requests", "1", "--memory-guard", "safe", "--no-cache"]
+            print(compact(dict(event="server_start", model=args.model, port=args.port,
+                               weight_bytes=size)), file=log, flush=True)
+            server = subprocess.Popen(command, env=env, cwd=base, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            wait_ready(server, args.port, args.model)
+            yield
+        except Exception as exc:
+            print(compact(dict(event="server_session_failed", error=type(exc).__name__)),
+                  file=log, flush=True)
+            raise
+        finally:
+            if server is not None:
+                if server.poll() is None:
+                    try:
+                        server.terminate()
+                        server.wait(timeout=SERVER_GRACE)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    finally:
+                        # Also reap the child if the global deadline fires
+                        # while waiting for its graceful shutdown.
+                        if server.poll() is None:
+                            server.kill()
+                            server.wait()
+                print(compact(dict(event="server_stop", status=server.returncode)),
+                      file=log, flush=True)
 
 
 def sensor_files(eye, tick, log):
@@ -80,7 +171,7 @@ def ask(options, args, observation=None):
         request["messages"] = [{"role":"user","content":[
             {"type":"image_url","image_url":{"url":image}}, {"type":"text","text":prompt}]}]
     headers = {"Content-Type": "application/json"}
-    key = os.environ.get("OMLX_API_KEY")
+    key = None if args.isolated_models else os.environ.get("OMLX_API_KEY")
     if key:
         headers["Authorization"] = "Bearer " + key
     # Direct loopback socket, no environment proxies or redirect following.
@@ -197,7 +288,11 @@ def run(args, log):
 
 
 def timeout(signum, frame):
-    raise TimeoutError("Local planning exceeded its time budget")
+    if signum == signal.SIGTERM:
+        raise InterruptedError("Local planning cancelled")
+    # TimeoutError aliases socket.timeout on newer Python. A global deadline
+    # must escape the connection retry loop even during server startup.
+    raise RuntimeError("Local planning exceeded its time budget")
 
 
 def main():
@@ -209,6 +304,8 @@ def main():
     parser.add_argument("--port", type=int, default=8585)
     parser.add_argument("--model")
     parser.add_argument("--vision", action="store_true")
+    parser.add_argument("--isolated-models", type=Path, metavar="PATH",
+                        help="Start a temporary local oMLX server for a model folder up to 750 MiB")
     args = parser.parse_args()
     args.model = args.model or (VISION_MODEL if args.vision else MODEL)
     if not 1 <= args.port <= 65535:
@@ -218,12 +315,16 @@ def main():
             # This helper runs as its own macOS process. Bound total time
             # including the engine handshake and all serial model requests.
             previous = signal.signal(signal.SIGALRM, timeout)
-            signal.alarm(120)
+            terminate = signal.signal(signal.SIGTERM, timeout)
+            # Reserve time for reaping a private server within the same limit.
+            signal.alarm(120 - (SERVER_GRACE if args.isolated_models else 0))
             try:
-                result = run(args, log)
+                with local_server(args, log):
+                    result = run(args, log)
             finally:
                 signal.alarm(0)
                 signal.signal(signal.SIGALRM, previous)
+                signal.signal(signal.SIGTERM, terminate)
         print(compact(result))
     except Exception as exc:
         print("Local crowd planning failed (%s). Check the engine and oMLX on 127.0.0.1:%d."
