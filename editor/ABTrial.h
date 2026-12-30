@@ -37,6 +37,7 @@ struct ABTrial {
     bool stopRequested() const;
     void requestStop() const;
     bool paused() const;
+    bool interrupted() const;
     void requestPause() const;
     void verifyPause() const;
     void verifyInputs() const;
@@ -54,6 +55,7 @@ private:
 // run:progress: blocks its calling thread. Both the UI worker and headless replay
 // use the same ordered legs, controls and validation.
 @interface ABRunner : NSObject
+@property(nonatomic) BOOL automaticRecovery;
 - (void)run:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
 - (void)resume:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
 - (void)pause;

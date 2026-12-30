@@ -80,7 +80,8 @@ void pauseRecovery(const ABTrial &preview) {
     auto dir=job.directory;
     auto marker=dir/"paused.json";
     auto paused=ABTrial::open(dir/"trial.json");
-    check(paused.paused() && !paused.progress().active && !paused.stopRequested(),"Paused run not recoverable");
+    check(paused.paused() && !paused.interrupted() && !paused.progress().active && !paused.stopRequested(),
+          "Explicit pause was lost or marked for automatic recovery");
     paused.verifyPause();
     reject([&]{ paused.verifyResults(); },"Paused run was published");
     auto raw=readFile(marker);
@@ -133,6 +134,98 @@ void pauseRecovery(const ABTrial &preview) {
     },"Stop during resume did not interrupt the run");
     check(!paused.paused() && !fs::exists(marker) && readFile(dir/"A.png")==a,
           "Stop during verification lost A or left a resumable run");
+}
+
+void crashRecovery(const ABTrial &preview) {
+    // Unwind the owner after publishing the stage but before launching vxR.
+    // This releases the run lock without writing a pause or a stop request.
+    struct Crash {};
+    auto trial=preview;
+    trial.directory.clear();
+    auto watch=&trial;
+    auto owner=[ABRunner new];
+    owner.automaticRecovery=YES;
+    try {
+        [owner run:trial progress:^(NSString *,BOOL) {
+            if (watch->directory.empty()) return;
+            check(watch->progress().active,"Published an unlocked running trial");
+            throw Crash{};
+        }];
+        check(false,"Did not reach stage publication");
+    } catch (const Crash &) {}
+    const auto dir=trial.directory, marker=dir/"paused.json", checkpoint=dir/"A.vxcheck";
+    auto recovered=ABTrial::open(dir/"trial.json");
+    check(recovered.interrupted() && !recovered.progress().active && !fs::exists(checkpoint),
+          "Lost a trial interrupted before its first pixel");
+    recovered.verifyPause();
+    for (auto file:{"pause.request","stop.request","results.json"}) {
+        writeFile(dir/file,"");
+        check(!recovered.interrupted(),"Automatic recovery ignored a user action or completed result");
+        fs::remove(dir/file);
+    }
+    auto state=readRecord(marker);
+    check([state[@"automatic"] isEqual:@YES],"Lost Studio automatic recovery preference");
+    for (NSDictionary *bad in @[@{@"format":@"unknown"},@{@"started":@0},@{@"elapsed":@(-1)},
+                               @{@"stage":@"B"},@{@"recipe":@"stale"}]) {
+        NSMutableDictionary *changed=[state mutableCopy];
+        [changed addEntriesFromDictionary:bad];
+        saveRecord(marker,changed);
+        if (bad[@"format"]) check(!recovered.interrupted(),"Unknown marker auto-recovered");
+        reject([&]{ recovered.verifyPause(); },"Accepted malformed recovery metadata");
+    }
+    saveRecord(marker,state);
+    fs::create_symlink(dir/"A.vx",checkpoint);
+    reject([&]{ recovered.verifyPause(); },"Accepted a symlinked journal");
+    fs::remove(checkpoint);
+
+    // Model a crash during B after all three controls were committed. vxR
+    // validates the growing journal itself. Studio verifies the earlier files.
+    auto controls=[&](const std::string &badControl) {
+        results(recovered,badControl);
+        NSMutableDictionary *files=readRecord(dir/"results.json")[@"files"];
+        fs::remove(dir/"results.json");
+        for (auto ext:{".npy",".exr",".png"}) {
+            auto name=std::string("B")+ext;
+            [files removeObjectForKey:ns(name)];
+            fs::remove(dir/name);
+        }
+        state[@"stage"]=@"B";
+        state[@"processSeconds"]=@{@"A":@1,@"Repeat":@2,@"Binding":@3};
+        state[@"files"]=files;
+        state[@"elapsed"]=@4;
+        saveRecord(marker,state);
+    };
+    controls("Repeat");
+    reject([&]{ recovered.verifyPause(); },"Accepted a changed repeat with consistent hashes");
+    controls("");
+    const auto partial=dir/"B.vxcheck";
+    writeFile(partial,"growing");
+    recovered.verifyPause();
+    writeFile(partial,"growing checkpoint");
+    // Model 12 seconds of work followed by an hour offline.
+    auto stopped=NSDate.date.timeIntervalSince1970-3600;
+    state[@"started"]=@(stopped-12);
+    saveRecord(marker,state);
+    check([NSFileManager.defaultManager setAttributes:@{NSFileModificationDate:
+              [NSDate dateWithTimeIntervalSince1970:stopped]} ofItemAtPath:ns(partial.string()) error:nil],
+          "Cannot set checkpoint modification time");
+    writeFile(dir/"Binding.vxcheck","retire after commit");
+    auto worker=[ABRunner new];
+    __block bool resumed=false;
+    [worker resume:recovered progress:^(NSString *status,BOOL ready) {
+        if (!ready) return;
+        resumed=[status containsString:@"4 / 4"] && [status containsString:@"Resuming B"];
+        [worker pause];
+    }];
+    auto saved=readRecord(marker);
+    check(resumed && recovered.paused() && !recovered.interrupted() &&
+          [saved[@"processSeconds"] isEqual:state[@"processSeconds"]] &&
+          [saved[@"elapsed"] doubleValue]>15 && [saved[@"elapsed"] doubleValue]<20 &&
+          !fs::exists(dir/"Binding.vxcheck") && !fs::exists(dir/"A.log") && readFile(partial)=="growing checkpoint",
+          "Recovery did not skip the completed controls or preserve the active stage");
+    recovered.verifyPause();
+    writeFile(partial,"replaced");
+    reject([&]{ recovered.verifyPause(); },"Explicit pause failed to seal the recovered journal");
 }
 
 void resolution(const ABTrial &preview) {
@@ -226,7 +319,8 @@ void resolution(const ABTrial &preview) {
         [worker cancel];
     };
     reject([&]{ [worker run:live progress:observe]; },"Cancelled runner completed");
-    check(followed && !live.progress().active,"Lost a live runner or followed it after cancellation");
+    check(followed && !live.progress().active && live.stopRequested() && !live.interrupted(),
+          "Local Stop failed to persist cancellation");
     reject([&]{ live.requestStop(); },"Sent stop to a finished run");
     auto attached=high;
     attached.directory.clear();
@@ -237,8 +331,9 @@ void resolution(const ABTrial &preview) {
         viewer.requestStop();
     };
     reject([&]{ [[ABRunner new] run:attached progress:request]; },"Remote stop did not cancel a trial");
-    check(attached.stopRequested() && !attached.progress().active &&
-          !fs::exists(attached.directory/"results.json") && !live.stopRequested(),"Stop request escaped its trial");
+    check(attached.stopRequested() && !attached.progress().active && !attached.interrupted() &&
+          !fs::exists(attached.directory/"results.json") && !high.stopRequested() && !preview.stopRequested(),
+          "Attached Stop was lost or escaped its trial");
     reject([&]{ high.verifyResults(); },"Progress alone allowed an incomplete result");
     // Valid hashes alone must not let a folder of preview files pass as a 4K result.
     results(high);
@@ -306,6 +401,7 @@ void run() {
           [stats[@"patches"][1][@"deltaY"] doubleValue]==0,"Incorrect raw patch report");
     resolution(replay);
     pauseRecovery(replay);
+    crashRecovery(replay);
     writeFile(trial.directory/"A.npy","replaced");
     reject([&]{ replay.saveMarks(@[]); }, "Wrote a new report for changed masters");
     results(replay);

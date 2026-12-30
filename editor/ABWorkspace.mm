@@ -381,7 +381,8 @@ NSString *selectionName(const ABTrial &trial) {
 - (void)showPaused {
     _paused=YES;
     auto p=_trial.progress();
-    _imageTitle.stringValue=@"PAUSED";
+    bool interrupted=_trial.interrupted();
+    _imageTitle.stringValue=interrupted?@"INTERRUPTED":@"PAUSED";
     _progress.doubleValue=((std::max(1,p.leg)-1)*100+(p.exporting?100:p.percent))/std::max(1,p.count);
     _liveLeg=p.leg;
     [_live begin:p.label ?: @"A"];
@@ -390,8 +391,12 @@ NSString *selectionName(const ABTrial &trial) {
     [_live refresh:ns((_trial.directory/(stem+".last.vxlive")).string()) width:_trial.width() height:_trial.height()];
     [_live paused];
     [self setBusy:NO];
-    [self message:@"Saved. Safe to quit and resume later."];
+    [self message:interrupted?@"Interrupted. Resume checks the saved stages and pixel records.":
+        @"Saved. Safe to quit and resume later."];
     if (p.leg>1 && !_baselineRequested) [self showBaseline];
+}
+- (void)recoverIfInterrupted {
+    if (_paused && _trial.interrupted()) [self run:nil];
 }
 - (void)watchProgress {
     __weak ABWorkspace *weak=self;
@@ -507,7 +512,11 @@ NSString *selectionName(const ABTrial &trial) {
         } catch (const std::exception &e) { [self issue:ns(e.what())]; }
         return;
     }
-    if (_runner) { [self stop]; _pause.enabled=_run.enabled=NO; [self message:@"Stopping…"]; return; }
+    if (_runner) {
+        try { [self stop]; _pause.enabled=_run.enabled=NO; [self message:@"Stopping…"]; }
+        catch (const std::exception &e) { [self issue:ns(e.what())]; }
+        return;
+    }
     // Render Preview may have started while this trial was paused.
     if (![_editor trialAvailable]) return;
     [self.window makeFirstResponder:_canvas];
@@ -536,6 +545,7 @@ NSString *selectionName(const ABTrial &trial) {
     _monitor.selectedSegment=0;
     _mode.selectedSegment=0; _canvas.mode=0;
     ABRunner *worker=[ABRunner new];
+    worker.automaticRecovery=YES;
     _runner=worker;
     [self setBusy:YES];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{

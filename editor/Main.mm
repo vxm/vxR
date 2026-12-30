@@ -1,5 +1,6 @@
 #import "Viewport.h"
 #import "StudioIO.h"
+#import "Recovery.h"
 #import "ABWorkspace.h"
 #import "LiveRenderView.h"
 #import "SavedGroupsView.h"
@@ -62,6 +63,8 @@ NSData *previewSceneDigest(NSString *path) {
     return [NSData dataWithBytes:digest length:sizeof digest];
 }
 NSDictionary *previewRecord(NSString *folder) {
+    if ([NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingPathComponent:@"stop.request"]])
+        return nil;
     auto path=[folder stringByAppendingPathComponent:@"paused.plist"];
     auto attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
     if (![attrs.fileType isEqual:NSFileTypeRegular] || attrs.fileSize>65536) return nil;
@@ -74,6 +77,43 @@ NSDictionary *previewRecord(NSString *folder) {
         ![record[@"live"] isEqual:[record[@"live"] lastPathComponent]] ||
         ![[record[@"live"] pathExtension] isEqual:@"vxlive"]) return nil;
     return record;
+}
+void writePreviewRecord(NSString *marker,NSDictionary *record) {
+    NSData *data=[NSPropertyListSerialization dataWithPropertyList:record
+        format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+    publishRecovery(str(marker),data);
+}
+
+// Only consider an in-flight job started in this Studio checkout. In
+// particular, a .vxcheck alone cannot identify a recipe or imply consent to
+// resume a deliberately paused, stopped or command-line job.
+NSDictionary *latestInterruptedRender() {
+    auto files=NSFileManager.defaultManager;
+    NSDictionary *latest=nil;
+    for (BOOL ab:{YES,NO}) {
+        NSString *base=ns((root()/(ab?"images/editor/ab":"images/editor")).string());
+        if (![[files attributesOfItemAtPath:base error:nil].fileType isEqual:NSFileTypeDirectory]) continue;
+        for (NSString *name in [files contentsOfDirectoryAtPath:base error:nil]) {
+            if (![[NSUUID alloc] initWithUUIDString:name]) continue;
+            auto folder=[base stringByAppendingPathComponent:name];
+            if (![[files attributesOfItemAtPath:folder error:nil].fileType isEqual:NSFileTypeDirectory]) continue;
+            auto marker=[folder stringByAppendingPathComponent:ab?@"paused.json":@"paused.plist"];
+            auto attrs=[files attributesOfItemAtPath:marker error:nil];
+            if (![attrs.fileType isEqual:NSFileTypeRegular] || attrs.fileSize>65536 || !attrs.fileModificationDate ||
+                (latest && [attrs.fileModificationDate compare:latest[@"date"]]!=NSOrderedDescending)) continue;
+            if ([files fileExistsAtPath:[folder stringByAppendingPathComponent:@"stop.request"]] ||
+                [files fileExistsAtPath:[folder stringByAppendingPathComponent:@"pause.request"]]) continue;
+            if (ab) {
+                if ([files fileExistsAtPath:[folder stringByAppendingPathComponent:@"results.json"]]) continue;
+                NSData *data=[NSData dataWithContentsOfFile:marker];
+                NSDictionary *record=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+                if (![record isKindOfClass:NSDictionary.class] || ![record[@"automatic"] isEqual:@YES] ||
+                    ![record[@"format"] isEqual:@"vxRStudio.Running.1"]) continue;
+            } else if (![previewRecord(folder)[@"running"] isEqual:@YES]) continue;
+            latest=@{@"folder":folder,@"ab":@(ab),@"date":attrs.fileModificationDate};
+        }
+    }
+    return latest;
 }
 NSString *symbol(const std::string &type) {
     if (type=="vxCamera") return @"camera";
@@ -296,7 +336,36 @@ NSString *symbol(const std::string &type) {
             std::cerr<<"Studio smoke "<<(ok?"passed":"failed")<<std::endl;
             exit(ok?0:1);
         });
-    } else [self loadInitialScene:self.initialPath];
+    } else {
+        [self loadInitialScene:self.initialPath];
+        [self recoverInterruptedRender];
+    }
+}
+
+- (void)recoverInterruptedRender {
+    if (_closed || _workspace || _task || _resultPanel) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        auto candidate=latestInterruptedRender();
+        if (!candidate) return;
+        BOOL ab=[candidate[@"ab"] boolValue];
+        NSString *folder=candidate[@"folder"];
+        bool busy=recoveryBusy(fs::path(str(folder))/(ab?"runner.lock":"preview.lock"));
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (self->_closed || self->_workspace || self->_task || self->_resultPanel) return;
+            if (busy) {
+                // A surviving child keeps its lease through exit or export.
+                // Re-read the record after release before making any decision.
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                    [self recoverInterruptedRender];
+                });
+            } else if (ab) {
+                [self reviewTrial:[folder stringByAppendingPathComponent:@"trial.json"]];
+                [self->_workspace recoverIfInterrupted];
+            } else if ([previewRecord(folder)[@"running"] isEqual:@YES]) {
+                [self startPreview:folder];
+            }
+        });
+    });
 }
 
 // Switching to Copper Court while the first read is waiting on macOS
@@ -1170,7 +1239,7 @@ NSString *symbol(const std::string &type) {
         if (![files fileExistsAtPath:ns((run.directory/"results.json").string())]) {
             auto progress=run.progress();
             paused=!progress.active && run.paused();
-            status=paused?[NSString stringWithFormat:@"   ·   Paused   %@ %.1f%%",progress.label ?: @"A",progress.percent]:
+            status=paused?[NSString stringWithFormat:@"   ·   %@   %@ %.1f%%",run.interrupted()?@"Interrupted":@"Paused",progress.label ?: @"A",progress.percent]:
                 progress.active?@"   ·   Rendering":@"   ·   Incomplete";
         }
         if (pausedOnly && !paused) continue;
@@ -1289,6 +1358,8 @@ NSString *symbol(const std::string &type) {
 - (void)stopPreview:(id)sender {
     if (!_task) { [_resultPanel close]; return; }
     if (_stopping || !_task.running) return;
+    try { publishRecovery(fs::path(str(_previewPath)).parent_path()/"stop.request",NSData.data); }
+    catch (const std::exception &e) { alert(ns(e.what())); return; }
     _stopping=YES;
     _pausePreview.enabled=_stopPreview.enabled=NO;
     _stopPreview.title=@"Stopping…";
@@ -1298,6 +1369,8 @@ NSString *symbol(const std::string &type) {
 - (void)togglePreviewPause:(id)sender {
     if (!_task) { if (_pausedFolder) [self startPreview:_pausedFolder]; return; }
     if (_stopping || !_task.running) return;
+    try { publishRecovery(fs::path(str(_previewPath)).parent_path()/"pause.request",NSData.data); }
+    catch (const std::exception &e) { _quitWhenSaved=NO; alert(ns(e.what())); return; }
     _pausing=_stopping=YES;
     _pausePreview.enabled=_stopPreview.enabled=NO;
     _pausePreview.title=@"Pausing…";
@@ -1327,7 +1400,7 @@ NSString *symbol(const std::string &type) {
         if (!fs::is_directory(fs::symlink_status(dir))) throw std::runtime_error("Missing preview folder.");
         // Keep the lease through publication, including the gap after the
         // renderer closes the checkpoint and before image export finishes.
-        int fd=::open((dir/"preview.lock").c_str(),O_WRONLY|O_CREAT|O_EXLOCK|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC,0600);
+        int fd=::open((dir/"preview.lock").c_str(),O_RDWR|O_CREAT|O_EXLOCK|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC,0600);
         if (fd<0) throw std::runtime_error("This preview is busy or its folder is unavailable.");
         auto lease=[[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
         const auto path=dir/"preview.vx";
@@ -1335,10 +1408,13 @@ NSString *symbol(const std::string &type) {
         auto checkpoint=ns((dir/"preview.vxcheck").string());
         auto marker=[folder stringByAppendingPathComponent:@"paused.plist"];
         auto digest=previewSceneDigest(ns(path.string()));
+        auto binary=previewSceneDigest(ns(renderer.string()));
         NSDictionary *state=paused?previewRecord(folder):nil;
         NSString *previous=nil;
         if (paused) {
             if (![state[@"digest"] isEqual:digest]) throw std::runtime_error("The paused snapshot has changed or is unavailable.");
+            if (state[@"renderer"] && ![state[@"renderer"] isEqual:binary])
+                throw std::runtime_error("The renderer changed. Restore the original executable or start a fresh preview.");
             auto attrs=[NSFileManager.defaultManager attributesOfItemAtPath:checkpoint error:nil];
             if ((attrs && ![attrs.fileType isEqual:NSFileTypeRegular]) || attrs.fileSize<[state[@"bytes"] unsignedLongLongValue])
                 throw std::runtime_error("The saved preview checkpoint is missing or truncated.");
@@ -1356,7 +1432,14 @@ NSString *symbol(const std::string &type) {
         task.executableURL=[NSURL fileURLWithPath:ns(renderer.string())];
         task.currentDirectoryURL=[NSURL fileURLWithPath:ns(root().string())];
         task.arguments=previewArguments(path,output,false,live,checkpoint);
+        bindLiveRenderer(task,lease);
         task.standardOutput=handle; task.standardError=handle;
+        auto record=@{@"format":@"vxRStudio.Preview.1",@"name":name,@"digest":digest,
+                      @"renderer":binary,@"bytes":state[@"bytes"] ?: @0,
+                      @"live":live.lastPathComponent,@"running":@YES};
+        if (!paused) { syncRecoveryFile(path); syncRecoveryFile(dir.parent_path()); }
+        writePreviewRecord(marker,record);
+        fs::remove(dir/"pause.request");
         task.terminationHandler=^(NSTask *finished){
             dispatch_async(dispatch_get_main_queue(),^{
                 [self->_previewTimer invalidate]; self->_previewTimer=nil;
@@ -1365,16 +1448,31 @@ NSString *symbol(const std::string &type) {
                 BOOL saved=finished.terminationStatus==0 && [NSFileManager.defaultManager fileExistsAtPath:output];
                 auto files=NSFileManager.defaultManager;
                 BOOL parked=NO;
-                if (saved || (self->_stopping && !self->_pausing)) {
-                    // Retire only this run's files. Never recurse into a directory.
-                    ::unlink(marker.fileSystemRepresentation);
-                    ::unlink(checkpoint.fileSystemRepresentation);
-                } else if (self->_pausing) {
-                    auto bytes=[files attributesOfItemAtPath:checkpoint error:nil].fileSize;
-                    auto frame=[files fileExistsAtPath:live]?live:(previous ?: live);
-                    auto record=@{@"format":@"vxRStudio.Preview.1",@"name":name,@"digest":digest,
-                                  @"bytes":@(bytes),@"live":frame.lastPathComponent};
-                    parked=[record writeToFile:marker atomically:YES];
+                NSString *storageError=nil;
+                try {
+                    if (saved || (self->_stopping && !self->_pausing)) {
+                        if (saved) {
+                            for (auto ext:{"png","exr","npy"}) syncRecoveryFile(dir/(stem+"."+ext));
+                            syncRecoveryFile(dir);
+                        }
+                        fs::remove(dir/"paused.plist");
+                        syncRecoveryFile(dir);
+                        fs::remove(dir/"preview.vxcheck");
+                    } else {
+                        // A child failure while Studio is still healthy needs
+                        // manual review, not a restart loop on every launch.
+                        if (fs::exists(dir/"preview.vxcheck")) syncRecoveryFile(dir/"preview.vxcheck");
+                        NSMutableDictionary *sealed=[record mutableCopy];
+                        sealed[@"running"]=@NO;
+                        sealed[@"bytes"]=@([files attributesOfItemAtPath:checkpoint error:nil].fileSize);
+                        sealed[@"live"]=([files fileExistsAtPath:live]?live:(previous ?: live)).lastPathComponent;
+                        writePreviewRecord(marker,sealed);
+                        fs::remove(dir/"pause.request");
+                        parked=self->_pausing;
+                    }
+                } catch (const std::exception &e) {
+                    storageError=ns(e.what());
+                    saved=NO;
                 }
                 [lease closeFile];
                 [self renderDidEnd:saved || parked];
@@ -1396,8 +1494,8 @@ NSString *symbol(const std::string &type) {
                     self->_feedback.stringValue=@"Paused • File → Resume Paused Preview";
                 } else {
                     self->_previewPath=log;
-                    self->_feedback.stringValue=self->_pausing?@"Could not save pause record. See the preview folder.":
-                        self->_stopping?@"Preview stopped":paused?@"Resume failed. See the render log.":@"Preview failed. See the render log.";
+                    self->_feedback.stringValue=storageError ?: (self->_pausing?@"Could not save pause record. See the preview folder.":
+                        self->_stopping?@"Preview stopped":paused?@"Resume failed. See the render log.":@"Preview failed. See the render log.");
                     self->_feedback.toolTip=log;
                 }
             });

@@ -1,4 +1,5 @@
 #import "ABTrial.h"
+#import "Recovery.h"
 #import <CommonCrypto/CommonDigest.h>
 #include "ABPixels.h"
 #include <algorithm>
@@ -19,7 +20,7 @@ struct RunLock {
     int fd;
     explicit RunLock(const fs::path &directory,bool resume)
         : fd(::open((directory/"runner.lock").c_str(),
-                    (resume?0:O_CREAT|O_EXCL)|O_WRONLY|O_EXLOCK|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW,0600)) {
+                    (resume?0:O_CREAT|O_EXCL)|O_RDWR|O_EXLOCK|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW,0600)) {
         if (fd<0) throw std::runtime_error("Cannot lock this trial. Check for another running copy.");
     }
     RunLock(const RunLock &)=delete;
@@ -52,8 +53,8 @@ void writeJSON(const fs::path &path,id value) {
     NSError *error=nil;
     NSData *data=[NSJSONSerialization dataWithJSONObject:value
               options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&error];
-    if (!data || ![data writeToFile:ns(path.string()) options:NSDataWritingAtomic error:&error])
-        throw std::runtime_error(str(error.localizedDescription));
+    if (!data) throw std::runtime_error(str(error.localizedDescription));
+    publishRecovery(path,data);
 }
 
 NSDictionary *readJSON(const fs::path &path) {
@@ -257,9 +258,7 @@ static void request(const ABTrial &t,const char *file) {
     if (!t.liveView || t.directory.empty() || !fs::is_regular_file(t.directory/"runner.lock") ||
         !t.progress().active || fs::exists(t.directory/"results.json"))
         throw std::runtime_error("No active Studio runner is accepting requests.");
-    const int fd=::open((t.directory/file).c_str(),O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC,0600);
-    if (fd>=0) ::close(fd);
-    else if (errno!=EEXIST) throw std::runtime_error("Could not send a request in this trial folder.");
+    publishRecovery(t.directory/file,NSData.data);
 }
 void ABTrial::requestStop() const { request(*this,"stop.request"); }
 void ABTrial::requestPause() const {
@@ -270,6 +269,13 @@ bool ABTrial::paused() const {
     std::error_code ec;
     return checkpointing && !directory.empty() && fs::is_regular_file(directory/"paused.json",ec)
         && !fs::exists(directory/"results.json",ec) && !stopRequested();
+}
+bool ABTrial::interrupted() const {
+    if (!paused()) return false;
+    try {
+        return !fs::exists(directory/"pause.request") &&
+            [readJSON(directory/"paused.json")[@"format"] isEqual:@"vxRStudio.Running.1"];
+    } catch (const std::exception &) { return false; }
 }
 
 ABTrial ABTrial::open(const fs::path &recipe) {
@@ -366,7 +372,8 @@ NSDictionary *verifiedPause(const ABTrial &t) {
     auto index=[list indexOfObject:state[@"stage"] ?: @""];
     NSDictionary *times=state[@"processSeconds"];
     NSNumber *elapsed=state[@"elapsed"];
-    if (![state[@"format"] isEqual:@"vxRStudio.Pause.1"] || index==NSNotFound ||
+    bool running=[state[@"format"] isEqual:@"vxRStudio.Running.1"];
+    if ((!running && ![state[@"format"] isEqual:@"vxRStudio.Pause.1"]) || index==NSNotFound ||
         ![state[@"recipe"] isEqual:digest(dir/"trial.json")] ||
         ![times isKindOfClass:NSDictionary.class] || times.count!=index ||
         ![elapsed isKindOfClass:NSNumber.class] || !std::isfinite(elapsed.doubleValue) || elapsed.doubleValue<0)
@@ -380,8 +387,26 @@ NSDictionary *verifiedPause(const ABTrial &t) {
         throw std::runtime_error("A completed stage has changed. Cannot resume.");
     for (NSUInteger i=1;i<index;++i) checkPair(t,str(list[i]),true);
     const auto leg=str(list[index]);
-    if (![state[@"checkpoint"] isEqual:checkpointHash(dir/(leg+".vxcheck"))])
+    // Sealed pauses are immutable. While running, the journal grows after
+    // publication. vxR checks its header and every complete span on restore.
+    const auto checkpoint=dir/(leg+".vxcheck");
+    checkOutputPath(checkpoint);
+    if (!running && ![state[@"checkpoint"] isEqual:checkpointHash(checkpoint)])
         throw std::runtime_error("The pixel checkpoint is missing or changed. Cannot resume.");
+    if (running) {
+        NSNumber *start=state[@"started"];
+        if (![start isKindOfClass:NSNumber.class] || !std::isfinite(start.doubleValue) || start.doubleValue<=0)
+            throw std::runtime_error("Invalid recovery start time.");
+        // Use the last renderer activity, excluding time the computer was off.
+        double last=start.doubleValue;
+        for (auto path:{checkpoint,dir/(leg+".log")}) {
+            auto attrs=[NSFileManager.defaultManager attributesOfItemAtPath:ns(path.string()) error:nil];
+            last=std::max(last,attrs.fileModificationDate.timeIntervalSince1970);
+        }
+        NSMutableDictionary *recovered=[state mutableCopy];
+        recovered[@"elapsed"]=@(elapsed.doubleValue+(last-start.doubleValue));
+        return recovered;
+    }
     return state;
 }
 }
@@ -389,16 +414,21 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
 
 @implementation ABRunner {
     NSTask *_task;
+    fs::path _directory;
     BOOL _cancelled,_pausing;
 }
 - (void)cancel {
     @synchronized(self) {
+        if (!_directory.empty() && !_cancelled)
+            publishRecovery(_directory/"stop.request",NSData.data);
         _cancelled=YES;
         if (_task.running) [_task terminate];
     }
 }
 - (void)pause {
     @synchronized(self) {
+        if (!_directory.empty() && !_pausing)
+            publishRecovery(_directory/"pause.request",NSData.data);
         _pausing=YES;
         if (_task.running) [_task terminate];
     }
@@ -421,6 +451,11 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
     NSMutableDictionary *files=saved?[saved[@"files"] mutableCopy]:[NSMutableDictionary dictionary];
     auto recipe=digest(dir/"trial.json");
     const auto pauseFile=dir/"pause.request";
+    if (!resuming) {
+        for (auto name:{"pinned.vx","A.vx","B.vx"}) syncRecoveryFile(dir/name);
+        if (trial.local) syncRecoveryFile(dir/"Binding.vx");
+        syncRecoveryFile(dir.parent_path());
+    }
     // A viewer may already have requested another pause during verification.
     // Only the writer that seals a pause consumes that request.
     for (NSUInteger i=first;i<list.count;++i) {
@@ -431,6 +466,18 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
         for (auto ext:{".vxcheck",".log",".vxlive",".png",".npy",".exr"})
             checkOutputPath(dir/(leg+ext));
         trial.verifySnapshots();
+        const double prior=continuing?[saved[@"elapsed"] doubleValue]:0;
+        // This state is the commit point for all previous stages. Until it
+        // is durable, the preceding checkpoint can always re-export its leg.
+        writeJSON(dir/"paused.json",@{@"format":@"vxRStudio.Running.1",@"recipe":recipe,
+            @"stage":list[i],@"elapsed":@(prior),@"processSeconds":times,@"files":files,
+            @"started":@(NSDate.date.timeIntervalSince1970),@"automatic":@(self.automaticRecovery)});
+        if (i>0) {
+            auto previous=str(list[i-1]);
+            fs::remove(dir/(previous+".vxcheck"));
+            fs::remove(dir/(previous+".last.vxlive"));
+        }
+        @synchronized(self) { _directory=dir; }
         NSString *title=leg=="Repeat"?@"A/A repeat":leg=="Binding"?@"Local shader control":ns(leg);
         progress([NSString stringWithFormat:@"%lu / %lu    %@ %@…",i+1,list.count,
                   continuing?@"Resuming":@"Rendering",title],i>0);
@@ -440,10 +487,10 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
         NSTask *task=[NSTask new];
         task.executableURL=[NSURL fileURLWithPath:ns((root()/"build/vxR").string())];
         task.currentDirectoryURL=[NSURL fileURLWithPath:ns(root().string())];
+        bindLiveRenderer(task,[[NSFileHandle alloc] initWithFileDescriptor:running.fd closeOnDealloc:NO]);
         task.arguments=previewArguments(dir/(leg=="Repeat"?"A.vx":leg+".vx"),trial.png(leg.c_str()),
                                         trial.uhd(),nil,ns(checkpoint.string()));
         task.standardOutput=handle; task.standardError=handle;
-        const double prior=continuing?[saved[@"elapsed"] doubleValue]:0;
         const auto start=NSProcessInfo.processInfo.systemUptime;
         dispatch_semaphore_t ended=dispatch_semaphore_create(0);
         task.terminationHandler=^(NSTask *){ dispatch_semaphore_signal(ended); };
@@ -477,19 +524,19 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
             }
             parked=_pausing || fs::exists(pauseFile);
         }
-        if (parked || (continuing && task.terminationStatus!=0)) {
+        if (parked || task.terminationStatus!=0) {
             // The child has exited and cannot append while the checkpoint is sealed.
             // A failed export can also leave a longer checkpoint. Keep it
             // retryable, subject to the same full validation on next launch.
+            if (fs::exists(checkpoint)) syncRecoveryFile(checkpoint);
             writeJSON(dir/"paused.json",@{@"format":@"vxRStudio.Pause.1",@"recipe":recipe,
                 @"stage":list[i],@"elapsed":@(elapsed),@"processSeconds":times,
                 @"files":files,@"checkpoint":checkpointHash(checkpoint)});
             fs::remove(pauseFile);
-            if (!parked) throw std::runtime_error("Resume failed. See "+leg+".log before retrying.");
+            if (!parked) throw std::runtime_error("Render failed. See "+leg+".log before retrying.");
             return;
         }
         times[list[i]]=@(elapsed);
-        if (task.terminationStatus!=0) throw std::runtime_error("Render failed. See "+leg+".log.");
         if (leg=="B") {
             auto pair=checkPair(trial,leg,false);
             // Use the latest markers, including those placed while A was visible.
@@ -499,11 +546,10 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
         else if (leg!="A") checkPair(trial,leg,true);
         for (const auto ext:{".png",".npy",".exr"}) {
             auto name=leg+ext;
+            checkOutputPath(dir/name);
+            syncRecoveryFile(dir/name);
             files[ns(name)]=digest(dir/name);
         }
-        if (continuing) fs::remove(dir/"paused.json");
-        fs::remove(checkpoint);
-        fs::remove(dir/(leg+".last.vxlive"));
     }
     trial.verifyInputs();
     if (![files isEqual:outputs(trial)] || ![recipe isEqual:digest(dir/"trial.json")])
@@ -512,6 +558,10 @@ void ABTrial::verifyPause() const { verifiedPause(*this); }
     @synchronized(self) {
         if (_cancelled || trial.stopRequested()) throw std::runtime_error("Trial stopped.");
         writeJSON(dir/"results.json",@{@"files":files,@"processSeconds":times});
+        _directory.clear();
+        fs::remove(dir/"paused.json");
+        fs::remove(dir/"B.vxcheck");
+        fs::remove(dir/"B.last.vxlive");
     }
 }
 @end
