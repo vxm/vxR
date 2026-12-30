@@ -243,6 +243,14 @@ std::vector<double> sweepValues(double from,double to,NSUInteger count) {
     return identifier?[self sweepJobs:identifier]:@[];
 }
 
++ (ABTrial)openSweepJob:(NSDictionary *)job {
+    if (![job[@"step"] isKindOfClass:NSNumber.class]) throw std::runtime_error("Invalid sweep step.");
+    auto jobs=[self sweepJobs:job[@"sweep"]];
+    auto step=[job[@"step"] unsignedIntegerValue];
+    if (step>=jobs.count || ![job isEqual:jobs[step]]) throw std::runtime_error("The sweep record changed.");
+    return openJob(job);
+}
+
 - (void)scheduleAddition:(dispatch_block_t)save {
     @synchronized(self) {
         if (!_additions) _additions=dispatch_group_create();

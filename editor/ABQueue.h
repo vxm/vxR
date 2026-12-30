@@ -18,6 +18,7 @@
 // or Clear finished. latestSweep returns an empty array before the first sweep.
 + (NSArray<NSDictionary *> *)sweepJobs:(NSString *)identifier;
 + (NSArray<NSDictionary *> *)latestSweep;
++ (studio::ABTrial)openSweepJob:(NSDictionary *)job;
 // Register a background save before starting expensive asset checks. The
 // last comparison waits for registered additions before closing the run.
 - (void)scheduleAddition:(dispatch_block_t)save;

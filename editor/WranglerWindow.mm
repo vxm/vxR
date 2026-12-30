@@ -99,7 +99,7 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     NSUInteger _completed,_firstWaiting;
     NSString *_state,*_shown;
     BOOL _saving,_finishing,_automatic;
-    NSButton *_start,*_stop,*_review,*_clear,*_remove,*_up,*_down,*_next,*_variant;
+    NSButton *_start,*_stop,*_review,*_clear,*_remove,*_up,*_down,*_next,*_variant,*_sheet;
     NSTextField *_count,*_message,*_estimate,*_empty,*_phase;
     NSProgressIndicator *_progress;
     LiveRenderView *_live;
@@ -122,12 +122,15 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     title.stringValue=@"Render Wrangler";
     title.textColor=color(0x75dec4);
     title.autoresizingMask=top;
-    _count=label(v,NSMakeRect(243,547,296,20),13,YES);
+    _count=label(v,NSMakeRect(226,547,191,20),13,YES);
     _count.autoresizingMask=top;
-    auto settings=label(v,NSMakeRect(540,547,150,20),12);
+    auto settings=label(v,NSMakeRect(420,547,122,20),12);
     settings.stringValue=@"16 spp    ·    2 workers";
     settings.alignment=NSTextAlignmentRight;
     settings.autoresizingMask=top|right;
+    _sheet=button(v,@"Contact sheet",NSMakeRect(551,539,146,35),self,@selector(contactSheet:));
+    _sheet.autoresizingMask=top|right;
+    _sheet.toolTip=@"Compare the selected roughness sweep or the most recent sweep.";
     _variant=button(v,@"New variant…",NSMakeRect(703,539,140,35),self,@selector(variant:));
     _variant.autoresizingMask=top|right;
     _variant.toolTip=@"Open a fresh A/B draft from the selected pin, including its settings and marks. The original stays in place.";
@@ -318,8 +321,13 @@ NSButton *button(NSView *view,NSString *title,NSRect rect,id target,SEL action) 
     } else _phase.stringValue=[NSString stringWithFormat:@"Stage %d of %d    ·    %@",p.leg,p.count,p.label];
 }
 - (void)reload { [self reloadSelecting:nil]; }
+- (void)contactSheet:(id)sender {
+    auto row=_table.selectedRow;
+    [_editor openSweep:(NSUInteger)row<_jobs.count?_jobs[row][@"sweep"]:nil];
+}
 - (void)reloadSelecting:(NSString *)identifier {
     NSDictionary *s=[ABQueue snapshot];
+    _sheet.enabled=[s[@"sweeps"] count]>0;
     _jobs=s[@"jobs"];
     _completed=[s[@"completed"] unsignedIntegerValue];
     _firstWaiting=[ABQueue firstWaiting:s];

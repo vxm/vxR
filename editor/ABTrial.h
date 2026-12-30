@@ -54,7 +54,7 @@ struct ABTrial {
     void verifyInputs() const;
     void verifySnapshots() const;
     void prepare();
-    void verifyResults() const;
+    double verifyResults(NSString **baselineHash=nullptr) const; // Full-frame linear RGB64 RMSE against A.
     NSDictionary *times() const;
     NSString *png(const char *leg) const;
     Document variant(double value) const;

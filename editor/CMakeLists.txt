@@ -12,7 +12,8 @@ if(APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 17)
     add_executable(vxRStudio MACOSX_BUNDLE Main.mm Viewport.mm GizmoOverlay.mm SavedGroupsView.mm
-                   ABTrial.mm ABQueue.mm WranglerWindow.mm ABCanvas.mm ABWorkspace.mm LiveRenderView.mm)
+                   ABTrial.mm ABQueue.mm WranglerWindow.mm ABCanvas.mm ABWorkspace.mm LiveRenderView.mm
+                   SweepWindow.mm SweepCanvas.mm)
     target_compile_definitions(vxRStudio PRIVATE GL_SILENCE_DEPRECATION STUDIO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     target_compile_options(vxRStudio PRIVATE -fobjc-arc -fno-fast-math -ffp-contract=off -Wall -Wextra -Wno-deprecated-declarations)
     target_link_libraries(vxRStudio PRIVATE studio_core "-framework AppKit" "-framework OpenGL" "-framework QuartzCore")

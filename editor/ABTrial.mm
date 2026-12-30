@@ -57,7 +57,16 @@ NSDictionary *fingerprint(const ABTrial &trial) {
     auto hashes=[NSMutableDictionary dictionary];
     for (const auto &p:sceneAssets(trial.scene,trial.source.parent_path()))
         hashes[ns(p.string())]=digest(p);
-    return @{@"assets":hashes,@"vxR":digest(root()/"build/vxR"),@"settings":previewSettings(trial.uhd())};
+    NSMutableDictionary *inputs=[@{@"assets":hashes,@"vxR":digest(root()/"build/vxR"),
+                                   @"settings":previewSettings(trial.uhd())} mutableCopy];
+    // --accel sets the scene accelerator only. Match Grid and GeoGrid's
+    // separate traversal overrides in the environment bindLiveRenderer uses.
+    // Omit defaults to preserve existing pins made with auto / BVH.
+    auto env=NSProcessInfo.processInfo.environment;
+    if ([env[@"VXR_GRID"] isEqual:@"ref"]) inputs[@"VXR_GRID"]=@"ref";
+    if ([env[@"VXR_MESH"] isEqual:@"ref"] || [env[@"VXR_MESH"] isEqual:@"csr"])
+        inputs[@"VXR_MESH"]=env[@"VXR_MESH"];
+    return inputs.copy;
 }
 
 void writeJSON(const fs::path &path,id value) {
@@ -362,14 +371,17 @@ void ABTrial::verifySnapshots() const {
     if (local) check("Binding.vx",variant(material.roughness));
 }
 
-void ABTrial::verifyResults() const {
+double ABTrial::verifyResults(NSString **baselineHash) const {
     if (!fs::exists(directory/"results.json")) throw std::runtime_error("Incomplete run. Render again to compare.");
     verifySnapshots();
-    if (![readJSON(directory/"results.json")[@"files"] isEqual:outputs(*this)])
+    NSDictionary *files=readJSON(directory/"results.json")[@"files"];
+    if (![files isEqual:outputs(*this)])
         throw std::runtime_error("A saved result has changed. Render again to compare.");
     checkPair(*this,"Repeat",true);
     if (local) checkPair(*this,"Binding",true);
-    checkPair(*this,"B",false);
+    auto error=checkPair(*this,"B",false).rmse;
+    if (baselineHash) *baselineHash=files[@"A.npy"];
+    return error;
 }
 
 NSDictionary *ABTrial::times() const {

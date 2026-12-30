@@ -3,6 +3,8 @@
 #import "ABQueue.h"
 
 @protocol WranglerDelegate
+- (void)openSweep:(NSString *)identifier;
+- (void)showWrangler:(id)sender;
 - (void)composeComparison:(id)sender;
 - (BOOL)draftAvailable;
 - (void)presentTrial:(const studio::ABTrial &)trial;

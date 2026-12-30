@@ -1,6 +1,7 @@
 #import "ABTrial.h"
 #import <CommonCrypto/CommonDigest.h>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 
 using namespace studio;
@@ -337,6 +338,66 @@ void reuse(const ABTrial &source) {
     check(!fs::exists(draft.directory/"B.log"),"Launched B after failed verification");
 }
 
+void interruptedReuse(const ABTrial &source) {
+    auto draft=source;
+    auto recipe=draft.prepareQueued();
+    const auto dir=draft.directory;
+    auto worker=[ABRunner new];
+    check([worker useControlsFrom:source forTrial:draft],"Could not select controls before interruption");
+    struct Crash {};
+    try {
+        [worker startPrepared:draft progress:^(NSString *message,BOOL ready) {
+            if (![message containsString:@"Verifying saved A/A repeat"]) return;
+            check(ready,"A was not available during Repeat reuse");
+            // Model a crash partway through copying the next stage.
+            writeFile(dir/"Repeat.png","partial");
+            throw Crash{};
+        }];
+        check(false,"Never attempted Repeat reuse");
+    } catch (const Crash &) {}
+    auto recovered=ABTrial::openQueued(dir/"trial.json",recipe);
+    check(recovered.interrupted() && !recovered.progress().active,"Lost interruption during reuse");
+    recovered.verifyPause();
+    auto retry=[ABRunner new];
+    __block bool resumed=false;
+    [retry resume:recovered progress:^(NSString *message,BOOL ready) {
+        if (![message containsString:@"Resuming"]) return;
+        resumed=ready && [message containsString:@"Resuming A/A repeat"];
+        [retry pause]; // Stop before launching the dummy renderer.
+    }];
+    auto saved=readRecord(dir/"paused.json");
+    check(resumed && recovered.paused() && !recovered.interrupted() &&
+          [saved[@"stage"] isEqual:@"Repeat"] && [saved[@"processSeconds"] isEqual:@{@"A":@0}] &&
+          [saved[@"controlsFrom"] isEqual:ns(source.directory.filename().string())] &&
+          [saved[@"files"] count]==3 && !saved[@"files"][@"Repeat.png"] &&
+          !fs::exists(dir/"A.log") && !fs::exists(dir/"B.log") && !fs::exists(dir/"results.json"),
+          "Recovery lost the committed A or trusted a partial control copy");
+    recovered.verifyPause();
+}
+
+void traversalOverrides(const ABTrial &source) {
+    // This test runs last in its own process. Exercise the same environment
+    // inherited by the child, including explicitly setting the default BVH.
+    unsetenv("VXR_MESH");
+    unsetenv("VXR_GRID");
+    auto baseline=ABTrial::pin(source.scene,source.source,source.material.targets);
+    baseline.prepare();
+    setenv("VXR_MESH","bvh",1);
+    baseline.verifyInputs();
+    check(!baseline.inputs[@"VXR_MESH"] && !baseline.inputs[@"VXR_GRID"],"Changed default pin format");
+    setenv("VXR_GRID","ref",1);
+    reject([&]{ baseline.verifyInputs(); },"Grid traversal change ignored");
+    unsetenv("VXR_GRID");
+    setenv("VXR_MESH","csr",1);
+    reject([&]{ baseline.verifyInputs(); },"Mesh traversal change ignored");
+    auto variant=ABTrial::pin(source.scene,source.source,source.material.targets);
+    variant.prepareQueued();
+    check([variant.inputs[@"VXR_MESH"] isEqual:@"csr"] &&
+          ![[ABRunner new] useControlsFrom:baseline forTrial:variant],"Mixed controls from different mesh backends");
+    setenv("VXR_MESH","ref",1);
+    reject([&]{ variant.verifyInputs(); },"Mesh backend switch ignored");
+}
+
 void resolution(const ABTrial &preview) {
     const auto recipe=preview.directory/"trial.json";
     const auto marks=preview.directory/"marks.json";
@@ -513,6 +574,7 @@ void run() {
     crashRecovery(replay);
     queuedLaunch(replay);
     reuse(replay);
+    interruptedReuse(replay);
     writeFile(trial.directory/"A.npy","replaced");
     reject([&]{ replay.saveMarks(@[]); }, "Wrote a new report for changed masters");
     results(replay);
@@ -539,6 +601,7 @@ void run() {
         writeFile(path, saved);
     }
     check(readFile(source) == text, "Trial modified the original scene");
+    traversalOverrides(trial);
 }
 } // namespace
 

@@ -3,6 +3,7 @@
 #import "Recovery.h"
 #import "ABWorkspace.h"
 #import "WranglerWindow.h"
+#import "SweepWindow.h"
 #import "LiveRenderView.h"
 #import "SavedGroupsView.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -166,6 +167,7 @@ NSString *symbol(const std::string &type) {
     NSTask *_task;
     ABWorkspace *_workspace;
     WranglerWindow *_wrangler;
+    SweepWindow *_sheet;
     std::vector<size_t> _rows;
     NSInteger _selection;
     NSIndexSet *_group;
@@ -214,6 +216,7 @@ NSString *symbol(const std::string &type) {
     [file addItemWithTitle:@"Open Copper Court" action:@selector(openCourt:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@"b"].target=self;
     [file addItemWithTitle:@"Render Wrangler…" action:@selector(showWrangler:) keyEquivalent:@"j"].target=self;
+    [file addItemWithTitle:@"Sweep Contact Sheet…" action:@selector(lastSweep:) keyEquivalent:@"J"].target=self;
     [file addItemWithTitle:@"Open A/B Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Reopen Last A/B Trial" action:@selector(lastTrial:) keyEquivalent:@"B"].target=self;
     auto trials=[file addItemWithTitle:@"Paused A/B Trials" action:nil keyEquivalent:@""];
@@ -1171,6 +1174,11 @@ NSString *symbol(const std::string &type) {
     else [self openPath:file];
 }
 - (void)showWrangler:(id)sender { [_wrangler showWindow:nil]; }
+- (void)openSweep:(NSString *)identifier {
+    if (!_sheet) _sheet=[[SweepWindow alloc] initWithEditor:self];
+    [_sheet showSweep:identifier];
+}
+- (void)lastSweep:(id)sender { [self openSweep:nil]; }
 - (void)enqueue:(const ABTrial &)trial sweep:(SweepRange)range completion:(void (^)(NSString *,NSUInteger))completion {
     [_wrangler enqueue:trial sweep:range completion:completion];
 }
