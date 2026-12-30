@@ -524,6 +524,9 @@ NSString *selectionName(const ABTrial &trial) {
                                       [t[@"A"] doubleValue],[t[@"B"] doubleValue]];
     } catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
     [_canvas present:content];
+    _canvas.captionA=[NSString stringWithFormat:@"A    ·    Roughness %@",stringFromValue(_trial.material.roughness)];
+    _canvas.captionB=[NSString stringWithFormat:@"B    ·    Roughness %@",stringFromValue(_trial.roughness)];
+    _imageTitle.toolTip=[NSString stringWithFormat:@"%@\n%@",_canvas.captionA,_canvas.captionB];
     _complete=YES;
     [self setBusy:NO];
     [self describeResult];
@@ -533,7 +536,7 @@ NSString *selectionName(const ABTrial &trial) {
                                            forKey:@"lastABTrial"];
 }
 - (void)describeResult {
-    _imageTitle.stringValue=[NSString stringWithFormat:@"A   %@      /      B   %@",stringFromValue(_trial.material.roughness),stringFromValue(_trial.roughness)];
+    _imageTitle.stringValue=_trial.uhd()?@"4K RESULT":@"PREVIEW RESULT";
     [self message:_trial.local?@"A/A and binding match exactly   ·   Saved":@"A/A matches exactly   ·   Shared edit saved"];
 }
 - (ABTrial)draft {
@@ -603,6 +606,7 @@ NSString *selectionName(const ABTrial &trial) {
     } else [_live restoring];
     [self patchHint:next->uhd()];
     _timings.stringValue=@"";
+    _imageTitle.toolTip=nil;
     _imageTitle.stringValue=@"RENDERING";
     _monitor.selectedSegment=0;
     _mode.selectedSegment=0; _canvas.mode=0;

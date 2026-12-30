@@ -19,6 +19,9 @@ namespace studio { struct ABPixels; }
 - (void)zoomIn;
 - (void)zoomOut;
 @property(nonatomic,copy) void (^zoomChanged)(NSString *label);
+// Labels describe the displayed pixels and follow them when blinking.
+@property(nonatomic,copy) NSString *captionA;
+@property(nonatomic,copy) NSString *captionB;
 @property(nonatomic) NSInteger mode; // 0 wipe, 1 A, 2 B, 3 signed luminance difference, 4 pair
 @property(nonatomic,copy) void (^readout)(NSString *text);
 @property(nonatomic,copy) void (^pointsChanged)(NSArray<NSArray<NSNumber *> *> *points);

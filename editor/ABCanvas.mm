@@ -108,6 +108,7 @@ std::filesystem::path master(NSString *png) {
 }
 
 - (void)present:(ABCanvasContent *)content {
+    _captionA=_captionB=nil;
     _data=content;
     _a=content ? imageFrom(content->a) : nil;
     _b=content && content->b ? imageFrom(content->b) : nil;
@@ -255,19 +256,20 @@ std::filesystem::path master(NSString *png) {
         [NSGraphicsContext restoreGraphicsState];
     };
     const CGFloat left=14,mid=NSMidX(self.bounds),right=NSMaxX(self.bounds)-14,top=strip*.5;
+    NSString *a=_captionA ?: @"A", *b=_captionB ?: @"B";
     if (mode==4) {
         draw(_blinking ? _b : _a,visible);
         draw(_blinking ? _a : _b,visible,_view.rightX());
-        caption(_blinking ? @"B" : @"A",NSMidX(pane),top,NSColor.whiteColor,.5);
-        caption(_blinking ? @"A" : @"B",_view.rightX()+NSMidX(pane),top,NSColor.whiteColor,.5);
+        caption(_blinking ? b : a,NSMidX(pane),top,NSColor.whiteColor,.5);
+        caption(_blinking ? a : b,_view.rightX()+NSMidX(pane),top,NSColor.whiteColor,.5);
     } else if (mode==0) {
         draw(_a,NSMakeRect(NSMinX(visible),NSMinY(visible),cut-NSMinX(visible),NSHeight(visible)));
         draw(_b,NSMakeRect(cut,NSMinY(visible),NSMaxX(visible)-cut,NSHeight(visible)));
         [NSColor.blackColor setFill]; NSRectFill(NSMakeRect(cut-1,NSMinY(visible),2,NSHeight(visible)));
         [NSColor.whiteColor setFill]; NSRectFill(NSMakeRect(cut,NSMinY(visible),1,NSHeight(visible)));
-        caption(@"A",left,top,NSColor.whiteColor);
+        caption(a,left,top,NSColor.whiteColor);
         caption(@"Drag to wipe",mid,top,soft,.5);
-        caption(@"B",right,top,NSColor.whiteColor,1);
+        caption(b,right,top,NSColor.whiteColor,1);
     } else if (mode==3) {
         draw(_delta,visible);
         caption([NSString stringWithFormat:@"≤ −%.2f    Darker",limit],left,top,color(negative));
@@ -275,7 +277,7 @@ std::filesystem::path master(NSString *png) {
         caption([NSString stringWithFormat:@"Brighter    ≥ +%.2f",limit],right,top,color(positive),1);
     } else {
         draw(mode==1 ? _a : _b,visible);
-        caption(mode==1 ? @"A" : @"B",left,top,NSColor.whiteColor);
+        caption(mode==1 ? a : b,left,top,NSColor.whiteColor);
         caption(@"Display PNG",right,top,soft,1);
     }
     if (_points.count) [self drawMarks:r visible:visible];
