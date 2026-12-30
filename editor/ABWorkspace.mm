@@ -59,7 +59,7 @@ NSString *selectionName(const ABTrial &trial) {
     NSArray<NSView *> *_inspection;
     NSTextField *_liveNote;
     int _liveLeg;
-    NSButton *_run,*_pause,*_apply,*_reveal,*_keep,*_open,*_clear;
+    NSButton *_run,*_pause,*_apply,*_reveal,*_keep,*_open,*_clear,*_enqueue;
     NSSegmentedControl *_scope,*_mode,*_resolution;
     NSTextField *_zoom,*_budget,*_hints;
     NSProgressIndicator *_progress;
@@ -67,7 +67,7 @@ NSString *selectionName(const ABTrial &trial) {
     NSTextField *_amount,*_prediction,*_status,*_readout,*_scopeLabel,*_warning,*_imageTitle,*_timings;
     NSScrollView *_users;
     NSSlider *_slider;
-    BOOL _complete,_observing,_loading,_closed,_baselineRequested,_paused,_automatic;
+    BOOL _complete,_observing,_loading,_closed,_baselineRequested,_paused,_automatic,_adding;
 }
 - (instancetype)initWithTrial:(const ABTrial &)trial editor:(id<ABWorkspaceDelegate>)editor {
     auto w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1064,636)
@@ -150,14 +150,19 @@ NSString *selectionName(const ABTrial &trial) {
     [lhs addSubview:_users];
     _timings=text(lhs,@"",NSMakeRect(20,103,264,21),12,true);
     _timings.toolTip=@"Elapsed seconds per renderer process, including scene loading and output.";
-    _warning=text(lhs,@"",NSMakeRect(20,12,264,83),12);
+    _warning=text(lhs,@"",NSMakeRect(20,49,264,50),12);
     _warning.usesSingleLineMode=NO;
     _warning.lineBreakMode=NSLineBreakByWordWrapping;
+    _enqueue=button(lhs,@"Add to Queue",NSMakeRect(13,9,143,33),self,@selector(enqueue:));
+    _enqueue.toolTip=@"Pin this comparison in Render Wrangler with the selected resolution and settings";
+    auto wrangler=button(lhs,@"Wrangler…",NSMakeRect(156,9,131,33),_editor,@selector(showWrangler:));
+    wrangler.toolTip=@"View and run your comparison queue (⌘J)";
 
     lhs.autoresizingMask=NSViewHeightSizable;
     for (NSView *control in lhs.subviews) control.autoresizingMask=top;
     _users.autoresizingMask=NSViewHeightSizable;
     _timings.autoresizingMask=_warning.autoresizingMask=NSViewMaxYMargin;
+    _enqueue.autoresizingMask=wrangler.autoresizingMask=NSViewMaxYMargin;
 
     _imageTitle=text(v,@"COMPARE",NSMakeRect(324,538,130,21),11,true);
     _imageTitle.autoresizingMask=top;
@@ -359,6 +364,7 @@ NSString *selectionName(const ABTrial &trial) {
     _run.toolTip=canStop?@"End the trial without saving a resume point. Use Pause to keep progress.":nil;
     _run.enabled=!busy || canStop;
     _amount.enabled=_slider.enabled=_scope.enabled=_prediction.enabled=_resolution.enabled=!busy && !_paused;
+    _enqueue.enabled=!busy && !_paused && !_adding;
     _keep.title=_paused?@"Close":@"Keep A";
     _reveal.hidden=canPause;
     _open.enabled=_keep.enabled=!_runner;
@@ -506,6 +512,33 @@ NSString *selectionName(const ABTrial &trial) {
     _imageTitle.stringValue=[NSString stringWithFormat:@"A   %@      /      B   %@",stringFromValue(_trial.material.roughness),stringFromValue(_trial.roughness)];
     [self message:_trial.local?@"A/A and binding match exactly   ·   Saved":@"A/A matches exactly   ·   Shared edit saved"];
 }
+- (ABTrial)draft {
+    ABTrial next=_trial;
+    next.roughness=[self roughness];
+    next.local=_scope.selectedSegment==0;
+    next.prediction=_prediction.stringValue;
+    next.marks=_canvas.points ?: @[];
+    next.setUHD(_resolution.selectedSegment==1);
+    next.directory.clear();
+    return next;
+}
+- (void)enqueue:(id)sender {
+    if (!_enqueue.enabled || ![_editor trialAvailable]) return;
+    [self.window makeFirstResponder:_canvas];
+    try {
+        auto draft=[self draft];
+        _adding=YES;
+        _enqueue.enabled=NO;
+        [self message:@"Saving comparison…"];
+        [_editor enqueue:draft completion:^(NSString *error,NSUInteger count) {
+            self->_adding=NO;
+            if (self->_closed) return;
+            self->_enqueue.enabled=!self.running && !self->_paused && !self->_loading;
+            if (error) [self issue:error];
+            else [self message:[NSString stringWithFormat:@"Queued #%lu   ·   Open Wrangler to start",count]];
+        }];
+    } catch (const std::exception &e) { [self issue:ns(e.what())]; }
+}
 - (void)run:(id)sender {
     if (_observing) {
         try {
@@ -525,15 +558,9 @@ NSString *selectionName(const ABTrial &trial) {
     [self.window makeFirstResponder:_canvas];
     const BOOL resume=_paused;
     _automatic=resume && !sender && _trial.interrupted();
-    auto next=std::make_shared<ABTrial>(_trial);
-    if (!resume) try {
-        next->roughness=[self roughness];
-        next->local=_scope.selectedSegment==0;
-        next->prediction=_prediction.stringValue;
-        next->marks=_canvas.points ?: @[];
-        next->setUHD(_resolution.selectedSegment==1);
-        next->directory.clear();
-    } catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
+    std::shared_ptr<ABTrial> next;
+    try { next=std::make_shared<ABTrial>(resume?_trial:[self draft]); }
+    catch (const std::exception &e) { [self issue:ns(e.what())]; return; }
     _complete=_paused=NO;
     if (!resume) {
         _liveLeg=0;

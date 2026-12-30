@@ -2,6 +2,7 @@
 #import "StudioIO.h"
 #import "Recovery.h"
 #import "ABWorkspace.h"
+#import "WranglerWindow.h"
 #import "LiveRenderView.h"
 #import "SavedGroupsView.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -146,7 +147,7 @@ NSString *symbol(const std::string &type) {
 @end
 
 @interface Studio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSMenuDelegate,NSTableViewDataSource,NSTableViewDelegate,
-                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,SavedGroupsDelegate,ABWorkspaceDelegate>
+                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,SavedGroupsDelegate,ABWorkspaceDelegate,WranglerDelegate>
 @property(nonatomic,copy) NSString *initialPath;
 @property(nonatomic,copy) NSString *smoke;
 @end
@@ -164,6 +165,7 @@ NSString *symbol(const std::string &type) {
     NSMenu *_pausedPreviews,*_pausedTrials;
     NSTask *_task;
     ABWorkspace *_workspace;
+    WranglerWindow *_wrangler;
     std::vector<size_t> _rows;
     NSInteger _selection;
     NSIndexSet *_group;
@@ -211,6 +213,7 @@ NSString *symbol(const std::string &type) {
     [file addItem:[NSMenuItem separatorItem]];
     [file addItemWithTitle:@"Open Copper Court" action:@selector(openCourt:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@"b"].target=self;
+    [file addItemWithTitle:@"Render Wrangler…" action:@selector(showWrangler:) keyEquivalent:@"j"].target=self;
     [file addItemWithTitle:@"Open A/B Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Reopen Last A/B Trial" action:@selector(lastTrial:) keyEquivalent:@"B"].target=self;
     auto trials=[file addItemWithTitle:@"Paused A/B Trials" action:nil keyEquivalent:@""];
@@ -257,8 +260,11 @@ NSString *symbol(const std::string &type) {
     button(header,@"Save a Copy…",NSMakeRect(273,10,114,32),self,@selector(saveCopy:));
     _undo=button(header,@"Undo",NSMakeRect(402,10,64,32),self,@selector(undo:));
     _redo=button(header,@"Redo",NSMakeRect(465,10,64,32),self,@selector(redo:));
-    _feedback=label(header,@"",NSMakeRect(545,16,w-825,20),12);
+    _feedback=label(header,@"",NSMakeRect(545,16,w-930,20),12);
     _feedback.autoresizingMask=NSViewWidthSizable;
+    auto queue=button(header,@"Wrangler…",NSMakeRect(w-375,9,104,34),self,@selector(showWrangler:));
+    queue.autoresizingMask=trailing;
+    queue.toolTip=@"View and run the A/B queue (⌘J)";
     auto ab=button(header,@"A/B   ·   Pin A",NSMakeRect(w-269,9,111,34),self,@selector(pinA:));
     ab.autoresizingMask=trailing;
     ab.toolTip=@"Compare roughness on the selected geometry or group (⌘B)";
@@ -340,12 +346,13 @@ NSString *symbol(const std::string &type) {
         });
     } else {
         [self loadInitialScene:self.initialPath];
-        [self recoverInterruptedRender];
+        _wrangler=[[WranglerWindow alloc] initWithEditor:self];
+        if (![_wrangler recover]) [self recoverInterruptedRender];
     }
 }
 
 - (void)recoverInterruptedRender {
-    if (_closed || _workspace || _task || _resultPanel) return;
+    if (_closed || _workspace || _task || _resultPanel || _wrangler.running) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         auto candidate=latestInterruptedRender();
         if (!candidate) return;
@@ -353,7 +360,7 @@ NSString *symbol(const std::string &type) {
         NSString *folder=candidate[@"folder"];
         bool busy=recoveryBusy(fs::path(str(folder))/(ab?"runner.lock":"preview.lock"));
         dispatch_async(dispatch_get_main_queue(),^{
-            if (self->_closed || self->_workspace || self->_task || self->_resultPanel) return;
+            if (self->_closed || self->_workspace || self->_task || self->_resultPanel || self->_wrangler.running) return;
             if (busy) {
                 // A surviving child keeps its lease through exit or export.
                 // Re-read the record after release before making any decision.
@@ -1091,21 +1098,25 @@ NSString *symbol(const std::string &type) {
 }
 - (BOOL)mayExit {
     if (_quitWhenSaved) return NO;
-    if (_task || _workspace.ownsRun) {
+    if (_wrangler.adding) { alert(@"Studio is saving a queued comparison. Try again when it finishes."); return NO; }
+    if (_task || _workspace.ownsRun || _wrangler.running) {
         if (_task) [_resultPanel makeKeyAndOrderFront:nil];
+        else if (_wrangler.running) [_wrangler showWindow:nil];
         else [_workspace showWindow:nil];
         auto a=[NSAlert new];
         a.messageText=@"Pause the render before quitting?";
-        a.informativeText=_task?@"Recover this preview from File → Resume Paused Preview.":
+        a.informativeText=_wrangler.running?@"This pauses the entire queue. Continue from File → Render Wrangler.":
+            _task?@"Recover this preview from File → Resume Paused Preview.":
             @"Recover this comparison from File → Paused A/B Trials. Completed stages will be kept.";
         [a addButtonWithTitle:@"Keep Rendering"];
         [a addButtonWithTitle:@"Pause and Quit"];
         if ([a runModal]!=NSAlertSecondButtonReturn) return NO;
-        if (!_task && !_workspace.ownsRun) return [self mayClose];
+        if (!_task && !_workspace.ownsRun && !_wrangler.running) return [self mayClose];
         // Cancel this termination request while the renderer releases its
         // files. Retry only after publication and still ask about scene edits.
         _quitWhenSaved=YES;
         if (_task) [self togglePreviewPause:nil];
+        else if (_wrangler.running) [_wrangler pause:nil];
         else [_workspace pause:nil];
         return NO;
     }
@@ -1158,7 +1169,12 @@ NSString *symbol(const std::string &type) {
     if (_path.empty()) [self loadInitialScene:file];
     else [self openPath:file];
 }
+- (void)showWrangler:(id)sender { [_wrangler showWindow:nil]; }
+- (void)enqueue:(const ABTrial &)trial completion:(void (^)(NSString *,NSUInteger))completion {
+    [_wrangler enqueue:trial completion:completion];
+}
 - (BOOL)trialAvailable {
+    if (_wrangler.running) { [_wrangler showWindow:nil]; return NO; }
     if (_workspace.ownsRun) { [_workspace showWindow:nil]; return NO; }
     if (_task) {
         [_resultPanel makeKeyAndOrderFront:nil];
@@ -1186,6 +1202,11 @@ NSString *symbol(const std::string &type) {
 - (void)reviewTrial:(NSString *)path {
     try {
         auto trial=ABTrial::open(str(path));
+        if (!fs::exists(trial.directory/"results.json")) {
+            for (NSDictionary *job in [ABQueue snapshot][@"jobs"]) {
+                if (trial.directory==[ABQueue directory:job]) { [_wrangler showWindow:nil]; return; }
+            }
+        }
         if (_path==trial.source && _doc.serialize()==trial.scene.serialize()) {
             auto indices=[NSMutableIndexSet indexSet];
             for (auto i:trial.material.targets) [indices addIndex:i];
@@ -1239,6 +1260,7 @@ NSString *symbol(const std::string &type) {
         NSString *status=@"";
         BOOL paused=NO;
         if (![files fileExistsAtPath:ns((run.directory/"results.json").string())]) {
+            if ([info[@"queued"] isEqual:@YES] && !run.paused() && !run.progress().active) continue;
             auto progress=run.progress();
             paused=!progress.active && run.paused();
             status=paused?[NSString stringWithFormat:@"   ·   %@   %@ %.1f%%",run.interrupted()?@"Interrupted":@"Paused",progress.label ?: @"A",progress.percent]:
@@ -1388,6 +1410,7 @@ NSString *symbol(const std::string &type) {
     [self startPreview:nil];
 }
 - (void)startPreview:(NSString *)paused {
+    if (_wrangler.running) { [_wrangler showWindow:nil]; return; }
     if (_workspace.running) { [_workspace showWindow:nil]; return; }
     if (_task) { [_resultPanel makeKeyAndOrderFront:nil]; return; }
     try {
