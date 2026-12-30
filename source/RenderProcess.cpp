@@ -2,6 +2,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <unistd.h>
 #include <limits>
 #include <fstream>
 #include <future>
@@ -206,7 +208,14 @@ Status::code RenderProcess::execute()
 	const unsigned span = checkpoint ? StillCheckpoint::span : std::clamp(count / workers / 8, 1u, 64u);
 	const auto limit = live ? live->size() : count;
 	const auto increment = live ? 1u : span;
+	// A live-view client may bind this process to its own lifetime. Finish
+	// outstanding spans if that client dies, then release the inherited lease.
+	// This is strictly a parent check. Never signal a stored process ID.
+	const char *owner = live && checkpoint ? std::getenv("VXR_LIVE_PARENT") : nullptr;
+	const auto orphaned = [&] { return owner && std::to_string(::getppid()) != owner; };
+	std::atomic<bool> abandoned{orphaned()};
 	auto report = [&] {
+		if (orphaned()) abandoned.store(true, std::memory_order_relaxed);
 		std::cout << "\t\tRender progress " << progress() << "%\n" << std::flush;
 		if (live) live->publish(m_contactBuffer);
 	};
@@ -219,7 +228,7 @@ Status::code RenderProcess::execute()
 		for (;;)
 		{
 			const auto index = next.fetch_add(increment, std::memory_order_relaxed);
-			if (index >= limit || (checkpoint && checkpoint->failed()))
+			if (index >= limit || (checkpoint && (checkpoint->failed() || abandoned.load(std::memory_order_relaxed))))
 				break;
 			const auto [begin, length] = live ? live->span(index) :
 				LiveView::Span{unsigned(index), std::min(span, count - unsigned(index))};
@@ -273,6 +282,11 @@ Status::code RenderProcess::execute()
 	catch (const std::exception &error)
 	{
 		std::cerr << "Render failed: " << error.what() << '\n';
+		return Status::code::kError;
+	}
+	if (abandoned.load() || orphaned())
+	{
+		std::cerr << "Live render owner exited. Keeping completed spans for recovery.\n";
 		return Status::code::kError;
 	}
 	m_renderNs = m_restoredNs + std::chrono::duration_cast<std::chrono::nanoseconds>(

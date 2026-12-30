@@ -28,6 +28,8 @@ class StillCheckpoint
 	std::mutex m_lock;
 	std::atomic<bool> m_failed{false};
 	Clock::time_point m_start;
+	Clock::time_point m_nextSync;
+	std::size_t m_records = 0, m_unsynced = 0;
 
 	// The work index is a first pixel offset for contiguous scans and an
 	// ordinal in the deterministic span table for interleaved live renders.

@@ -1,4 +1,4 @@
-"""Pause a seeded live still with SIGTERM and verify a fresh process resumes it."""
+"""Recover a seeded live still across a pause, repeated crashes and a torn append."""
 import math
 from pathlib import Path
 import re
@@ -54,19 +54,28 @@ with tempfile.TemporaryDirectory(prefix="vxR live checkpoint ") as tmp:
             assert match, result.stdout
             return int(match[1])
 
-    # Wait for durable spans rather than the first one-second UI update.
-    with (root / "first.log").open("w+") as log:
-        with subprocess.Popen(command("first"), stdout=log, stderr=subprocess.STDOUT) as proc:
-            deadline = time.monotonic() + 30
-            while proc.poll() is None and time.monotonic() < deadline:
-                if checkpoint.exists() and checkpoint.stat().st_size >= 65536:
-                    break
-                time.sleep(.002)
-            proc.terminate()
-            status = proc.wait(timeout=10)
-        log.seek(0)
-        assert status == -signal.SIGTERM and checkpoint.exists(), log.read()
-    assert not (root / "frame.npy").exists()
+    def interrupt(attempt, sig):
+        # Wait for fresh records beyond the previous attempt's journal.
+        start = checkpoint.stat().st_size if checkpoint.exists() else 0
+        with (root / f"{attempt}.log").open("w+") as log:
+            with subprocess.Popen(command(attempt), stdout=log, stderr=subprocess.STDOUT) as proc:
+                deadline = time.monotonic() + 30
+                while proc.poll() is None and time.monotonic() < deadline:
+                    if checkpoint.exists() and checkpoint.stat().st_size >= start + 65536:
+                        break
+                    time.sleep(.002)
+                proc.send_signal(sig)
+                status = proc.wait(timeout=10)
+            log.seek(0)
+            output = log.read()
+        assert status == -sig and checkpoint.stat().st_size >= start + 65536, output
+        assert not (root / "frame.npy").exists()
+        match = re.search(r"Restored (\d+) pixels from checkpoint", output)
+        assert match, output
+        return int(match[1])
+
+    initial = interrupt("first", signal.SIGTERM)
+    assert initial == 0
 
     # A different seed or a contiguous-span reader must leave the partial job intact.
     partial = checkpoint.read_bytes()
@@ -74,14 +83,35 @@ with tempfile.TemporaryDirectory(prefix="vxR live checkpoint ") as tmp:
     run("wrong-layout", reject=True, live=False)
     assert checkpoint.read_bytes() == partial
 
+    first = interrupt("crash1", signal.SIGKILL)
+    second = interrupt("crash2", signal.SIGKILL)
+    # Simulate a power interruption halfway through the last complete record.
+    # Preserve its prefix so a reader must truncate before appending again.
+    journal = checkpoint.read_bytes()
+    record_size = int.from_bytes(journal[24:32], sys.byteorder)
+    records = (len(journal) - 32) // record_size - 1
+    assert records > 1
+    boundary = 32 + records * record_size
+    torn = journal[:boundary + record_size // 2]
+    damaged = bytearray(torn)
+    damaged[32 + record_size - 1] ^= 1
+    checkpoint.write_bytes(damaged)
+    run("corrupt-record", reject=True)
+    assert checkpoint.read_bytes() == damaged  # No repair if an earlier record failed.
+    checkpoint.write_bytes(torn)
     restored = run("resumed")
-    assert 0 < restored < count, restored
+    assert 0 < first < second < restored < count, (first, second, restored)
+    # Each interleaved span here covers four or five pixels.
+    assert records * 4 <= restored <= records * 5
+    assert checkpoint.read_bytes()[:boundary] == torn[:boundary]
     raw = (root / "frame.npy").read_bytes()
     live = (root / "resumed.vxlive").read_bytes()
     check_live(live, raw)
     run("reference")
     assert raw == (root / "reference.npy").read_bytes()
     assert live == (root / "reference.vxlive").read_bytes()
+    for extension in ("exr", "png"):
+        assert (root / f"frame.{extension}").read_bytes() == (root / f"reference.{extension}").read_bytes()
 
     # Restoration alone must republish a complete preview, without tracing more pixels.
     full = checkpoint.read_bytes()
@@ -90,4 +120,5 @@ with tempfile.TemporaryDirectory(prefix="vxR live checkpoint ") as tmp:
     assert live == (root / "reexport.vxlive").read_bytes()
     assert raw == (root / "frame.npy").read_bytes()
 
-print(f"Restored {restored}/{count} live pixels after SIGTERM. RGB64 and live previews matched.")
+print(f"Restored {first}, {second}, then {restored}/{count} live pixels after SIGTERM, "
+      "two SIGKILLs and a torn tail. RGB64, live previews, EXR and PNG matched.")

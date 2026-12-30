@@ -2,11 +2,14 @@
 #include "LiveView.h"
 #include "RenderProcess.h"
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <stdexcept>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <system_error>
 #include <unistd.h>
 
 namespace vxCompute
@@ -20,6 +23,27 @@ enum Field : size_t { Index, Samples, Guarded, Stochastic, ElapsedNs, Counters }
 constexpr size_t Payload = Counters + std::tuple_size<StatArray>::value;
 constexpr std::uint64_t Magic = 0x7658527374696c01ULL; // vxRstil + version
 constexpr std::uint64_t LiveMagic = 0x7658526c69766501ULL; // vxRlive + version
+constexpr auto SyncInterval = std::chrono::seconds(2);
+constexpr size_t SyncBytes = 8 * 1024 * 1024;
+
+// fflush makes spans visible to another process. For an unplanned restart
+// request a storage barrier too. Never mask an actual device or quota error.
+bool durable(int fd)
+{
+#if defined(__APPLE__) && defined(F_FULLFSYNC)
+	for (;;)
+	{
+		if (fcntl(fd, F_FULLFSYNC) != -1) return true;
+		if (errno == EINTR) continue;
+		if (errno != EINVAL && errno != ENOTSUP && errno != ENOTTY && errno != ENOSYS)
+			return false;
+		break; // Filesystem without F_FULLFSYNC support.
+	}
+#endif
+	while (fsync(fd) == -1)
+		if (errno != EINTR) return false;
+	return true;
+}
 }
 
 StillCheckpoint::StillCheckpoint(RenderProcess &r, unsigned count, LiveView *live)
@@ -72,9 +96,25 @@ StillCheckpoint::StillCheckpoint(RenderProcess &r, unsigned count, LiveView *liv
 		if (fseeko(m_file.get(), valid, SEEK_SET) ||
 			(valid != status.st_size && ftruncate(fd, valid)))
 			throw std::runtime_error("Cannot seek to checkpoint boundary");
+		m_records = records;
+	}
+	if (m_live)
+	{
+		// Persist the verified prefix (including a fresh header or a repaired
+		// tail) and its directory entry before accepting any more work.
+		if (!durable(fd))
+			throw std::system_error(errno, std::generic_category(), "Cannot sync live checkpoint");
+		auto parent = std::filesystem::path(r.m_checkpointPath).parent_path();
+		if (parent.empty()) parent = ".";
+		const int dir = open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (dir < 0) throw std::system_error(errno, std::generic_category(), "Cannot open checkpoint folder");
+		const int error = durable(dir) ? 0 : errno;
+		close(dir);
+		if (error) throw std::system_error(error, std::generic_category(), "Cannot sync checkpoint folder");
 	}
 	r.m_completedPixels = r.m_restoredPixels;
 	m_start = Clock::now();
+	m_nextSync = m_start + SyncInterval;
 }
 
 void StillCheckpoint::append(const Word *data, size_t words)
@@ -162,9 +202,26 @@ void StillCheckpoint::save(unsigned index, Word samples, unsigned guarded, const
 			record[Counters + i] = PerfStats::local()[i] - before[i];
 	pixels<false>(index, record.data() + Payload);
 	std::lock_guard<std::mutex> guard(m_lock);
+	const auto now = Clock::now();
 	record[ElapsedNs] = m_render.m_restoredNs +
-		std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - m_start).count();
+		std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_start).count();
 	record.back() = PerfStats::fnv1a64(record.data(), sizeof(Word) * (m_words - 1));
 	append(record.data(), m_words);
+	if (!m_live) return;
+	// Count appended spans, not their ordinals. Workers finish out of order.
+	// The final barrier must succeed before export is allowed to begin.
+	++m_records;
+	m_unsynced += sizeof(Word) * m_words;
+	if (m_records == m_done.size() || now >= m_nextSync || m_unsynced >= SyncBytes)
+	{
+		if (!durable(fileno(m_file.get())))
+		{
+			const int error = errno;
+			m_failed = true;
+			throw std::system_error(error, std::generic_category(), "Cannot sync live checkpoint");
+		}
+		m_nextSync = Clock::now() + SyncInterval;
+		m_unsynced = 0;
+	}
 }
 }
