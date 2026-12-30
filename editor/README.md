@@ -87,6 +87,27 @@ Select a mesh and click **＋ Instance**. The new object starts at the same posi
 
 **Save** stores transforms, prototype references and named groups in the regular `.vx` file. **Save a Copy** rebases relative asset paths and keeps the selection. After reopening a scene, click a saved group to recall it or use **Select Instances** for all current placements of a prototype.
 
+## Scene nodes
+
+Open **Nodes…** (⌘N) to edit connections in the current document. Select a card to select the same node in the viewport and inspector. **Inspect** brings the main window forward. Type a name or type in the search field and press Return to cycle through matches. Use **Connected** to isolate a node, its inputs, their providers and its immediate consumers. A selected placement shows the material inherited through its prototype.
+
+- Drag an amber shader output to a shader input. Blue connects mesh prototypes to instance sources, purple connects images to dome image and lighting inputs, and green assigns a grid to a cut, fractal or geometry operation. An untargeted grid geometry can affect all grids.
+- In **File → Open Copper Court**, drag `quartz` to the shader socket on `venus_instance`. Only that placement changes. Choose **Inherit shader** to remove the override. Undo and redo use the same history as the inspector. Save the scene to keep changed references.
+- Drag cards to arrange them, drag the background to pan and scroll to zoom. **F** reveals the selected card, **0** fits all visible cards and **Arrange** resets the layout. Card positions are temporary. The graph edits existing scene references. Use the inspector for individual parameters.
+
+## Particle and crowd labs
+
+See the [instance research plan](INSTANCE_RESEARCH.md) for the measured doorway experiment, solver limits and proposed neural steering tests.
+
+Open **Scene → Particle Lab** (⌘P) or **Scene → Crowd Lab** (⇧⌘P). Each lab previews five seconds at 120 simulation ticks per second. Play, pause, scrub or step one tick at a time. **Reset** returns to tick zero and keeps the parameters. **Next** changes the seed. Scrubbing leaves the scene untouched.
+
+| Experiment | What to try | What it models |
+| --- | --- | --- |
+| Particle Lab | Set **Burst**, count 12 and seed 271828. Step between ticks 240 and 600 with default gravity and restitution. | Spheres under constant gravity bounce on a frictionless plane at y = 0. Mint indicates zero vertical velocity after settling. They can slide and pass through one another. |
+| Crowd Lab | Keep count, radius, speed, seed and tick fixed. Compare a narrow and a wide doorway. Toggle **Velocity** and **Agent IDs**. | Discs steer towards goals on a flat floor. The counter includes an agent once its whole disc is past the wall. White lines show velocity scaled by 0.3 seconds. This is a controlled navigation test with a single opening. |
+
+To place meshes, open **Copper Court** and select `venus_proto` or one of its instances. Choose a small count and click **Bake instances**. Each agent or particle becomes a static `vxInstance` of that prototype, uniformly scaled and translated so the lowest vertex follows the proxy's bottom. The new placements are selected together. Use **Undo** to remove the batch or **Save a Copy** to keep it. The labs use their own flat floor and test wall. They ignore the scene's sand and architecture. Baking keeps the original mesh orientation and prototype material. It omits the test wall, emitter, motion, simulation controls and any selected placement's local material override.
+
 ## Inspector
 
 The scene list searches names and types, including inactive nodes. Text fields use scene syntax with quoted strings, space-separated numbers and bracketed 4 × 4 matrices. **＋ Attribute** accepts a line such as `roughnessVariation = 0.1`. The inspector checks value syntax and shape. Semantic constraints are still checked by vxR. Name and type are read-only. Removing or disabling a referenced node can leave unresolved references.
@@ -185,9 +206,21 @@ A 9 × 9 preview patch becomes 54 × 54 at 4K. The marker at (276, 148) maps to 
 
 Keep `images/editor/wrangler.json` and the corresponding folders under `images/editor/ab/` together. The list belongs to this checkout and uses the same serial scheduler as the [command-line queue](../README.md#render-queue). Studio uses its own A/B recipes and checkpoints. Command-line `.queue` files remain separate. The space estimate counts all RGB64 masters for unfinished comparisons. Budget extra space for EXRs, PNGs and the active pixel checkpoint. The two 4K examples above need about 1.39 GB for the masters alone.
 
+### Roughness sweeps
+
+1. Open [GGX conductors](../scenes/ggx_conductors.vx), select `ball8` (the right-hand copper sphere), press **⌘B** and choose **Shared shader** and **4K UHD**. Check the affected objects. The baseline roughness is 0.238.
+2. Choose **Sweep…**, set **From** to 0.1, **To** to 0.7 and **Values** to 7. **Add Sweep** queues the seven equally spaced values including both endpoints. The supported range is 0 to 1 with 2–15 values in increasing order. Use **Start Queue** if Wrangler is idle.
+3. In Wrangler select any sweep row and click **Contact sheet**. **File → Sweep Contact Sheet** (⇧⌘J) opens the latest sweep. The menu lists archived sweeps. Each finished tile appears after its pin, controls, output hashes and linear files pass verification. Reordering pending jobs preserves the sheet order. Removing an unfinished row leaves a gap.
+4. Scroll over a tile to zoom the set around the pointer. Drag to pan. Click to pin a pixel across all tiles. **Patch** averages a 54 × 54 region at 4K or 9 × 9 in preview, clipped at the edges. **1:1** centers on the probe at one image pixel per view point. **Fit** restores the full composition. Double-click a B tile to review the original pair.
+5. Once every variant verifies, **Save sheet** exports the current crop as a 3840 × 2160 display PNG and writes full-precision linear measurements to `measurements.csv`. **Show files** reveals the export in `images/editor/sweeps/<sweep ID>/<export ID>/`. Row IDs locate the raw `A.npy` and `B.npy` in `images/editor/ab/<trial ID>/`. Keep the sweep manifest, queue and trial folders together.
+
+The outlined region uses top-left pixel coordinates. **ΔY** compares local linear luminance against A. **RMSE** measures full-frame RGB64 difference from A, independent of zoom. The sheet uses display PNGs for viewing and the raw NPY files for measurements. The 4K sheet size describes the whole export. The individual 4K frames remain in their trial folders.
+
 ### What runs and what is saved
 
-Studio runs one vxR process at a time with two workers, BVH acceleration, 16 samples per pixel and seed 271828. First it renders A twice. Local mode also renders a copied shader at A's original roughness. Both controls must match A's raw RGB64 pixels bit for bit before B renders. Shared mode skips the copy control. Times include startup, loading and export.
+Studio runs one vxR process at a time with two workers, BVH acceleration, 16 samples per pixel and seed 271828. A fresh comparison renders A twice. Local mode also renders a copied shader at A's original roughness. Both controls must match A's raw RGB64 pixels bit for bit before B renders. Shared mode skips the copy control. Times include startup, loading and export.
+
+Sweeps can reuse matching controls from a saved queue comparison. Studio checks the pin, source, selection, scope, renderer, assets and settings, copies the controls into the new trial and verifies the copies before B. Reused legs have zero process seconds and `results.json` records `controlsFrom`. Older pins without traversal overrides are treated as using defaults.
 
 Each run has its own folder under `images/editor/ab/`. **Files** reveals the recipe. **File → Reopen Last A/B Trial** (⇧⌘B) recalls the last completed comparison you viewed. **Trials** lists recent runs, including command-line renders. Select a running trial to follow its progress. Closing an attached viewer leaves the external process running. Choose **Open Trial…** to browse for another `trial.json`. Opening a trial leaves the current scene in place. To apply a result, open the same source with the same edits as the pin. Asset files stay at their original locations.
 

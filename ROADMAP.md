@@ -10,7 +10,8 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), transform gizmos, linked instances, saved groups, [live render monitoring](editor/README.md#watch-and-stop-a-render), [pause and resume](editor/README.md#pause-and-resume), [automatic recovery](editor/README.md#automatic-recovery) and [paired 4K roughness tests](editor/README.md#compare-at-4k) | More test parameters, sweeps, blind trials and regression tests |
+| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), [scene nodes](editor/README.md#scene-nodes), gizmos, linked instances, saved groups, [live monitoring](editor/README.md#watch-and-stop-a-render), [pause and resume](editor/README.md#pause-and-resume), [automatic recovery](editor/README.md#automatic-recovery) and [4K roughness sweeps](editor/README.md#roughness-sweeps) | More sweep parameters, blind trials and regression tests |
+| [Instance simulation](editor/INSTANCE_RESEARCH.md) | Seeded particle flight, floor impacts, doorway crowd study and static instance baking | Saved recipes, scene collisions, neural steering experiments, motion samples |
 | Render Wrangler | In-process CLI queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs, [Studio A/B queue](editor/README.md#render-wrangler) with live additions, variants, reordering and automatic recovery | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
@@ -273,6 +274,31 @@ In the live interface, a four-preview conductor test finished in the edited roug
 During the first baseline, a forced Studio exit restored 648,000 pixels. Pause and Quit held the whole queue until an explicit resume restored 765,416 pixels. Terminating both Studio and the renderer then restored 2,767,200 pixels. We reviewed the first pair while the second rendered. Terminating both processes again during the second comparison's A/A repeat restored 347,880 pixels. The first comparison and second baseline kept their original timestamps. Both jobs finished. All 21 files passed their recorded digest checks. All 18 with an uninterrupted reference matched byte for byte, including the interrupted RGB64 masters. The new shared B had no prior reference.
 
 At (1659, 890) the central highlight's mean linear Y was 1.8175 in A, 1.1984 in the rougher local B and 2.3358 in the smoother shared B. The latter showed sharper reflections across all three statues. Compare each variant with A separately because the two edits affect different sets of objects.
+
+### Copper sphere roughness sweep
+
+**Implemented and measured.** The [sweep workspace](editor/README.md#roughness-sweeps) queues 2–15 values, verifies each pair against the same pin and shows a synchronized contact sheet. In [GGX conductors](scenes/ggx_conductors.vx), only the right-hand sphere uses `sample_copper`. We kept A at 0.238 and changed the shared shader in steps of 0.1. Every B rendered at 3840 × 2160 with 16 spp, two workers and seed 271828. Wrangler validated and reused the saved A and repeat. All 63 output hashes passed. The seven B processes took 1,005.9 seconds in total, excluding queue validation and control copying.
+
+| Roughness | Seconds for B | Highlight mean Y | Full-frame RGB64 RMSE vs A |
+| ---: | ---: | ---: | ---: |
+| 0.238 (A) | reused | 0.31213 | 0 |
+| 0.1 | 133.7 | 0.32018 | 0.01282 |
+| 0.2 | 132.4 | 0.31674 | 0.00777 |
+| 0.3 | 135.6 | 0.29598 | 0.00859 |
+| 0.4 | 140.4 | 0.25481 | 0.01204 |
+| 0.5 | 139.0 | 0.20511 | 0.01536 |
+| 0.6 | 160.1 | 0.15830 | 0.01840 |
+| 0.7 | 164.6 | 0.12438 | 0.02122 |
+
+The 54 × 54 patch centered at (2925, 571) covers the upper reflection. We checked both 4K exports against the linear NPY masters. Reflected detail is sharp at 0.1, still legible at 0.2 and broad by 0.4. The patch gets dimmer as the highlight spreads. One patch cannot measure total reflected energy. RMSE here measures material change. A single timed run per setting cannot establish a speed trend.
+
+### Scene connections and instance research
+
+**Available in Studio.** A [node editor](editor/README.md#scene-nodes) exposes shader, mesh prototype, image and grid links. It shares document selection and undo with the viewport. [Particle Lab and Crowd Lab](editor/README.md#particle-and-crowd-labs) share a 120 Hz clock and immutable instance snapshots. Both can bake one tick as ordinary placements. We verified shader reassignment, restoring an inherited material, timeline replay and undoing entire batches in Copper Court.
+
+**First controlled result.** With 64 agents, radius 0.14, speed 1.4 and seed 271828, 48 discs cleared a 0.9-unit door in five seconds. All 64 cleared a 3.4-unit opening. This measures a flat, idealized doorway with fixed priority. Particles currently collide only with the test floor.
+
+**Next.** Follow the [instance research plan](editor/INSTANCE_RESEARCH.md). Save recipes, connect real sand and mesh colliders, measure priority bias and compare rule-based steering with a small neural policy. Separate agent, surroundings and history embeddings. Let the network propose motion and measure how often the contact solver must correct it. Hold out whole trajectories and spaces. Neural steering, character animation and direct rendering of motion samples remain research goals.
 
 ### Next workspace milestones
 
