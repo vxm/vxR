@@ -233,6 +233,73 @@ void crashRecovery(const ABTrial &preview) {
     reject([&]{ recovered.verifyPause(); },"Explicit pause failed to seal the recovered journal");
 }
 
+void queuedLaunch(const ABTrial &preview) {
+    auto job=preview;
+    job.setUHD(true);
+    job.roughness=.18;
+    const auto fingerprint=job.prepareQueued();
+    const auto dir=job.directory, recipe=dir/"trial.json";
+    check(dir!=preview.directory && !job.paused() && !fs::exists(dir/"runner.lock") &&
+          !fs::exists(dir/"paused.json"),"Enqueue started a trial or reused an existing folder");
+    auto queued=ABTrial::openQueued(recipe,fingerprint);
+    check(queued.uhd() && queued.roughness==.18 && [queued.marks isEqual:job.marks] &&
+          [queued.prediction isEqual:job.prediction] && queued.material.targets==job.material.targets,
+          "Queued comparison lost settings or markers");
+    reject([&]{ ABTrial::openQueued(recipe,"other"); },"Accepted the wrong queued recipe");
+    auto original=readFile(recipe);
+    writeFile(recipe,original+"\n");
+    auto start=[&] {
+        auto runner=[ABRunner new];
+        [runner startPrepared:queued progress:^(NSString *,BOOL) { [runner pause]; }];
+    };
+    reject(start,"Queued recipe changed between opening and launch");
+    writeFile(recipe,original);
+    for (auto path:{fs::path("material.png"),fs::path("build/vxR"),dir/"B.vx"}) {
+        auto saved=readFile(path);
+        writeFile(path,"changed");
+        // Do not request Pause until the runner has verified the inputs.
+        auto runner=[ABRunner new];
+        reject([&]{
+            [runner startPrepared:queued progress:^(NSString *status,BOOL) {
+                if ([status containsString:@"Rendering"]) [runner pause];
+            }];
+        },"Queued comparison accepted changed inputs");
+        writeFile(path,saved);
+    }
+    for (auto file:{"A.vxcheck","Repeat.log","B.npy","results.json","stop.request"}) {
+        writeFile(dir/file,"previous");
+        reject(start,"Prepared launch overwrote an existing run");
+        check(readFile(dir/file)=="previous" && !fs::exists(dir/"paused.json"),"Modified previous work");
+        fs::remove(dir/file);
+    }
+    // Simulate a crash between locking the queued trial and publishing A.
+    struct Crash {};
+    try {
+        [[ABRunner new] startPrepared:queued progress:^(NSString *,BOOL) {
+            check(queued.progress().active,"Prepared runner did not acquire the trial lock");
+            reject(start,"Concurrent prepared runner acquired the same trial");
+            throw Crash{};
+        }];
+        check(false,"Missing queued trial verification");
+    } catch (const Crash &) {}
+    check(fs::exists(dir/"runner.lock") && !queued.progress().active && !queued.paused(),
+          "Crash before publication left a busy trial");
+    start();
+    check(queued.directory==dir && queued.paused() && !queued.interrupted() &&
+          !fs::exists(dir/"pause.request") && fs::exists(dir/"A.log"),
+          "Failed to recover the stale lock, pin or pre-launch pause");
+    queued.verifyPause();
+    reject(start,"Replaced paused work with a new run");
+    auto cancelled=preview;
+    cancelled.prepareQueued();
+    auto runner=[ABRunner new];
+    [runner cancel];
+    reject([&]{ [runner startPrepared:cancelled progress:^(NSString *,BOOL) {}]; },
+           "Pre-launch cancellation was ignored");
+    check(cancelled.stopRequested() && !cancelled.paused() && !fs::exists(cancelled.directory/"A.vxcheck"),
+          "Queued cancellation did not persist");
+}
+
 void resolution(const ABTrial &preview) {
     const auto recipe=preview.directory/"trial.json";
     const auto marks=preview.directory/"marks.json";
@@ -407,6 +474,7 @@ void run() {
     resolution(replay);
     pauseRecovery(replay);
     crashRecovery(replay);
+    queuedLaunch(replay);
     writeFile(trial.directory/"A.npy","replaced");
     reject([&]{ replay.saveMarks(@[]); }, "Wrote a new report for changed masters");
     results(replay);

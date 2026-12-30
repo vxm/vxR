@@ -28,6 +28,10 @@ struct ABTrial {
 
     static ABTrial pin(const Document &,const std::filesystem::path &,const std::vector<size_t> &);
     static ABTrial open(const std::filesystem::path &recipe);
+    // The queue stores this recipe fingerprint before the first leg starts.
+    std::string prepareQueued();
+    static ABTrial openQueued(const std::filesystem::path &recipe,const std::string &expectedDigest);
+    const std::string &queuedDigest() const { return queuedDigest_; }
     void setUHD(bool enabled);
     bool uhd() const { return uhd_; }
     int width() const { return uhd_ ? 3840 : 640; }
@@ -48,6 +52,8 @@ struct ABTrial {
     NSString *png(const char *leg) const;
     Document variant(double value) const;
 private:
+    void prepare(bool queued);
+    std::string queuedDigest_;
     bool uhd_=false;
 };
 }
@@ -57,6 +63,7 @@ private:
 @interface ABRunner : NSObject
 @property(nonatomic) BOOL automaticRecovery;
 - (void)run:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
+- (void)startPrepared:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
 - (void)resume:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
 - (void)pause;
 - (void)cancel;

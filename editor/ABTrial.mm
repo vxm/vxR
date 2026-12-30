@@ -14,19 +14,29 @@ using namespace studio;
 namespace fs=std::filesystem;
 
 namespace {
+enum class Start { Fresh, Prepared, Resume };
+
 // Hold an advisory lock through all legs, including quiet stretches during
 // denoising, export and hashing. Closing or crashing releases it automatically.
 struct RunLock {
     int fd;
-    explicit RunLock(const fs::path &directory,bool resume)
+    explicit RunLock(const fs::path &directory,Start mode)
         : fd(::open((directory/"runner.lock").c_str(),
-                    (resume?0:O_CREAT|O_EXCL)|O_RDWR|O_EXLOCK|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW,0600)) {
+                    (mode==Start::Resume?0:mode==Start::Prepared?O_CREAT:O_CREAT|O_EXCL)|
+                    O_RDWR|O_EXLOCK|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW,0600)) {
         if (fd<0) throw std::runtime_error("Cannot lock this trial. Check for another running copy.");
     }
     RunLock(const RunLock &)=delete;
     RunLock &operator=(const RunLock &)=delete;
     ~RunLock() { ::close(fd); }
 };
+
+void requireQueuedFolder(const fs::path &dir) {
+    if (![[NSUUID alloc] initWithUUIDString:ns(dir.filename().string())] ||
+        !fs::is_directory(fs::symlink_status(dir)) ||
+        !fs::equivalent(dir.parent_path(),root()/"images/editor/ab"))
+        throw std::runtime_error("Expected a queued Studio trial from this workspace.");
+}
 
 NSString *digest(const fs::path &path) {
     if (!fs::is_regular_file(path)) throw std::runtime_error("Missing file — "+path.string());
@@ -166,11 +176,21 @@ void ABTrial::setUHD(bool enabled) {
         inputs=updated;
     }
     directory.clear(); // A new size always starts a new run.
+    queuedDigest_.clear();
     uhd_=enabled;
     marks=converted.copy;
 }
 
-void ABTrial::prepare() {
+void ABTrial::prepare() { prepare(false); }
+
+std::string ABTrial::prepareQueued() {
+    prepare(true);
+    queuedDigest_=str(digest(directory/"trial.json"));
+    return queuedDigest_;
+}
+
+void ABTrial::prepare(bool queued) {
+    queuedDigest_.clear();
     const auto b=variant(roughness);
     if (inputs) verifyInputs();
     else inputs=fingerprint(*this);
@@ -185,11 +205,15 @@ void ABTrial::prepare() {
     snapshot("A.vx",scene);
     if (local) snapshot("Binding.vx",variant(material.roughness));
     snapshot("B.vx",b);
+    // Queue entries must be durable even if Studio exits before the first run.
+    for (auto name:{"pinned.vx","A.vx","B.vx"}) syncRecoveryFile(directory/name);
+    if (local) syncRecoveryFile(directory/"Binding.vx");
+    syncRecoveryFile(directory.parent_path());
+    saveMarks(marks);
     writeJSON(directory/"trial.json",@{@"format":@"vxRStudio.AB.1",@"source":ns(source.string()),
         @"pinnedSHA256":digest(directory/"pinned.vx"),@"inputsSHA256":inputs,
         @"targets":names(*this),@"local":@(local),@"roughness":@(roughness),@"liveView":@1,@"checkpoints":@1,
-        @"prediction":prediction,@"baseline":@(material.roughness)});
-    saveMarks(marks);
+        @"prediction":prediction,@"baseline":@(material.roughness),@"queued":@(queued)});
 }
 
 void ABTrial::saveMarks(NSArray *points,const ABPixels *displayed) {
@@ -278,6 +302,16 @@ bool ABTrial::interrupted() const {
     } catch (const std::exception &) { return false; }
 }
 
+ABTrial ABTrial::openQueued(const fs::path &recipe,const std::string &expectedDigest) {
+    requireQueuedFolder(recipe.parent_path());
+    if (recipe.filename()!="trial.json" || !fs::is_regular_file(fs::symlink_status(recipe)) ||
+        expectedDigest!=str(digest(recipe)) || ![readJSON(recipe)[@"queued"] isEqual:@YES])
+        throw std::runtime_error("Missing or changed queued recipe.");
+    auto trial=open(recipe);
+    trial.queuedDigest_=expectedDigest;
+    return trial;
+}
+
 ABTrial ABTrial::open(const fs::path &recipe) {
     if (recipe.filename()!="trial.json") throw std::runtime_error("Choose a Studio trial.json file.");
     const auto dir=recipe.parent_path();
@@ -355,6 +389,17 @@ void checkOutputPath(const fs::path &path) {
     if (status.type()!=fs::file_type::not_found &&
         (!fs::is_regular_file(status) || fs::hard_link_count(path)!=1))
         throw std::runtime_error("Unexpected file in the trial folder — "+path.filename().string());
+}
+// A crash before publication can leave a lock but cannot have launched vxR.
+// Check again under that lock before treating the folder as unstarted.
+void requireUnstarted(const fs::path &dir) {
+    auto absent=[&](const fs::path &file) {
+        if (fs::symlink_status(dir/file).type()!=fs::file_type::not_found)
+            throw std::runtime_error("Queued trial already has work or was stopped. Check "+file.string());
+    };
+    for (auto file:{"stop.request","paused.json","results.json"}) absent(file);
+    for (const std::string leg:{"A","Repeat","Binding","B"})
+        for (auto ext:{".vxcheck",".log",".vxlive",".last.vxlive",".png",".npy",".exr"}) absent(leg+ext);
 }
 id checkpointHash(const fs::path &path) {
     checkOutputPath(path);
@@ -437,20 +482,35 @@ void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(
     }
 }
 - (void)run:(ABTrial &)trial progress:(void (^)(NSString *,BOOL))progress {
-    [self execute:trial resume:NO progress:progress];
+    [self execute:trial mode:Start::Fresh progress:progress];
+}
+- (void)startPrepared:(ABTrial &)trial progress:(void (^)(NSString *,BOOL))progress {
+    [self execute:trial mode:Start::Prepared progress:progress];
 }
 - (void)resume:(ABTrial &)trial progress:(void (^)(NSString *,BOOL))progress {
-    [self execute:trial resume:YES progress:progress];
+    [self execute:trial mode:Start::Resume progress:progress];
 }
-- (void)execute:(ABTrial &)trial resume:(BOOL)resuming progress:(void (^)(NSString *,BOOL))progress {
-    if (!resuming) {
+- (void)execute:(ABTrial &)request mode:(Start)mode progress:(void (^)(NSString *,BOOL))progress {
+    const bool resuming=mode==Start::Resume;
+    if (mode==Start::Fresh) {
         progress(@"Checking scene and asset fingerprints…",NO);
-        trial.prepare();
+        request.prepare();
+    } else if (mode==Start::Prepared) {
+        requireQueuedFolder(request.directory);
+        checkOutputPath(request.directory/"runner.lock");
     }
-    auto dir=trial.directory;
+    auto dir=request.directory;
     const auto pauseFile=dir/"pause.request";
-    const bool pending=resuming && fs::exists(pauseFile) && !trial.progress().active;
-    RunLock running(dir,resuming);
+    const bool pending=resuming && fs::exists(pauseFile) && !request.progress().active;
+    RunLock running(dir,mode);
+    // Reopen the exact queued pin after taking ownership. A draft may have
+    // changed since enqueueing, or a different runner may have finished it.
+    ABTrial pinned;
+    if (mode==Start::Prepared) {
+        requireUnstarted(dir);
+        pinned=ABTrial::openQueued(dir/"trial.json",request.queuedDigest());
+    }
+    auto &trial=mode==Start::Prepared?pinned:request;
     if (resuming) {
         requireRecoveryFolder(trial);
         // Manual resume after a crash while handling Pause. Do not consume
@@ -465,7 +525,10 @@ void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(
         if (_cancelled) publishRecovery(dir/"stop.request",NSData.data);
         else if (_pausing) publishRecovery(pauseFile,NSData.data);
     }
-    if (resuming) progress(@"Checking saved stages and pixels…",NO);
+    if (mode==Start::Prepared) {
+        progress(@"Checking queued scene and asset fingerprints…",NO);
+        trial.verifyInputs();
+    } else if (resuming) progress(@"Checking saved stages and pixels…",NO);
     auto list=stages(trial);
     NSDictionary *saved=nil;
     if (resuming) {
@@ -480,11 +543,8 @@ void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(
     NSMutableDictionary *times=saved?[saved[@"processSeconds"] mutableCopy]:[NSMutableDictionary dictionary];
     NSMutableDictionary *files=saved?[saved[@"files"] mutableCopy]:[NSMutableDictionary dictionary];
     auto recipe=digest(dir/"trial.json");
-    if (!resuming) {
-        for (auto name:{"pinned.vx","A.vx","B.vx"}) syncRecoveryFile(dir/name);
-        if (trial.local) syncRecoveryFile(dir/"Binding.vx");
-        syncRecoveryFile(dir.parent_path());
-    }
+    if (!trial.queuedDigest().empty() && str(recipe)!=trial.queuedDigest())
+        throw std::runtime_error("The queued recipe changed during verification.");
     // A viewer may already have requested another pause during verification.
     // Only the writer that seals a pause consumes that request.
     for (NSUInteger i=first;i<list.count;++i) {
