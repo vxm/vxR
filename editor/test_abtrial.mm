@@ -300,6 +300,43 @@ void queuedLaunch(const ABTrial &preview) {
           "Queued cancellation did not persist");
 }
 
+void reuse(const ABTrial &source) {
+    auto draft=source;
+    draft.roughness=.7;
+    draft.prepareQueued();
+    auto worker=[ABRunner new];
+    auto other=source;
+    other.setUHD(true);
+    check(![worker useControlsFrom:other forTrial:draft],"Mixed control resolutions");
+    other=source;
+    other.material.targets.pop_back();
+    check(![worker useControlsFrom:other forTrial:draft],"Mixed control selections");
+    check([worker useControlsFrom:source forTrial:draft],"Matching controls were rejected");
+    [worker startPrepared:draft progress:^(NSString *message,BOOL) {
+        if ([message containsString:@"Rendering B"]) [worker pause];
+    }];
+    draft.verifyPause();
+    auto saved=readRecord(draft.directory/"paused.json");
+    check([saved[@"stage"] isEqual:@"B"] && [saved[@"processSeconds"][@"A"] isEqual:@0] &&
+          [saved[@"controlsFrom"] isEqual:ns(source.directory.filename().string())] &&
+          !fs::exists(draft.directory/"A.log"),"Reused controls lost provenance or ran again");
+    for (auto name:{"A.npy","Repeat.exr","Binding.png"}) {
+        check(!fs::equivalent(draft.directory/name,source.directory/name) &&
+              readFile(draft.directory/name)==readFile(source.directory/name),"Control copy not independent");
+    }
+    writeFile(draft.directory/"A.npy","replaced");
+    reject([&]{ draft.verifyPause(); },"Accepted a changed control copy");
+    source.verifyResults();
+    draft.prepareQueued();
+    auto rejected=[ABRunner new];
+    check([rejected useControlsFrom:source forTrial:draft],"Control selection failed");
+    auto bytes=readFile(source.directory/"A.png");
+    writeFile(source.directory/"A.png","changed");
+    reject([&]{ [rejected startPrepared:draft progress:^(NSString *,BOOL) {}]; },"Accepted changed donor");
+    writeFile(source.directory/"A.png",bytes);
+    check(!fs::exists(draft.directory/"B.log"),"Launched B after failed verification");
+}
+
 void resolution(const ABTrial &preview) {
     const auto recipe=preview.directory/"trial.json";
     const auto marks=preview.directory/"marks.json";
@@ -475,6 +512,7 @@ void run() {
     pauseRecovery(replay);
     crashRecovery(replay);
     queuedLaunch(replay);
+    reuse(replay);
     writeFile(trial.directory/"A.npy","replaced");
     reject([&]{ replay.saveMarks(@[]); }, "Wrote a new report for changed masters");
     results(replay);

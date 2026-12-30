@@ -1,4 +1,4 @@
-#include "ABPixels.h"
+#include "PixelIO.h"
 
 #include <algorithm>
 #include <charconv>
@@ -12,7 +12,7 @@
 #include <string_view>
 
 namespace studio {
-namespace {
+namespace pixelio {
 
 static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8 && sizeof(ABRGB) == 24);
 
@@ -20,13 +20,13 @@ static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8 && s
 // Limit allocations even for sparse files with a plausible payload size.
 constexpr std::size_t maxPixels = 16'777'216;
 
-std::vector<ABRGB> readFrame(const std::filesystem::path &path, std::size_t &width, std::size_t &height) {
+Reader::Reader(const std::filesystem::path &path)
+    : path_(path), in(path, std::ios::binary | std::ios::ate) {
     const auto error = [&](const char *reason) {
         return std::runtime_error(path.filename().string() + " — " + reason);
     };
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) throw error("Cannot open RGB64 master");
-    const auto length = in.tellg();
+    const std::streamoff length = in.tellg();
     in.seekg(0);
     unsigned char prefix[10];
     if (!in.read(reinterpret_cast<char *>(prefix), sizeof prefix) ||
@@ -58,66 +58,47 @@ std::vector<ABRGB> readFrame(const std::filesystem::path &path, std::size_t &wid
     expect(", 3), }");
     if (rest.find_first_not_of(' ') != std::string_view::npos) throw error("Invalid NPY padding");
     if (w > maxPixels / h) throw error("Image exceeds the 16-megapixel comparison limit");
-    if (width && (width != w || height != h)) throw error("A and B have different dimensions");
     width = w;
     height = h;
-    const auto bytes = w*h*sizeof(ABRGB);
-    if (length - in.tellg() != std::streamoff(bytes)) throw error("Pixel data size does not match the header");
-    std::vector<ABRGB> image(w*h);
-    if (!in.read(reinterpret_cast<char *>(image.data()), bytes)) throw error("Truncated RGB64 pixels");
+    offset_ = in.tellg();
+    if (offset_ < 0 || length - offset_ != std::streamoff(w*h*sizeof(ABRGB)))
+        throw error("Pixel data size does not match the header");
     const std::uint16_t one = 1;
-    if (little != (*reinterpret_cast<const unsigned char *>(&one) != 0)) {
-        for (auto &pixel : image) for (auto &value : pixel) {
-            auto *p = reinterpret_cast<unsigned char *>(&value);
-            std::reverse(p, p + sizeof value);
+    swap_ = little != (*reinterpret_cast<const unsigned char *>(&one) != 0);
+}
+
+void Reader::seek(std::size_t x, std::size_t y) {
+    if (x >= width || y >= height) throw std::out_of_range("Pixel outside image");
+    in.seekg(offset_ + std::streamoff((y*width+x)*sizeof(ABRGB)));
+}
+
+void Reader::read(ABRGB *pixels, std::size_t count) {
+    if (!in.read(reinterpret_cast<char *>(pixels), count*sizeof(ABRGB)))
+        throw std::runtime_error(path_.filename().string() + " — Truncated RGB64 pixels");
+    if (swap_) {
+        for (auto p = pixels; p != pixels+count; ++p) for (double &value : *p) {
+            auto *bytes = reinterpret_cast<unsigned char *>(&value);
+            std::reverse(bytes, bytes + sizeof value);
         }
     }
-    for (const auto &pixel : image) for (double value : pixel)
-        if (!std::isfinite(value)) throw error("RGB64 pixels contain NaN or infinity");
+    for (auto p = pixels; p != pixels+count; ++p) for (double value : *p)
+        if (!std::isfinite(value))
+            throw std::runtime_error(path_.filename().string() + " — RGB64 pixels contain NaN or infinity");
+}
+
+} // namespace pixelio
+
+namespace {
+std::vector<ABRGB> readFrame(const std::filesystem::path &path, std::size_t &width, std::size_t &height) {
+    pixelio::Reader reader(path);
+    if (width && (width != reader.width || height != reader.height))
+        throw std::runtime_error(path.filename().string() + " — A and B have different dimensions");
+    width = reader.width;
+    height = reader.height;
+    std::vector<ABRGB> image(width*height);
+    reader.read(image.data(), image.size());
     return image;
 }
-
-struct Sum {
-    double total = 0, correction = 0;
-    void add(double value) {
-        const double t = total + value;
-        correction += std::abs(total) >= std::abs(value) ?
-            (total - t) + value : (value - t) + total;
-        total = t;
-    }
-    double value() const { return total + correction; }
-};
-
-template<class Sample>
-ABRGB patch(const ABPixels &image, std::size_t x, std::size_t y, std::optional<std::size_t> r, Sample sample) {
-    if (x >= image.width || y >= image.height) throw std::out_of_range("Patch center outside image");
-    const auto radius=r.value_or(image.patchSize()/2);
-    const auto farRadius=r.value_or((image.patchSize()-1)/2);
-    const auto x0 = x - std::min(x, radius), y0 = y - std::min(y, radius);
-    const auto x1 = x + std::min(image.width - x - 1, farRadius);
-    const auto y1 = y + std::min(image.height - y - 1, farRadius);
-    const double count = double((x1-x0+1)*(y1-y0+1));
-    Sum sums[3];
-    for (auto row = y0; row <= y1; ++row) for (auto col = x0; col <= x1; ++col) {
-        const auto pixel = sample(col, row);
-        for (unsigned c = 0; c < 3; ++c) sums[c].add(pixel[c]);
-    }
-    ABRGB mean;
-    for (unsigned c = 0; c < 3; ++c) {
-        mean[c] = sums[c].value()/count;
-        if (!std::isfinite(mean[c])) {
-            // A finite mean may still overflow before division. Retry this
-            // channel with normalized values in that exceptional case.
-            Sum normalized;
-            const auto scale = std::numeric_limits<double>::max();
-            for (auto row = y0; row <= y1; ++row) for (auto col = x0; col <= x1; ++col)
-                normalized.add(sample(col, row)[c]/scale);
-            mean[c] = (normalized.value()/count)*scale;
-        }
-    }
-    return mean;
-}
-
 } // namespace
 
 ABPixels ABPixels::load(const std::filesystem::path &aNPY, const std::filesystem::path &bNPY) {
@@ -143,7 +124,7 @@ ABPixels ABPixels::load(const std::filesystem::path &aNPY, const std::filesystem
     if (image.maxAbs > 0) {
         // Scale first so neither very bright highlights nor tiny differences
         // leave binary64 range when squared.
-        Sum squares;
+        pixelio::Sum squares;
         for (std::size_t i = 0; i < n; ++i) for (unsigned c = 0; c < 3; ++c) {
             const double d = (image.right_[i][c] - image.left_[i][c])/image.maxAbs;
             squares.add(d*d);
@@ -166,13 +147,16 @@ ABRGB ABPixels::delta(std::size_t x, std::size_t y) const {
 }
 
 ABRGB ABPixels::meanA(std::size_t x, std::size_t y, std::optional<std::size_t> radius) const {
-    return patch(*this, x, y, radius, [&](auto i, auto j){ return a(i,j); });
+    return pixelio::patch(pixelio::bounds(width,height,patchSize(),x,y,radius),
+                          [&](auto i, auto j) { return a(i,j); });
 }
 ABRGB ABPixels::meanB(std::size_t x, std::size_t y, std::optional<std::size_t> radius) const {
-    return patch(*this, x, y, radius, [&](auto i, auto j){ return b(i,j); });
+    return pixelio::patch(pixelio::bounds(width,height,patchSize(),x,y,radius),
+                          [&](auto i, auto j) { return b(i,j); });
 }
 ABRGB ABPixels::meanDelta(std::size_t x, std::size_t y, std::optional<std::size_t> radius) const {
-    return patch(*this, x, y, radius, [&](auto i, auto j){ return delta(i,j); });
+    return pixelio::patch(pixelio::bounds(width,height,patchSize(),x,y,radius),
+                          [&](auto i, auto j) { return delta(i,j); });
 }
 
 } // namespace studio

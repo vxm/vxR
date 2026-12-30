@@ -65,6 +65,8 @@ private:
 // use the same ordered legs, controls and validation.
 @interface ABRunner : NSObject
 @property(nonatomic) BOOL automaticRecovery;
+// An opt-in optimization for sweeps. Only identical pinned controls qualify.
+- (BOOL)useControlsFrom:(const studio::ABTrial &)source forTrial:(const studio::ABTrial &)trial;
 - (void)run:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
 - (void)startPrepared:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;
 - (void)resume:(studio::ABTrial &)trial progress:(void (^)(NSString *status,BOOL baselineReady))progress;

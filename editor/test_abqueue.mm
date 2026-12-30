@@ -1,5 +1,6 @@
 #import "ABQueue.h"
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <iostream>
 #include <thread>
@@ -255,6 +256,87 @@ void recoverEdits(const fs::path &exe) {
     checkLaunches(edited);
 }
 
+void sweepPins() {
+    Fixture f;
+    auto draft=setup();
+    draft.setUHD(true);
+    draft.prediction=@"Broader copper highlight";
+    check(![ABQueue latestSweep].count,"Unexpected previous sweep");
+    auto bad=[&](double from,double to,NSUInteger count) {
+        reject([&]{ [ABQueue enqueueSweep:draft from:from to:to count:count]; },"Invalid sweep accepted");
+        expect(@"ready",0,0);
+    };
+    bad(-.1,.7,7); bad(.1,1.01,7); bad(.7,.1,7); bad(.1,.1,2);
+    bad(NAN,.7,7); bad(.1,INFINITY,7); bad(.1,.7,1); bad(.1,.7,16);
+    bad(.1,std::nextafter(.1,1.),3);
+
+    NSArray *jobs=[ABQueue enqueueSweep:draft from:.1 to:.7 count:7];
+    expect(@"ready",0,7);
+    check([jobs isEqual:[ABQueue snapshot][@"jobs"]] && [[ABQueue latestSweep] isEqual:jobs],
+          "Sweep publication lost a job");
+    NSString *identifier=jobs[0][@"sweep"];
+    NSArray *values=@[@0.1,@0.2,@0.3,@0.4,@0.5,@0.6,@0.7];
+    NSDictionary *inputs=nil;
+    for (NSUInteger i=0;i<jobs.count;++i) {
+        NSDictionary *job=jobs[i];
+        auto trial=ABTrial::openQueued([ABQueue directory:job]/"trial.json",str(job[@"digest"]));
+        if (!inputs) inputs=trial.inputs;
+        check([identifier isEqual:job[@"sweep"]] && [job[@"step"] isEqual:@(i)] &&
+              [job[@"steps"] isEqual:@7] && [job[@"roughness"] isEqual:values[i]] &&
+              trial.roughness==[values[i] doubleValue],"Sweep step changed during pinning");
+        check(trial.uhd() && trial.local==draft.local && trial.material.targets==draft.material.targets &&
+              [trial.marks isEqual:draft.marks] && [trial.prediction isEqual:draft.prediction] &&
+              [inputs isEqual:trial.inputs] && trial.scene.serialize()==draft.scene.serialize(),
+              "Sweep mixed settings or scene snapshots");
+    }
+    [ABQueue moveJob:jobs[6][@"id"] beforeJob:jobs[1][@"id"]];
+    [ABQueue removeJob:jobs[3][@"id"]];
+    [ABQueue enqueue:draft];
+    check([[ABQueue latestSweep] isEqual:jobs],"Queue edits changed the contact sheet");
+    auto more=[ABQueue enqueueSweep:draft from:0 to:1 count:2];
+    check([[ABQueue latestSweep] isEqual:more] && [[ABQueue sweepJobs:identifier] isEqual:jobs],
+          "Lost an earlier sheet or selected the wrong latest sweep");
+    reject([]{ [ABQueue sweepJobs:@"../wrangler"]; },"Accepted a non-UUID sweep ID");
+    // Simulate an uncommitted sheet left by a crash before queue publication.
+    auto dir=root()/"images/editor/sweeps";
+    auto unknown=NSUUID.UUID.UUIDString;
+    fs::copy_file(dir/(str(identifier)+".json"),dir/(str(unknown)+".json"));
+    reject([&]{ [ABQueue sweepJobs:unknown]; },"Accepted an unpublished sheet");
+    check([[ABQueue latestSweep] isEqual:more],"Unpublished sheet became latest");
+    const auto before=readFile(root()/"images/editor/wrangler.json");
+    fs::rename(dir,dir.parent_path()/"backup");
+    writeFile(dir,"unavailable");
+    reject([&]{ [ABQueue enqueueSweep:draft from:.1 to:.2 count:2]; },"Registered a sweep without a sheet");
+    check(before==readFile(root()/"images/editor/wrangler.json"),"Failed sweep partially changed the queue");
+}
+
+void liveSweep() {
+    Fixture f;
+    auto draft=setup();
+    auto initial=[ABQueue enqueue:draft];
+    __block NSArray *sheet=nil;
+    [[ABQueue new] runAutomatic:NO progress:^(NSUInteger,NSString *) {
+        if (sheet) return;
+        sheet=[ABQueue enqueueSweep:draft from:.1 to:.3 count:3];
+        expect(@"running",0,4);
+        [ABQueue moveJob:sheet[2][@"id"] beforeJob:sheet[0][@"id"]];
+    }];
+    expect(@"finished",4,4);
+    NSArray *jobs=[ABQueue snapshot][@"jobs"];
+    check([jobs[0][@"id"] isEqual:initial] && [jobs[1] isEqual:sheet[2]],"Live sweep order was lost");
+    std::string calls;
+    for (NSUInteger i=0;i<jobs.count;++i) {
+        auto dir=[ABQueue directory:jobs[i]];
+        ABTrial::openQueued(dir/"trial.json",str(jobs[i][@"digest"])).verifyResults();
+        if (!i) for (auto name:{"A.png","Repeat.png","Binding.png"}) calls+=(dir/name).string()+"\n";
+        calls+=(dir/"B.png").string()+"\n";
+    }
+    check(readFile("calls")==calls,"Sweep retraced shared controls or skipped a variant");
+    [ABQueue clearCompleted];
+    expect(@"ready",0,0);
+    check([[ABQueue latestSweep] isEqual:sheet],"Clear finished lost the completed sweep");
+}
+
 void test(const fs::path &exe) {
     Fixture f;
     auto draft=setup();
@@ -373,6 +455,8 @@ int main(int argc,char **argv) {
             lastAddition(false);
             lastAddition(true);
             recoverEdits(exe);
+            sweepPins();
+            liveSweep();
         } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }
     }
     return 0;

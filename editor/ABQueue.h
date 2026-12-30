@@ -10,6 +10,14 @@
 + (NSDictionary *)snapshot;
 // Returns the saved trial ID. Its position may change before the UI reloads.
 + (NSString *)enqueue:(studio::ABTrial)trial;
+// Prepare all pins before publishing one atomic edit. Values include both
+// endpoints. Each row has a common sweep UUID, zero-based step and total steps.
++ (NSArray<NSDictionary *> *)enqueueSweep:(studio::ABTrial)trial from:(double)from
+                                      to:(double)to count:(NSUInteger)count;
+// Contact sheets keep their original step order, even after a queue reorder
+// or Clear finished. latestSweep returns an empty array before the first sweep.
++ (NSArray<NSDictionary *> *)sweepJobs:(NSString *)identifier;
++ (NSArray<NSDictionary *> *)latestSweep;
 // Register a background save before starting expensive asset checks. The
 // last comparison waits for registered additions before closing the run.
 - (void)scheduleAddition:(dispatch_block_t)save;

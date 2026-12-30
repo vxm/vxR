@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cmath>
 #include <fcntl.h>
+#include <copyfile.h>
 #include <sstream>
 #include <unistd.h>
 
@@ -462,7 +463,27 @@ void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(
 @implementation ABRunner {
     NSTask *_task;
     fs::path _directory;
+    fs::path _controls;
+    std::string _targetDigest;
+    NSDictionary *_controlFiles;
     BOOL _cancelled,_pausing;
+}
+- (BOOL)useControlsFrom:(const ABTrial &)source forTrial:(const ABTrial &)trial {
+    _controls.clear();
+    if (trial.queuedDigest().empty() || source.directory==trial.directory ||
+        source.source!=trial.source || source.local!=trial.local ||
+        source.material.targets!=trial.material.targets || ![source.inputs isEqual:trial.inputs] ||
+        source.scene.serialize()!=trial.scene.serialize()) return NO;
+    requireQueuedFolder(source.directory);
+    source.verifySnapshots();
+    trial.verifySnapshots();
+    if (readFile(source.directory/"A.vx")!=readFile(trial.directory/"A.vx") ||
+        (trial.local && readFile(source.directory/"Binding.vx")!=readFile(trial.directory/"Binding.vx"))) return NO;
+    _controlFiles=readJSON(source.directory/"results.json")[@"files"];
+    if (![_controlFiles isKindOfClass:NSDictionary.class]) throw std::runtime_error("Missing control fingerprints.");
+    _controls=source.directory;
+    _targetDigest=trial.queuedDigest();
+    return YES;
 }
 - (void)cancel {
     @synchronized(self) {
@@ -544,6 +565,8 @@ void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(
     auto recipe=digest(dir/"trial.json");
     if (!trial.queuedDigest().empty() && str(recipe)!=trial.queuedDigest())
         throw std::runtime_error("The queued recipe changed during verification.");
+    const bool reuse=mode==Start::Prepared && !_controls.empty() && _targetDigest==trial.queuedDigest();
+    NSString *controlsFrom=saved[@"controlsFrom"] ?: @"";
     // A viewer may already have requested another pause during verification.
     // Only the writer that seals a pause consumes that request.
     for (NSUInteger i=first;i<list.count;++i) {
@@ -558,7 +581,7 @@ void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(
         // This state is the commit point for all previous stages. Until it
         // is durable, the preceding checkpoint can always re-export its leg.
         writeJSON(dir/"paused.json",@{@"format":@"vxRStudio.Running.1",@"recipe":recipe,
-            @"stage":list[i],@"elapsed":@(prior),@"processSeconds":times,@"files":files,
+            @"stage":list[i],@"elapsed":@(prior),@"processSeconds":times,@"files":files,@"controlsFrom":controlsFrom,
             @"started":@(NSDate.date.timeIntervalSince1970),@"automatic":@(self.automaticRecovery)});
         if (i>0) {
             auto previous=str(list[i-1]);
@@ -566,6 +589,29 @@ void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(
             fs::remove(dir/(previous+".last.vxlive"));
         }
         NSString *title=leg=="Repeat"?@"A/A repeat":leg=="Binding"?@"Local shader control":ns(leg);
+        // Each copy is made under the ordinary running record. If interrupted,
+        // resume verifies the committed prefix and can retrace the unfinished
+        // leg. Clones share storage on APFS but never share writable inodes.
+        if (reuse && leg!="B" && !trial.stopRequested() && !fs::exists(pauseFile)) {
+            progress([NSString stringWithFormat:@"%lu / %lu    Verifying saved %@…",i+1,list.count,title],i>0);
+            for (auto ext:{".png",".npy",".exr"}) {
+                auto name=leg+ext;
+                auto destination=dir/name;
+                if (copyfile((_controls/name).c_str(),destination.c_str(),nullptr,
+                             COPYFILE_DATA|COPYFILE_CLONE|COPYFILE_EXCL|COPYFILE_NOFOLLOW)!=0)
+                    throw std::system_error(errno,std::generic_category(),"Cannot copy "+name);
+                checkOutputPath(destination);
+                syncRecoveryFile(destination);
+                auto hash=digest(destination);
+                if (![hash isEqual:_controlFiles[ns(name)]])
+                    throw std::runtime_error("Saved control changed during reuse. Check "+name);
+                files[ns(name)]=hash;
+            }
+            if (leg!="A") checkPair(trial,leg,true);
+            times[list[i]]=@0;
+            controlsFrom=ns(_controls.filename().string());
+            continue;
+        }
         progress([NSString stringWithFormat:@"%lu / %lu    %@ %@…",i+1,list.count,
                   continuing?@"Resuming":@"Rendering",title],i>0);
         int fd=::open((dir/(leg+".log")).c_str(),O_WRONLY|O_CREAT|O_APPEND|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -618,7 +664,7 @@ void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(
             if (fs::exists(checkpoint)) syncRecoveryFile(checkpoint);
             writeJSON(dir/"paused.json",@{@"format":@"vxRStudio.Pause.1",@"recipe":recipe,
                 @"stage":list[i],@"elapsed":@(elapsed),@"processSeconds":times,
-                @"files":files,@"checkpoint":checkpointHash(checkpoint)});
+                @"files":files,@"checkpoint":checkpointHash(checkpoint),@"controlsFrom":controlsFrom});
             fs::remove(pauseFile);
             if (!parked) throw std::runtime_error("Render failed. See "+leg+".log before retrying.");
             return;
@@ -644,7 +690,7 @@ void ABTrial::verifyPause() const { requireRecoveryFolder(*this); verifiedPause(
     trial.verifySnapshots();
     @synchronized(self) {
         if (_cancelled || trial.stopRequested()) throw std::runtime_error("Trial stopped.");
-        writeJSON(dir/"results.json",@{@"files":files,@"processSeconds":times});
+        writeJSON(dir/"results.json",@{@"files":files,@"processSeconds":times,@"controlsFrom":controlsFrom});
         _directory.clear();
         fs::remove(dir/"paused.json");
         fs::remove(dir/"B.vxcheck");
