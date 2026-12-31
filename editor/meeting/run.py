@@ -15,20 +15,25 @@ from rocket import REPO, session
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rocket-next", type=Path, metavar="CHECKOUT")
+    parser.add_argument("--discussion", action="store_true", help="generate dialogue and test peer influence")
     parser.add_argument("--output", type=Path, help="new directory for this experiment")
     args = parser.parse_args()
+    if args.discussion and not args.rocket_next:
+        parser.error("use editor/meeting/rocket.sh --discussion for free-form speech")
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    policy = "rocket-next" if args.rocket_next else "rules"
+    policy = "discussion" if args.discussion else ("rocket-next" if args.rocket_next else "rules")
     directory = (args.output or REPO / "images/editor/meeting" / f"{stamp}-{policy}").resolve()
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     print(directory, flush=True)
     context = session(directory, args.rocket_next.resolve()) if args.rocket_next else nullcontext(rules)
     with context as decide:
-        runs = []
-        for case in ("quiet", "masked"):
-            events = run(directory, case, policy, decide)
-            runs.append(events)
-            print(case, events[-1], flush=True)
+        if args.discussion:
+            from discussion import run_discussion
+            runs = [run_discussion(directory, decide)]
+        else:
+            runs = [run(directory, case, policy, decide) for case in ("quiet", "masked")]
+        for events in runs:
+            print(events[0]["case"], events[-1], flush=True)
         write_replay(directory / "meeting.html", runs)
     if sys.platform == "darwin":
         print(f"Peak process RSS {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2:.1f} MiB")

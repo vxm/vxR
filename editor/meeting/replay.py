@@ -11,6 +11,11 @@ def write_replay(path: Path, runs: list[list[dict]]) -> None:
     for run in runs:
         if len(run) < 2 or run[0].get("event") != "start" or run[-1].get("event") != "end":
             raise ValueError("Replay requires a complete meeting log")
+    if any(run[0].get("case") == "discussion" for run in runs):
+        if len(runs) != 1:
+            raise ValueError("Open a single discussion at a time")
+        from discussion_view import write_discussion
+        return write_discussion(path, runs[0])
     # Keep log data inert even if a spoken line contains a closing script tag.
     data = json.dumps(runs, allow_nan=False, separators=(",", ":")).replace("<", r"\u003c")
     path.write_text(PAGE.replace("/*LOGS*/", data), encoding="utf-8")

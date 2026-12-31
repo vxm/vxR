@@ -1,4 +1,4 @@
-"""Private Rocket-Next API session with a single, CPU-only choice backend.
+"""Private Rocket-Next API session with a single, CPU-only text backend.
 
 Run in a fresh interpreter. No shared Rocket-Next or Ollama service is contacted.
 """
@@ -58,6 +58,30 @@ def roles(directory):
     return root
 
 
+def public_line(text):
+    """One utterance of plain dialogue, never a control token or speaker switch."""
+    if not isinstance(text, str) or "\n" in text or "\r" in text:
+        raise ValueError("invalid meeting speech")
+    text = " ".join(text.split())
+    if (len(text) > 512 or "<" in text or ">" in text or "\ufffd" in text
+            or not text.isprintable()):
+        raise ValueError("invalid meeting speech")
+    return text or "Pass"
+
+
+def infer(model, prompt, options):
+    if options is None:
+        from cpu_choice import generate
+        line, diagnostic = generate(model, prompt, guard=check_memory)
+        # Silence is a legitimate outcome. Nothing is substituted for a speaker's argument.
+        return {"args": {"action": "utterance"}, "say": public_line(line)}, diagnostic
+    from cpu_choice import rank
+    best, forward, reverse = rank(model, prompt, list(options.values()))
+    keys = list(options)
+    return ({"args": {"action": keys[best]}, "say": options[keys[best]]},
+            dict(forward=keys[forward], reverse=keys[reverse]))
+
+
 class ChoiceHandler(BaseHTTPRequestHandler):
     """Ollama-compatible subset for this one meeting, one pending request at a time."""
     timeout = 5
@@ -94,16 +118,16 @@ class ChoiceHandler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             return self.send_error(400)
         self.server.pending = None
-        # The backend ranks spoken lines. Strip the API's JSON formatting instructions
-        # and nonce before scoring. Preserve the role and the speaker's own evidence.
+        # Remove the API's JSON instructions and nonce. Preserve the role and evidence.
         role = prompt.splitlines()[0].split("Read-only mission analysis")[0].strip()
         local, menu = expected.split("\n", 1)[1].rsplit("\nAllowed actions: ", 1)
         options = json.loads(menu)
-        from cpu_choice import rank
-        best, forward, reverse = rank(self.server.model, role + "\n" + local, list(options.values()))
-        keys = list(options)
-        self.server.order = dict(forward=keys[forward], reverse=keys[reverse])
-        answer = {"args": {"action": keys[best]}, "say": options[keys[best]]}
+        try:
+            answer, self.server.diagnostic = infer(self.server.model, role + "\n" + local, options)
+        except Exception as error:
+            self.server.failure = error
+            return self.send_error(500)
+        self.server.answer = answer
         self.send_json({"message": {"content": json.dumps(answer)}, "done": True})
 
 
@@ -114,6 +138,10 @@ def validate(reply, request, speaker, options):
         raise ValueError("unexpected Rocket-Next reply")
     args = reply.get("args")
     action = args.get("action") if isinstance(args, dict) else None
+    if options is None:
+        if action != "utterance" or not reply.get("say"):
+            raise ValueError("missing Rocket-Next utterance")
+        return public_line(reply["say"])
     if not isinstance(action, str) or action not in options or options[action] != reply.get("say"):
         raise ValueError("invalid spoken choice")
     return action
@@ -152,15 +180,21 @@ def session(directory, checkout):
             text = (secrets.token_hex(16) + "\n" + observation
                     + "\nAllowed actions: " + json.dumps(options))
             backend.pending = speaker, text
-            backend.order = None
+            backend.answer = backend.diagnostic = backend.failure = None
             body = dict(request_id=request, text=text, model=MODEL, think=True,
                         route=dict(agent_id=speaker, mode="mission_review"))
-            reply = asyncio.run(api("/next", body))
+            try:
+                reply = asyncio.run(api("/next", body))
+            except Exception:
+                if backend.failure is not None:
+                    raise backend.failure from None
+                raise
             check_memory()
             action = validate(reply, request, speaker, options)
-            if backend.pending is not None or not backend.order:
+            if (backend.pending is not None or not backend.diagnostic
+                    or not backend.answer or reply.get("say") != backend.answer["say"]):
                 raise ValueError("unverified model backend")
-            return action, dict(model=MODEL, **backend.order)
+            return action, dict(model=MODEL, **backend.diagnostic)
 
         thread = threading.Thread(target=backend.serve_forever, daemon=True)
         thread.start()
