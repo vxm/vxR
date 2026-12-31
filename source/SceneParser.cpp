@@ -108,6 +108,7 @@ Attribute SceneParser::parseAttribute(const std::string &txt)
 		if (field == "emission" || field == "emissionOpticalDepth" || field == "emissionFacing" ||
 			field == "emissionMeanFreePath" || field == "interiorEmission" || field == "emissionLayer" ||
 			field == "emissionCurvatureScale" || field == "meshLightSamples" || field == "subsurfaceBed" ||
+			field == "subsurfaceSandReturn" ||
 			field == "blockVariation" || field == "circleStrength" || field == "circlePattern" ||
 			field == "interiorPalette" || field == "roll")
 			throw std::invalid_argument("Malformed scene attribute: " + field);

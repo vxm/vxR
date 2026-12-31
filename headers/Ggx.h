@@ -50,6 +50,7 @@ struct GgxMaterial
 
 	bool roughBoundary = false;
 	bool subsurfaceGuides = false;
+	bool subsurfaceSandReturn = false;
 	scalar subsurfaceAnisotropy = 0;
 	scalar subsurfaceDensityVariation = 0;
 	scalar subsurfaceAbsorptionVariation = 0;
@@ -116,7 +117,10 @@ public:
 		scalar weight = 0;
 		bool reflected = false;
 	};
-	BoundarySample enter() const;
+	/// Ordinary entry integrates reflection separately. In an enclosed air
+	/// gap sample both branches, with Fresnel as the branch probability.
+	enum class EntryMode { Split, SampleFresnel };
+	BoundarySample enter(EntryMode mode = EntryMode::Split) const;
 	BoundarySample sampleExit() const;
 	void setExit() { m_exit = true; }
 	bool matchedExit() const { return m_exit && m_matched; }

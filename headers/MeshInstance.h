@@ -5,6 +5,15 @@
 
 namespace vxCore
 {
+// The projection supplies the local bed colour and UVs. Its normal is
+// unrelated to the interface at the buried face of the crystal.
+struct SandContact
+{
+	const TriangleMesh *bed = nullptr;
+	const Shader *shader = nullptr; // Owned by the bed for the lifetime of the scene.
+	Collision projection;
+};
+
 // An instance is a distinct scene primitive. Its immutable object-space
 // triangles, shading data and acceleration structure belong to the source.
 class MeshInstance final : public Geometry
@@ -21,7 +30,9 @@ public:
 	const TriangleMesh &source() const { return *m_source; }
 	/// Opaque supports are interpreted as upper surfaces in world Y.
 	void addSubsurfaceBed(std::shared_ptr<const TriangleMesh> bed);
-	bool subsurfaceExposed(const v3s &point) const;
+	/// A buried exit can optionally resolve the adjacent dry sand. Any
+	/// enclosing non-sand support blocks the return, regardless of order.
+	bool subsurfaceExposed(const v3s &point, SandContact *sand = nullptr) const;
 	void updateBoundingBox() override;
 	bool throwRay(const Ray &ray) const override;
 	int throwRay(const Ray &ray, Collision &hit) const override;

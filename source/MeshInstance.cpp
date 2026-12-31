@@ -1,4 +1,5 @@
 #include "MeshInstance.h"
+#include "Shader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -63,8 +64,13 @@ void MeshInstance::addSubsurfaceBed(std::shared_ptr<const TriangleMesh> bed)
 	m_subsurfaceBeds.push_back(std::move(bed));
 }
 
-bool MeshInstance::subsurfaceExposed(const v3s &point) const
+bool MeshInstance::subsurfaceExposed(const v3s &point, SandContact *sand) const
 {
+	if (sand)
+	{
+		sand->bed = nullptr;
+		sand->shader = nullptr;
+	}
 	// Match placement against the actual triangulated upper envelope. A
 	// probe from below would miss the back of an open, one-sided sand bed.
 	for (const auto &bed : m_subsurfaceBeds)
@@ -79,10 +85,28 @@ bool MeshInstance::subsurfaceExposed(const v3s &point) const
 		Collision contact;
 		// The reference grid starts traversal at the first cell of the mesh.
 		contact.setPosition({point.x(), box.maxY(), point.z()});
-		if (bed->throwRay(down, contact) && contact.position().y() >= point.y())
+		if (!bed->throwRay(down, contact) || contact.position().y() < point.y())
+			continue;
+		if (!sand)
 			return false;
+		const auto shader = bed->shader();
+		if (!shader || !shader->ggx() || !shader->ggx()->hasSand() ||
+			shader->ggx()->subsurfaceMeanFreePath > 0)
+		{
+			// No return through the copper below a layer of loose grains.
+			sand->bed = nullptr;
+			sand->shader = nullptr;
+			return false;
+		}
+		// Among overlapping sand layers, take the one immediately above p.
+		if (!sand->bed || contact.position().y() < sand->projection.position().y())
+		{
+			sand->bed = bed.get();
+			sand->shader = shader.get();
+			sand->projection = contact;
+		}
 	}
-	return true;
+	return !sand || !sand->bed;
 }
 
 v3s MeshInstance::localVector(const v3s &v) const

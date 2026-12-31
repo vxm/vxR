@@ -22,6 +22,8 @@ class GritTests(unittest.TestCase):
                 self.assertNotIn('subsurfaceMeanFreePath', opaque)
                 self.assertIn('subsurfaceMeanFreePath = 0.0024', crystal)
                 self.assertIn('roughBoundary = 1', crystal)
+                self.assertIn('subsurfaceSandReturn = 1', crystal)
+                self.assertIn(grit.finishes(True), (grit.OUT / 'fallen-quartz.vx').read_text())
                 continue
             if 'shader = "milkyQuartz"' in opaque and 'type = "vxInstance"' in opaque:
                 bed = "venus deposits" if 'name = "grain' in opaque else "sand drifts"

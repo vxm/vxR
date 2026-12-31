@@ -1019,21 +1019,13 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 				// light loop, offsets and dome MIS all use exterior directions.
 				const scalar mask = material.hasCurvature() ?
 					solid.curvatureMask(hit, material.curvatureScale) : 0;
-				GgxBrdf boundary(material, hit.color(), hit.normal(), dir,
-								 hit.position(), &solid, mask, &outward);
-				if (!boundary.valid())
-					return false;
-				boundary.setExit();
-				const auto event = boundary.sampleExit();
-				// An opaque bed absorbs escaping paths under the contact.
-				// Keep internal reflections, including total internal reflection.
-				if (!instance || instance->subsurfaceExposed(hit.position()))
+				const Subsurface::RoughInterface layer{solid, material, hit, outward, mask};
+				return layer.interact(instance, dir, weight, [&](const GgxBrdf &boundary,
+																 const GgxBrdf::BoundarySample &event)
 				{
 					const bool escapes = !event.reflected && event.weight > 0;
 					const auto transmitted = escapes ? event.direction : v3s::zero;
 					const Ray incident(hit.position(), dir.inverted(), VisionType::kOpaque);
-					// Explicit light proposals remain valid when this particular
-					// microfacet reflects or masks the sampled continuation.
 					const auto bodyLight = weight * integrateGgx(incident, hit, shader, bounces, boundary, &transmitted);
 					sum.add(bodyLight);
 					if (paths) paths->add(LightPath::Subsurface, bodyLight);
@@ -1045,12 +1037,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 						*shadingAlbedo += Color(std::min(1.0, body.r()), std::min(1.0, body.g()),
 											   std::min(1.0, body.b()), 0) * 0.25;
 					}
-				}
-				if (!event.reflected || !(event.weight > 0))
-					return false;
-				dir = event.direction;
-				weight *= event.weight;
-				return true;
+				});
 			});
 		return sum.value();
 	}

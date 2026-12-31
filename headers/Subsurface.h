@@ -1,6 +1,7 @@
 #pragma once
 
 #include "visible.h"
+#include "MeshInstance.h"
 #include "Ggx.h"
 #include "Mis.h"
 #include "MathUtils.h"
@@ -9,11 +10,59 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace vxCore
 {
 namespace Subsurface
 {
+// Rebuild the shading frame for each view at the same quartz facet.
+struct RoughInterface
+{
+	const Visible &solid;
+	const GgxMaterial &medium;
+	const Collision &hit;
+	v3s outward;
+	scalar curvature;
+
+	GgxBrdf facing(const v3s &view) const
+	{
+		return GgxBrdf(medium, hit.color(), hit.normal(), view, hit.position(),
+					   &solid, curvature, &outward);
+	}
+
+	// Called only for a transmission into an unresolved air pore. A
+	// successful return supplies a new interior direction and throughput.
+	bool scatterFromSand(const SandContact &contact, const GgxBrdf::BoundarySample &exit,
+						 v3s &dir, Color &weight) const;
+
+	// The exterior estimator is valid at an exposed face even if this
+	// particular facet reflected or masked the sampled continuation.
+	template<class Exterior>
+	bool interact(const MeshInstance *instance, v3s &dir, Color &weight, Exterior exterior) const
+	{
+		auto boundary = facing(dir);
+		if (!boundary.valid())
+			return false;
+		boundary.setExit();
+		const auto event = boundary.sampleExit();
+		std::optional<SandContact> contact;
+		if (instance && medium.subsurfaceSandReturn && !event.reflected && event.weight > 0)
+			contact.emplace();
+		if (!instance || instance->subsurfaceExposed(hit.position(), contact ? &*contact : nullptr))
+			exterior(boundary, event);
+		else if (contact && contact->bed)
+			return scatterFromSand(*contact, event, dir, weight);
+
+		// Internal reflections, including TIR, never visit the bed.
+		if (!event.reflected || !(event.weight > 0))
+			return false;
+		dir = event.direction;
+		weight *= event.weight;
+		return true;
+	}
+};
+
 // Inverse CDF of Henyey-Greenstein, factored to avoid division by g near
 // isotropy. Reflect the cosine for backward scattering. g = <wi dot wo>
 // with both vectors pointing along the direction of travel.
@@ -97,7 +146,7 @@ inline v3s inside(const v3s &p, const v3s &outward)
 }
 
 // The callback can accumulate direct light at every boundary encounter.
-// Return true only for a continuing internal reflection.
+// Return true for an internal reflection or for re-entry at the same point.
 template<class Boundary>
 inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &medium,
 					  const Color &albedo, Color &weight, Boundary boundary)

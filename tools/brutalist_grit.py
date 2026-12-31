@@ -185,7 +185,8 @@ def finishes(translucent):
     # A single mean free path makes thin edges clearer than thick cores.
     body = (dict(subsurfaceMeanFreePath=.0024, subsurfaceAnisotropy=.35,
                  subsurfaceDensityVariation=.38, subsurfaceAbsorptionVariation=.18,
-                 subsurfaceScale=.28, subsurfaceSeed=407, roughBoundary=1, subsurfaceGuides=1)
+                 subsurfaceScale=.28, subsurfaceSeed=407, roughBoundary=1, subsurfaceGuides=1,
+                 subsurfaceSandReturn=1)
             if translucent else dict(albedoVariation=.19, albedoScale=.25))
     return gravel + node("milkyQuartz", "Shader", brdf="ggx", ior=1.54, roughness=.23,
                          multipleScattering=1, roughnessVariation=.15, roughnessScale=.34,

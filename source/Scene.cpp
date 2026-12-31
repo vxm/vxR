@@ -1311,11 +1311,14 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 			model = value.asString();
 		else if (name == "albedoMap" || name == "roughnessMap")
 			hasParameters = true;
-		else if (name == "roughBoundary" || name == "subsurfaceGuides")
+		else if (name == "roughBoundary" || name == "subsurfaceGuides" || name == "subsurfaceSandReturn")
 		{
 			if (value.valueType != ValueType::kInt || (value.asInt() != 0 && value.asInt() != 1))
 				throw std::invalid_argument(name + " must be 0 or 1");
-			(name == "roughBoundary" ? material.roughBoundary : material.subsurfaceGuides) = value.asInt() == 1;
+			const bool enabled = value.asInt() == 1;
+			if (name == "roughBoundary") material.roughBoundary = enabled;
+			else if (name == "subsurfaceGuides") material.subsurfaceGuides = enabled;
+			else material.subsurfaceSandReturn = enabled;
 			hasParameters = true;
 		}
 		else if (name == "microfracture")
@@ -1520,6 +1523,8 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 		throw std::invalid_argument(node.name() + ": sand needs a dielectric with IOR >= 1");
 	if (material.roughBoundary && !(material.subsurfaceMeanFreePath > 0))
 		throw std::invalid_argument(node.name() + ": roughBoundary requires a positive subsurfaceMeanFreePath");
+	if (material.subsurfaceSandReturn && !material.roughBoundary)
+		throw std::invalid_argument(node.name() + ": subsurfaceSandReturn requires roughBoundary");
 	if (material.subsurfaceMeanFreePath > 0 &&
 		(material.conductor || material.metallic != 0 || material.curvatureMetallic != 0 ||
 		 !std::isfinite(material.ior) || material.ior < 1))

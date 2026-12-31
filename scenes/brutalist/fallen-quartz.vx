@@ -272,6 +272,7 @@ active = "true"
     subsurfaceSeed = 407
     roughBoundary = 1
     subsurfaceGuides = 1
+    subsurfaceSandReturn = 1
     bumpStrength = 0.017
     bumpScale = 0.054
 }

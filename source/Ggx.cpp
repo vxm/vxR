@@ -632,7 +632,7 @@ scalar GgxBrdf::maskingRatio(const v3s &w, scalar cosine) const
 	return cosine * (m_nv + m_viewRoot) / (cosine * m_viewRoot + m_nv * root);
 }
 
-GgxBrdf::BoundarySample GgxBrdf::enter() const
+GgxBrdf::BoundarySample GgxBrdf::enter(EntryMode mode) const
 {
 	if (m_matched)
 		return {m_v.inverted(), 1, false};
@@ -643,13 +643,22 @@ GgxBrdf::BoundarySample GgxBrdf::enter() const
 	const scalar eta = 1 / m_ior;
 	scalar ct;
 	const scalar F = dielectricFresnel(ci, eta, ct);
+	const bool sampleReflection = mode == EntryMode::SampleFresnel;
+	if (sampleReflection && MU::getRand() < F)
+	{
+		const auto dir = (h * (2 * ci) - m_v).unit();
+		const scalar cosine = m_n.dot(dir);
+		if (!(cosine > 0 && m_surfaceN.dot(dir) > 0))
+			return {};
+		return {dir, maskingRatio(dir, cosine), true};
+	}
 	const auto dir = (h * (eta * ci - ct) - m_v * eta).unit();
 	const scalar cosine = -m_n.dot(dir);
 	if (!(cosine > 0 && m_surfaceN.dot(dir) < 0))
 		return {};
-	// Reflection is integrated separately. The radiance eta^2 factor
-	// cancels with its inverse at exit from the same closed medium.
-	return {dir, (1 - F) * maskingRatio(dir, cosine), false};
+	// Each exit/entry pair cancels the radiance eta^2 factors. With
+	// roulette, the transmission probability already accounts for 1-F.
+	return {dir, (sampleReflection ? 1 : 1 - F) * maskingRatio(dir, cosine), false};
 }
 
 GgxBrdf::BoundarySample GgxBrdf::sampleExit() const
