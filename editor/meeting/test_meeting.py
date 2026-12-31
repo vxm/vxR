@@ -117,11 +117,16 @@ class MeetingTests(unittest.TestCase):
                 validate({**reply, attr: value}, "one", "Mara", CHECK)
 
     def test_one_worker(self):
-        with one_worker():
-            with self.assertRaises(RuntimeError), one_worker():
+        # Exercise flock on a private inode. An active experiment must never block
+        # the offline test suite or have its own lock taken by a unit test.
+        lock = self.directory / "test.lock"
+        lock.touch()
+        with patch("rocket.__file__", str(lock)):
+            with one_worker():
+                with self.assertRaises(RuntimeError), one_worker():
+                    pass
+            with one_worker():
                 pass
-        with one_worker():
-            pass
 
     @patch("rocket.sys.platform", "darwin")
     @patch("rocket.subprocess.check_output")

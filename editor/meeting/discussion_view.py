@@ -60,7 +60,7 @@ button[aria-current=true]{border-color:var(--teal);background:#dcece3}
 <button id="opening">First words</button><button id="final">Final ballot</button></nav>
 <main>
 <section><h2>At the table</h2>
-<p class="note">Select a line to see who heard it. A dot marks earlier lines in the selected agent’s context.</p>
+<p class="note">The brief above is verified. Speakers can get facts wrong. Select a line to see who heard it. A dot marks earlier lines available to that speaker.</p>
 <div id="lines"></div></section>
 <section>
 <article aria-live="polite"><div id="focus"></div><details><summary>Input to this turn</summary><pre id="input"></pre></details></article>
@@ -92,7 +92,8 @@ function control(parent,t,label,cls=""){
 }
 const unstable=t=>t.diagnostic.forward!==t.diagnostic.reverse;
 const passed=t=>t.action==="pass";
-$("title").textContent=start.topic; $("brief").textContent=start.brief;
+$("title").textContent=start.topic;
+$("brief").textContent=start.brief+(start.fact_check?" · With role-specific fact checks":"");
 $("run").textContent=[speech[0].diagnostic.model, start.rounds+" rounds",
   end.peak_mib&&end.peak_mib+" MiB peak RSS", end.elapsed_ms&&(end.elapsed_ms/1000).toFixed(1)+" seconds"]
   .filter(Boolean).join(" · ");
@@ -105,6 +106,8 @@ for(const t of speech){
 }
 const majority=v=>v==="Wait"?"Tie":v;
 $("outcome").textContent="Majority "+majority(end.first_decision)+" → "+majority(end.decision)+"  ·  Outcome "+end.outcome;
+if(end.outcome==="Hold")add($("outcome"),"small",end.decision==="Wait"?
+  "No majority.":"The Garden conflicts with the noise constraint.");
 for(const name of Object.keys(start.agents)){
   const tr=add($("votes"),"tr","");add(tr,"th",name).scope="row";
   for(const phase of ["vote","self","revote"]){
@@ -150,6 +153,8 @@ function select(i){
       if(t.missed.length)add(focus,"p","Missed by "+t.missed.join(", "),"change");
     }
     add(focus,"small",d.generated_tokens+" tokens · "+d.stop+" · "+Math.round(t.elapsed_ms)+" ms");
+    if(d.stop==="limit")add(focus,"small","The token limit cut this turn short.","change");
+    if(d.copy_guard_steps?.length)add(focus,"small","Copy guard active at token "+d.copy_guard_steps.join(", "));
     const btn=controls.get(t.turn), rect=btn.getBoundingClientRect(), frame=lines.getBoundingClientRect();
     if(rect.top<frame.top||rect.bottom>frame.bottom)lines.scrollTop+=rect.top-frame.top-8;
   }else{

@@ -9,11 +9,13 @@ import time
 
 from meeting import GOAL, PEOPLE, THRESHOLD_DB, VOTES, majority, reception
 
-BRIEF = (
-    "Today's poetry reading has 60 guests. The Garden seats 80 outdoors. "
-    "Builders will be drilling in the Garden throughout the reading. "
-    "The quiet indoor Atrium is available and seats 70."
-)
+NOTES = {
+    "Mara": "Today's poetry reading has 60 guests.",
+    "Ivo": "The Garden seats 80 outdoors.",
+    "Nico": "Builders will be drilling in the Garden throughout the reading.",
+    "Bea": "The quiet indoor Atrium is available and seats 70.",
+}
+BRIEF = " ".join(NOTES.values())
 ROUNDS = 2
 # Use just the two place names. Differences in the wording of a scripted
 # vote should not favor either response.
@@ -24,9 +26,14 @@ QUESTIONS = {
     "Bea": "What would work best for your guests?",
     "Nico": "How will the reading sound to someone in the back row?",
 }
+CHECK_QUESTIONS = {
+    "Ivo": "How many spare chairs would we have in the Garden?",
+    "Bea": "What can you offer the guests in the Atrium?",
+    "Nico": "What would the audience actually hear in the Garden during the reading?",
+}
 
 
-def observation(name, phase, context, round_no):
+def observation(name, phase, context, round_no, fact_check):
     """Quotes are observations. They cannot update the verified brief or cast votes."""
     lines = [GOAL, "Confirmed facts: " + BRIEF]
     if phase == "speak":
@@ -34,11 +41,19 @@ def observation(name, phase, context, round_no):
             lines.append("Around the table:")
             lines.extend(f'{row["speaker"]} said {json.dumps(row["say"], ensure_ascii=False)}'
                          for row in context)
-        lines.append("You can say Pass if you have nothing to add.")
-        if round_no == 1:
-            lines.append(QUESTIONS[name])
+        if fact_check and context:
+            # Repeat only evidence already on everyone's sheet. No assigned stance.
+            lines.append(NOTES[name])
+            if round_no == 1 and name in CHECK_QUESTIONS:
+                lines.append(CHECK_QUESTIONS[name])
+            else:
+                lines.append("Which venue would you personally choose given this fact? Why?")
         else:
-            lines.append(f"{name}, what do you want to say to the others now?")
+            lines.append("You can say Pass if you have nothing to add.")
+            if round_no == 1:
+                lines.append(QUESTIONS[name])
+            else:
+                lines.append(f"{name}, what do you want to say to the others now?")
     else:
         if context:
             lines.append("Meeting transcript (opinions only):")
@@ -54,7 +69,7 @@ def peak_mib():
     return None
 
 
-def run_discussion(directory: Path, decide):
+def run_discussion(directory: Path, decide, *, fact_check=False):
     events = []
     heard_by = {name: [] for name in PEOPLE}
     turn = 0
@@ -71,7 +86,7 @@ def run_discussion(directory: Path, decide):
         record("start", version=3, case="discussion", policy="rocket-next",
                topic="Where should we hold the poetry reading?", brief=BRIEF, goal=GOAL,
                agents={name: dict(role=p.role, position=list(p.position)) for name, p in PEOPLE.items()},
-               rounds=ROUNDS, threshold_db=THRESHOLD_DB)
+               rounds=ROUNDS, threshold_db=THRESHOLD_DB, fact_check=fact_check)
 
         def ask(name, phase, *, round_no=0, omitted=""):
             nonlocal turn
@@ -79,7 +94,7 @@ def run_discussion(directory: Path, decide):
             request = f"discussion-{turn}-{name}"
             context = [row for row in heard_by[name] if row["speaker"] != omitted
                        and (phase != "self" or row["speaker"] == name)]
-            prompt = observation(name, phase, context, round_no)
+            prompt = observation(name, phase, context, round_no, fact_check)
             options = None if phase == "speak" else BALLOT
             fields = dict(turn=turn, request_id=request, phase=phase, speaker=name, omitted=omitted,
                           round=round_no, context_turns=[row["turn"] for row in context],

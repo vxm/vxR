@@ -143,9 +143,12 @@ Try [the four-person meeting](meeting/README.md) outside Studio. The rules run n
 ```sh
 python3 -B editor/meeting/run.py
 editor/meeting/rocket.sh
+editor/meeting/rocket.sh --discussion
 ```
 
-Open `meeting.html` in the printed directory. Jump to **Missed line**, then advance one step to see whether the chair asks for clarification. **Objection** appears when the first vote triggers a second round.
+Open `meeting.html` in the printed directory. In the first two modes, jump to **Missed line** and advance one step to see whether the chair asks for clarification. **Objection** appears when the first vote triggers a second round.
+
+The [free-form discussion](meeting/README.md#free-form-discussion) gives all four people the same facts. They write their own remarks and vote privately. Compare the final vote with a replay that removes other people's words. The experiment keeps both the transcript and the exact evidence shown to each voter.
 
 ### Place a snapshot
 

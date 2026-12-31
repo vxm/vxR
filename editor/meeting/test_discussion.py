@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from discussion import BALLOT, run_discussion
+from discussion import BALLOT, BRIEF, NOTES, observation, run_discussion
 from meeting import PEOPLE
 from replay import write_replay
 from rocket import MODEL, public_line, validate
@@ -60,6 +60,19 @@ class DiscussionTests(unittest.TestCase):
         self.assertEqual(len(turns), len({t["request_id"] for t in turns.values()}))
         self.assertEqual([e["request_id"] for e in events if e["event"] == "request"],
                          [t["request_id"] for t in turns.values()])
+
+    def test_fact_check_changes_only_discussion_after_opening(self):
+        self.assertEqual(set(NOTES), set(PEOPLE))
+        self.assertEqual(observation("Mara", "speak", [], 1, False),
+                         observation("Mara", "speak", [], 1, True))
+        context = [dict(speaker="Mara", say="What works best?")]
+        for seat in PEOPLE:
+            self.assertIn(NOTES[seat], BRIEF)
+            prompt = observation(seat, "speak", context, 2 if seat == "Mara" else 1, True)
+            self.assertEqual(prompt.splitlines()[-2], NOTES[seat])
+            for phase in ("vote", "revote", "self", "omit"):
+                self.assertEqual(observation(seat, phase, context, 0, False),
+                                 observation(seat, phase, context, 0, True))
 
     def test_sensitivity_is_measured_without_changing_the_ballots(self):
         end = self.simulate()[-1]

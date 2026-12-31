@@ -22,23 +22,67 @@ python3 -B editor/meeting/replay.py "$RULES/masked.jsonl" "$MODEL/masked.jsonl" 
 python3 -B editor/meeting/test_meeting.py
 ```
 
+## Free-form discussion
+
+Run `editor/meeting/rocket.sh --discussion` from vxR. Open `meeting.html` in the printed directory. Select **First words** to read the exchange. Click a line to see who heard it and which earlier remarks that speaker received. Select any private ballot to see its input and both option orders. All results are visible to the observer.
+
+This is a separate test of discussion after everyone has the same information. The four people read the same brief about the seats, guests and drilling. They cast private ballots, speak twice in seating order, then vote again. The chair gets an open question about the venue. The installer, host and sound engineer get questions about their work. In the second round everyone can respond to the conversation. Each turn can be a new sentence or a pass. No rule supplies an objection, forces agreement or changes anyone's vote.
+
+Run `editor/meeting/rocket.sh --discussion --fact-check` to keep the same opening and ballots while changing the discussion prompts. Once someone has spoken, each speaker gets a reminder from the shared brief. The first three responses address spare chairs, the indoor option and what the audience would hear. The second round asks for individual recommendations. The exact questions appear in the replay. This is a test of guided discussion. The moderator chooses the topics and the model supplies the replies.
+
+Speech uses the model's vocabulary. Votes are restricted to the two place names and scored in both orders. Earlier ballots never enter anyone's prompt. The room is quiet. Each person receives their own remarks and the remarks that meet the hearing threshold at their seat. Quoted speech can be wrong. It stays separate from the confirmed facts.
+
+### How to read a change of mind
+
+* **Before** uses the brief alone. **After** adds the remarks available to that person.
+* **Self only** keeps the brief and just the voter's own remarks. A change here can come from seeing one's own words again.
+* **Remove one voice** repeats a ballot without one other person's lines. It runs for voters whose final answer differed from their first or self-only vote. Other replies stay fixed, including any echoes of the omitted person.
+* A star marks a raw pick that flipped when the order of the labels changed. All seats share the same model. Treat a flip after discussion as sensitivity to a transcript. Establishing persuasion would require further controls for order, repetition, context length and wording.
+
+The observer log `discussion.jsonl` saves a request before inference and its result afterwards. It records the prompt, heard turn IDs, replies, simulated levels, timing, memory high-water marks, ballot diagnostics and decoder stop conditions. `api.jsonl` links the Rocket-Next calls by request ID. The request log excludes transport nonces and private model reasoning. Rebuild a viewer from a completed observer log without running the model again.
+
+```sh
+python3 -B editor/meeting/replay.py "$MODEL/discussion.jsonl" -o discussion.html
+python3 -B -m unittest discover -s editor/meeting -p 'test_*.py'
+editor/meeting/rocket.sh --test-decoder
+```
+
+The last command is a separate, optional CPU integration test. It checks cached attention against full-context computation with the local weights. Run it when the model worker is idle.
+
+### What changed after discussion
+
+We tested four iterations with Qwen2.5-0.5B-Instruct-4bit on CPU. The opening and facts were identical in the open discussion and both fact-check trials. The pilot used a general opening prompt and different ballot phrasing. The launcher reproduces the open discussion and the last fact-check setup. The two other rows document development trials.
+
+| Trial | What happened in the discussion | Time | Peak RSS |
+| --- | --- | ---: | ---: |
+| Pilot | The opening echoed the prompt. The other seats copied it. | 161.0 s | 497.0 MiB |
+| Open discussion | Mara called the Garden quiet. Ivo and Nico passed in the first round. | 105.3 s | 449.0 MiB |
+| General fact check | Three people replied “Your site note is correct.” | 121.8 s | 488.0 MiB |
+| Concrete fact checks | Bea mentioned the quieter Atrium but credited Ivo incorrectly. Nico predicted clear sound despite the drilling. Three remarks reached the token limit. | 170.6 s | 494.7 MiB |
+
+All initial and final votes favored the Garden. No speaker produced a clear challenge about the drilling. The outcome stayed on hold. In the last run Bea chose the Atrium when shown only her own remarks. Removing Mara, Ivo or Nico individually from the full transcript left Bea choosing the Garden each time. We ran the self-only comparison **after** the meeting, so it could not influence the final vote.
+
+Across 32 speaking turns and 51 ballot requests we matched all 83 replies to the local API log. Every ballot's two raw picks favored the first position. The aggregated scores show one response to changing the transcript, with no reliable evidence of persuasion. Repeated turns, shared weights and identical inputs mean these are correlated observations.
+
 ## What changes between rooms
 
 The only intervention is a simulated burst of trolley noise at Mara's seat during Nico's first report. Seats are fixed in metres. Speech starts at 60 dB at one metre and falls by 20 log₁₀(distance in metres). Background level rises from 37 to 59 dB for the affected earshot. A listener receives the sentence if speech exceeds noise by at least 6 dB. At 2.6 m Mara gets +14.7 dB in the quiet case and −7.3 dB in the masked case. She sees Nico speaking in both cases. These are illustrative thresholds and a scripted visual cue. No audio recording, room acoustics or rendered camera image enters the test.
 
 Mara chooses whether to request one repeat. Each person then privately picks a venue. A tie or a Garden majority triggers an objection from Nico and a counterproposal from Bea, followed by one more ballot. A majority for the quiet Atrium passes. A tie or a majority for the noisy Garden stays on hold. This validity check belongs to the scenario. No real booking occurs.
 
-Reports, objections and the wording of all choices are scripted. The model controls the request for clarification and the individual ballots. The rules baseline asks again if the sound report is missing and switches to the Atrium when it is known. The four seats share one set of model weights and receive separate observations. There is no training, free-form dialogue or persistent personality in this trial.
+In the original paired test, reports, objections and the wording of all choices are scripted. The model controls the request for clarification and the individual ballots. The rules baseline asks again if the sound report is missing and switches to the Atrium when it is known. The four seats share one set of model weights and receive separate observations. There is no training or persistent personality.
 
 ## Local Rocket-Next setup
 
 The launcher expects the sibling checkout `../rocket-next` (tested at `e5eec30`), the Python runtime bundled with `/Applications/oMLX.app` and [the Qwen2.5-0.5B-Instruct-4bit folder](../README.md#opposing-traffic-and-local-planning) in `editor/build/omlx-models/`. Set `ROCKET_NEXT_ROOT` to change the checkout. The launcher does not download weights, start the normal flight service or connect to an existing Ollama server.
 
-The worker loads Rocket-Next's FastAPI application through its ASGI interface. It checks `/health` and `/agents` before sending one `POST /next` per decision. Four generated seats have empty telemetry watch lists. The read-only `mission_review` route requires `think=true`. The local backend scores two allowed responses without generating hidden reasoning. A reply must match the seat, request, model, action and spoken line and contain no command or recommendation. A failure stops the run.
+The worker loads Rocket-Next's FastAPI application through its ASGI interface. It checks `/health` and `/agents` before sending one `POST /next` per decision or speaking turn. Four generated seats have empty telemetry watch lists. The read-only `mission_review` route requires `think=true`. The local backend produces only public speech or a ballot. A reply must match the seat, request, model, action and spoken line and contain no command or recommendation. A failure stops the run.
 
-A private, short-lived Ollama-compatible adapter listens on an ephemeral loopback port. It accepts only the pending prompt and translates the review format into a two-response ranking. NumPy reads the local Q4 weights one projection at a time and computes the language model on CPU. Each answer is scored in both letter positions. The winner has the higher sum of logits across the two orders. An order reversal flags sensitivity even if the aggregate appears decisive.
+A private, short-lived Ollama-compatible adapter listens on an ephemeral loopback port. It accepts only the pending prompt and translates the review format into a request for speech or a two-response ranking. NumPy reads the local Q4 weights one projection at a time and computes the language model on CPU. Both ballot options are scored in both letter positions. The winner has the higher sum of logits across the two orders. An order reversal flags sensitivity even if the aggregate appears decisive.
 
-The launcher lowers process priority, requests single-threaded numerical libraries and allows one meeting worker per checkout. Context is limited to 768 tokens per pass. The macOS worker checks for normal system memory pressure and stops if peak process RSS exceeds 640 MiB at a decision boundary. Allocation can exceed that threshold during a pass. The worker exits after the pair. Studio, OpenGL, the renderer and its binary64 pixel pipeline have no dependency on this experiment.
+The launcher lowers process priority, requests single-threaded numerical libraries and allows one meeting worker per checkout. Context is limited to 768 tokens per pass. The macOS worker checks for normal system memory pressure and stops if peak process RSS exceeds 640 MiB at a decision boundary. Allocation can exceed that threshold during a pass. The worker exits after each experiment. Studio, OpenGL, the renderer and its binary64 pixel pipeline have no dependency on this experiment.
+
+For a discussion turn the adapter generates tokens greedily until the end of a sentence, a line break, a stop token or the 36-token limit. It checks memory before every token, keeps a key and value cache for that line alone and scores the vocabulary in blocks of 4,096 rows. A six-token copy guard blocks exact continuations from the input or the current reply. The log records where it applied. This guard can also affect legitimate quotations.
 
 ## Evidence and first result
 
