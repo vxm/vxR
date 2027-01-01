@@ -1,6 +1,7 @@
 #pragma once
 #import "InteractionTrace.h"
 #include "InteractionStage.h"
+#include "MeetingTimeline.h"
 
 namespace studio {
 
@@ -11,9 +12,10 @@ struct InteractionSettings {
     int noiseDb=0; // Raise the noise floor for every listener, including the masked turn.
     bool onRequest=true;
     bool trolley=true;
+    MeetingTiming timing{};
     bool operator==(const InteractionSettings &b) const {
         return dividerCm==b.dividerCm && noiseDb==b.noiseDb &&
-               onRequest==b.onRequest && trolley==b.trolley;
+               onRequest==b.onRequest && trolley==b.trolley && timing==b.timing;
     }
 };
 }

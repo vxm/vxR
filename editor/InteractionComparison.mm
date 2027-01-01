@@ -60,86 +60,140 @@ Paths measure(InteractionStage stage) {
     return paths;
 }
 
+using Clock=SimulationClock;
 constexpr double trolleyDb=59.-37.; // Noise floors in meeting.py, reception().
+
 NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,const Paths &paths,
                        bool applySound,bool applySight) {
-    auto events=[NSMutableArray array];
+    auto turns=[NSMutableArray array], history=[NSMutableArray array];
     auto states=[NSMutableDictionary dictionary];
     for (NSString *name in trace.names)
         states[name]=beliefs(trace.start,trace.start[@"states"][name][@"sources"]);
     const double threshold=[trace.start[@"hearing_threshold_db"] doubleValue];
     NSDictionary *mask=trace.start[@"masked"], *relay=trace.start[@"relay"];
     NSString *chair=mask[@"listener"], *helper=relay[@"speaker"];
-    bool noticedMiss=false, requested=false, received=false, relayed=false;
-    for (NSDictionary *row in trace.turns) {
-        NSString *speaker=row[@"speaker"];
-        NSUInteger from=[trace.names indexOfObject:speaker];
-        const int turn=[row[@"turn"] intValue];
-        const bool report=turn==[mask[@"turn"] intValue];
-        const bool request=turn==[mask[@"turn"] intValue]+1 && [speaker isEqual:chair];
-        const bool response=turn==[relay[@"turn"] intValue];
-        NSString *action=@"speech";
-        if (request) {
-            // Ask only about a missed turn. The listener has no knowledge
-            // of its contents, or even whether there was an attachment.
-            requested=settings.onRequest && noticedMiss;
-            action=requested?@"askToRepeat":@"noRequest";
-        }
-        NSArray *cards=row[@"cards"];
-        if (response) {
-            bool hasSource=[states[helper][@"sources"] containsObject:relay[@"source"]];
-            relayed=hasSource && (!settings.onRequest || received);
-            cards=relayed?@[relay[@"source"]]:@[];
-            action=relayed?@"relay":!hasSource?@"noSource":requested?@"requestMissed":@"notRequested";
-        }
-        auto listeners=[NSMutableDictionary dictionary];
-        for (NSUInteger j=0;j<trace.names.count;++j) {
-            if (j==from) continue;
+    const int report=[mask[@"turn"] intValue]-1, request=report+1, response=[relay[@"turn"] intValue]-1;
+    MeetingSignals signals{};
+    for (int i=0;i<8;++i) {
+        NSDictionary *row=trace.turns[i];
+        for (int j=0;j<4;++j) if (j!=i%4) {
             NSString *name=trace.names[j];
-            const auto &path=paths[from][j];
-            const auto &sound=path.sound;
-            const bool masked=report && [name isEqual:chair];
-            const double open=[row[@"levels"][name] doubleValue]-settings.noiseDb+
-                (masked && !settings.trolley?trolleyDb:0.);
-            const double loss=applySound?sound.lossDb:0.;
-            const double snr=open-loss;
-            const bool heard=snr>=threshold;
-            const int visible=applySight?path.visible:path.samples;
-            // The face is a cue that someone spoke, never the payload.
-            const bool seen=visible*2>=path.samples;
-            if (masked) {
-                noticedMiss=!heard && seen;
-                action=heard?@"heardReport":seen?@"noticedMiss":@"unnoticed";
+            const auto &sound=paths[i%4][j].sound;
+            const bool unmask=i==report && [name isEqual:chair] && !settings.trolley;
+            double open=[row[@"levels"][name] doubleValue]-settings.noiseDb+(unmask?trolleyDb:0.);
+            signals[i][j]={open-(applySound?sound.lossDb:0.),
+                           (sound.distance+(applySound?sound.detour:0.))/soundSpeed};
+        }
+    }
+    const auto timeline=scheduleMeeting(settings.timing,signals,threshold);
+    // These buffers hold speech in flight. A participant only changes
+    // state on their own perception event, never at the time of emission.
+    struct Pending {
+        NSString *action=@"speech";
+        NSArray *cards=@[];
+        NSMutableDictionary *listeners=[NSMutableDictionary dictionary];
+    };
+    Pending pending[8];
+    bool noticedMiss=false, requested=false, received=false, relayed=false;
+    for (const auto &e:timeline.events) {
+        const int i=e.turn;
+        auto &turn=pending[i];
+        const auto &w=timeline.windows[i];
+        NSDictionary *row=trace.turns[i];
+        NSString *speaker=row[@"speaker"], *name=trace.names[e.seat];
+        NSString *kind=nil;
+        switch (e.kind) {
+        case MeetingEvent::begin: {
+            kind=w.spoken()?@"speechStart":@"floorLost";
+            if (!w.spoken()) {
+                turn.action=@"floorLost";
+                break;
             }
-            if (request && [name isEqual:helper]) received=requested && heard;
-
-            // No recorded downstream states, guesses from dialogue, or
-            // historical ballots enter this branch. A relay needs custody.
+            turn.cards=row[@"cards"];
+            if (i==request) {
+                requested=settings.onRequest && noticedMiss;
+                turn.action=requested?@"askToRepeat":@"noRequest";
+            }
+            if (i==response) {
+                bool hasSource=[states[helper][@"sources"] containsObject:relay[@"source"]];
+                relayed=hasSource && (!settings.onRequest || received);
+                turn.cards=relayed?@[relay[@"source"]]:@[];
+                turn.action=relayed?@"relay":!hasSource?@"noSource":requested?@"requestMissed":@"notRequested";
+            }
+            for (NSString *key in turn.cards) if (![states[speaker][@"sources"] containsObject:key])
+                throw std::invalid_argument("Speaker lacks the proposed evidence.");
+            break;
+        }
+        case MeetingEvent::stop: kind=@"speechEnd"; break;
+        case MeetingEvent::arrive: kind=@"arrival"; break;
+        case MeetingEvent::perceive: {
+            kind=@"perception";
+            const auto &r=w.listeners[e.seat];
+            const auto &path=paths[i%4][e.seat];
+            const int visible=applySight?path.visible:path.samples;
+            const bool seen=visible*2>=path.samples;
+            if (i==report && [name isEqual:chair]) {
+                noticedMiss=!r.heard && seen;
+                turn.action=r.heard?@"heardReport":seen?@"noticedMiss":@"unnoticed";
+            }
+            if (i==request && [name isEqual:helper]) received=requested && r.heard;
             NSString *status=@"none";
-            for (NSString *key in cards) {
-                if (![states[speaker][@"sources"] containsObject:key])
-                    throw std::invalid_argument("Speaker lacks the proposed evidence.");
+            for (NSString *key in turn.cards) {
                 NSArray *known=states[name][@"sources"];
-                if (!heard) status=@"missed";
+                if (!r.heard) status=@"missed";
                 else if ([known containsObject:key]) status=@"duplicate";
                 else {
                     states[name]=beliefs(trace.start,[known arrayByAddingObject:key]);
                     status=@"added";
                 }
             }
-            const bool blocked=applySound && sound.blocked;
-            listeners[name]=@{@"openSnrDb":@(open),@"snrDb":@(snr),@"lossDb":@(loss),@"heard":@(heard),
-                @"distanceM":@(sound.distance),@"detourM":@(blocked?sound.detour:0.),
-                @"pathTimeMs":@(1000*(sound.distance+(blocked?sound.detour:0.))/soundSpeed),
-                @"path":blocked?(sound.overTop?@"top":@"side"):@"direct",
-                @"visible":@(visible),@"samples":@(path.samples),@"seen":@(seen),@"evidence":status};
+            turn.listeners[name]=status;
+            break;
         }
-        [events addObject:@{@"turn":row[@"turn"],@"speaker":speaker,@"listeners":[listeners copy],
-            @"action":action,@"cards":cards,@"states":[states copy]}];
+        case MeetingEvent::finish: {
+            kind=@"snapshot";
+            auto listeners=[NSMutableDictionary dictionary];
+            for (int j=0;j<4;++j) if (j!=i%4) {
+                const auto &r=w.listeners[j];
+                const auto &path=paths[i%4][j];
+                const auto &sound=path.sound;
+                const auto &signal=signals[i][j];
+                const bool blocked=applySound && sound.blocked;
+                const double loss=applySound?sound.lossDb:0.;
+                const int visible=applySight?path.visible:path.samples;
+                NSString *listener=trace.names[j];
+                listeners[listener]=@{@"openSnrDb":@(signal.snrDb+loss),@"snrDb":@(signal.snrDb),
+                    @"lossDb":@(loss),@"heard":@(r.heard),@"distanceM":@(sound.distance),
+                    @"detourM":@(blocked?sound.detour:0.),@"pathTimeMs":@(1000*signal.travelSeconds),
+                    @"path":blocked?(sound.overTop?@"top":@"side"):@"direct",
+                    @"visible":@(visible),@"samples":@(path.samples),@"seen":@(w.spoken() && visible*2>=path.samples),
+                    @"evidence":turn.listeners[listener] ?: @"none",
+                    @"arrival":w.spoken()?@(r.first):NSNull.null,@"lastSound":w.spoken()?@(r.last):NSNull.null,
+                    @"perception":w.spoken()?@(Clock::ceilTick(r.last)):NSNull.null,
+                    @"overlapTurn":r.other<0?NSNull.null:@(r.other+1),
+                    @"overlap":@(r.overlap),@"clear":@(r.clear),
+                    @"reception":!w.spoken()?@"silent":r.heard?@"heard":
+                         signal.snrDb<threshold?@"lowSignal":@"interrupted"};
+            }
+            if (i!=int(turns.count)) throw std::logic_error("Out-of-order speech snapshot.");
+            [turns addObject:@{@"turn":row[@"turn"],@"speaker":speaker,@"listeners":[listeners copy],
+                @"action":turn.action,@"cards":turn.cards,@"states":[states copy],
+                @"spoken":@(w.spoken()),@"start":@(w.start),@"end":@(w.end),@"ready":@(w.ready),
+                @"deadline":w.deadline?@(w.deadline):NSNull.null,@"snapshot":@(e.time)}];
+            break;
+        }
+        }
+        NSMutableDictionary *entry=[@{@"timeUnits":@(e.time),@"tick":@(Clock::tick(e.time)),@"event":kind,
+                      @"turn":@(i+1),@"seat":name} mutableCopy];
+        if (e.kind==MeetingEvent::perceive) {
+            entry[@"evidence"]=turn.listeners[name];
+            entry[@"choice"]=states[name][@"recommendation"];
+        }
+        [history addObject:[entry copy]];
     }
-    return @{@"applySound":@(applySound),@"applySight":@(applySight),@"turns":[events copy],
-             @"noticedMiss":@(noticedMiss),@"requested":@(requested),@"requestReceived":@(received),
-             @"relayed":@(relayed)};
+    return @{@"applySound":@(applySound),@"applySight":@(applySight),@"turns":[turns copy],
+             @"events":[history copy],@"noticedMiss":@(noticedMiss),@"requested":@(requested),
+             @"requestReceived":@(received),@"relayed":@(relayed)};
 }
 } // namespace
 
@@ -166,13 +220,24 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
                     @"soundOnly":simulate(trace,s,paths,true,false),
                     @"sightOnly":simulate(trace,s,paths,false,true),
                     @"both":simulate(trace,s,paths,true,true)};
+    // Hold room, masking and relay policy fixed for a separate timing control.
+    InteractionSettings control=s;
+    control.timing={};
+    NSDictionary *baseline=control==s?branches[@"both"]:simulate(trace,control,paths,true,true);
     auto schedule=[NSMutableArray array];
     for (NSDictionary *row in trace.turns)
         [schedule addObject:@{@"turn":row[@"turn"],@"speaker":row[@"speaker"],@"levels":row[@"levels"],
                               @"scheduledCards":row[@"cards"]}];
-    _report=@{@"format":@"vxRStudio.InteractionComparison.1",@"recording":trace.path,
-              @"clock":@"turns",@"initial":trace.start,@"schedule":[schedule copy],@"branches":branches,
+    _report=@{@"format":@"vxRStudio.InteractionComparison.2",@"recording":trace.path,
+              @"clock":@{@"hz":@(simulationHz),@"unitsPerSecond":@(Clock::perSecond),
+                  @"syntheticTiming":@YES,@"minimumClearFraction":@0.8},
+              @"initial":trace.start,@"schedule":[schedule copy],@"branches":branches,
+              @"timingControl":@{@"maraMs":@(control.timing.maraMs),@"beaMs":@(control.timing.beaMs),
+                  @"ivoEarlyMs":@(control.timing.ivoEarlyMs),@"nicoEarlyMs":@(control.timing.nicoEarlyMs),
+                  @"both":baseline},
               @"settings":@{@"dividerCm":@(s.dividerCm),@"noiseDb":@(s.noiseDb),
+                  @"maraMs":@(s.timing.maraMs),@"beaMs":@(s.timing.beaMs),
+                  @"ivoEarlyMs":@(s.timing.ivoEarlyMs),@"nicoEarlyMs":@(s.timing.nicoEarlyMs),
                   @"onRequest":@(s.onRequest),@"trolley":@(s.trolley),@"trolleyDb":@(trolleyDb),
                   @"headCueFraction":@0.5,@"mouthM":@(stageMouthY),@"eyeM":@(stageEyeY),
                   @"headRadiusM":@(stageHeadRadius),@"dividerWidthM":@(stageScreenHalfWidth*2),

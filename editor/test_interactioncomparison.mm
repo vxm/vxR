@@ -63,7 +63,45 @@ static void checkRecording(NSString *path) {
     CHECK(![[quiet turnAt:3 branch:@"both"][@"listeners"][@"Mara"][@"heard"] boolValue]);
     NSDictionary *sound=[quiet turnAt:3 branch:@"both"][@"listeners"][@"Mara"];
     CHECK(std::abs([sound[@"pathTimeMs"] doubleValue]-7.9433)<.0001);
-    CHECK([quiet.report[@"clock"] isEqual:@"turns"]);
+    CHECK([quiet.report[@"clock"][@"hz"] intValue]==simulationHz);
+    auto timed=[&](MeetingTiming timing,bool ask=true) {
+        return [[InteractionComparison alloc] initWithTrace:trace settings:InteractionSettings{142,0,ask,true,timing}];
+    };
+    auto normal=timed({}), slower=timed({600}), early=timed({250,250,500}), together=timed({600,250,500});
+    for (InteractionComparison *run in @[normal,slower,early])
+        CHECK([final(run,@"both",@"Mara") isEqual:@"Atrium"]);
+    CHECK([final(together,@"both",@"Mara") isEqual:@"Garden"]);
+    CHECK([together.report[@"timingControl"][@"both"] isEqual:normal.report[@"branches"][@"both"]]);
+    NSDictionary *missed=[together turnAt:4 branch:@"both"][@"listeners"][@"Bea"];
+    CHECK([missed[@"reception"] isEqual:@"interrupted"] && [missed[@"overlapTurn"] intValue]==6);
+    CHECK(std::abs([missed[@"overlap"] doubleValue]/SimulationClock::perMs-306.8797)<.001);
+    CHECK([[together turnAt:6 branch:@"both"][@"action"] isEqual:@"requestMissed"]);
+    CHECK([final(timed({600,250,500},false),@"both",@"Mara") isEqual:@"Atrium"]);
+    auto late=timed({2250});
+    CHECK([[late turnAt:4 branch:@"both"][@"action"] isEqual:@"floorLost"]);
+    CHECK(![late.report[@"branches"][@"both"][@"requested"] boolValue]);
+    auto interrupt=timed({250,250,0,1000});
+    CHECK([interrupt.report[@"branches"][@"both"][@"relayed"] boolValue]);
+    CHECK([[interrupt turnAt:6 branch:@"both"][@"listeners"][@"Mara"][@"reception"] isEqual:@"interrupted"]);
+    CHECK([final(interrupt,@"both",@"Mara") isEqual:@"Garden"]);
+    CHECK([final(timed({250,250,0,1000},false),@"both",@"Mara") isEqual:@"Garden"]);
+    CHECK([final(timed({0,0}),@"both",@"Mara") isEqual:@"Atrium"]);
+    CHECK([timed({600,250,500}).report isEqual:together.report]);
+    for (InteractionComparison *run in @[normal,together,late,interrupt,timed({3000,3000,1000,1000})]) {
+        long long last=-1;
+        NSDictionary *leg=run.report[@"branches"][@"both"];
+        for (NSDictionary *e in leg[@"events"]) {
+            long long at=[e[@"timeUnits"] longLongValue];
+            CHECK(at>=last && SimulationClock::tick(at)==[e[@"tick"] intValue]);
+            last=at;
+            if ([e[@"event"] isEqual:@"perception"]) {
+                NSDictionary *t=leg[@"turns"][[e[@"turn"] intValue]-1];
+                NSDictionary *p=t[@"listeners"][e[@"seat"]];
+                CHECK(at==SimulationClock::ceilTick([p[@"lastSound"] longLongValue]));
+                CHECK(at<=[t[@"snapshot"] longLongValue]);
+            }
+        }
+    }
     CHECK(![quiet.report[@"branches"][@"open"][@"requested"] boolValue]);
     CHECK([quiet.report[@"branches"][@"soundOnly"][@"requested"] boolValue]);
 
