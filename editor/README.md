@@ -188,7 +188,7 @@ For each seat, intersect the half-open speech intervals after propagation. Durin
 
 [SimulationClock.h](SimulationClock.h) defines 120 ticks/s for meetings, crowds and particles, with 3,000,000 integer time units/s. Acoustic arrivals round up to a sub-tick unit. Perceptions commit on the first tick at or after the last sound. Reactions round up to a tick after this delay. The logs distinguish simulation time from host time. `sampleAtTick:branch:` returns just the active speakers and private records at that tick, including after a rewind. The three labs share time coordinates and run independently.
 
-Each new setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the comparison. The version 4 log holds the inputs, controls, four ordered event streams, listener intervals, evidence and rule decisions. Times and durations use the shared integer units unless explicitly labelled in ticks or milliseconds. **Log** shows the selected moment. Scene exports and previews include `interaction.json` and `comparison.json`. A stage shows the middle of simultaneous speech where available, otherwise the middle of the speech or the lost slot's deadline. `atStageTick` records knowledge at that instant separately from the turn result.
+Each new setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the comparison. The version 5 log holds the inputs, controls, four ordered event streams, listener intervals, evidence and rule decisions. Times and durations use the shared integer units unless explicitly labelled in ticks or milliseconds. **Log** shows the selected moment. Scene exports and previews include `interaction.json` and `comparison.json`. A stage shows the middle of simultaneous speech where available, otherwise the middle of the speech or the lost slot's deadline. `atStageTick` records knowledge at that instant separately from the turn result.
 
 Run the identical experiment headlessly on macOS from the repository root. Pass a saved `beliefs.jsonl` as a positional argument to replace the bundled example.
 
@@ -274,7 +274,37 @@ editor/build/interaction_compare --divider-cm 142 --mara-ms 600 --ivo-early-ms 5
 
 The study crosses five lengths for each of the two turns and three performances per pair. The 75 cases share the room, timings and initial evidence. Each case runs all three policies with a matched seed. The CLI writes 225 comparison logs, `length.csv` and `length-summary.csv`. The CSVs cover both channels together. Time saved measures the last speech end against the matched always-yield run. A false early start means the current speaker was still active more than 200 ms later. An interrupted reception counts a listener who lost a line to overlap. These measures differ because the listener may still have heard enough to understand.
 
-Version 4 comparison logs store the `speechSeed`, durations, `yieldControl` for these policies and each floor decision's `endingChecks`. The event stream links the forecast to its simulation time. Each check records inputs, score and action separately from the later `endedWithinHorizon` evaluation.
+Comparison logs store the `speechSeed`, durations, `yieldControl` for these policies and each floor decision's `endingChecks`. The event stream links the forecast to its simulation time. Each check records inputs, score and action separately from the later `endedWithinHorizon` evaluation.
+
+#### Recognizing an interruption and giving the floor back
+
+In **Interaction Lab**, load the bundled example or the original private-belief meeting. Choose **Replay missed notice…** and select a performance. This sets **Give floor back**, restores the original timing, lengths, room and seed, and starts Ivo and Nico with neutral intentions. The **Agents** panel compares the result with **Predict endings**. Change just the interrupter’s private goal to see how long they keep talking after recognizing the same interruption.
+
+Ivo can interrupt Mara's question. Nico can interrupt Bea's reply. After an anticipated start, the [continuation classifier](RepairTraining.md) checks the preceding voice at 100 ms and every 50 ms thereafter. It looks for renewed speech and mouth movement. During the agent's own speech, the voice cue needs at least 12 dB of signal over background noise. This higher detection threshold is a proxy for self-masking. The agent can detect activity without understanding the words.
+
+**What is private?** Ivo and Nico each have a configurable priority. Neither sees the other's setting. The model receives local observations only. A score of at least 0.50 signals that the other voice may continue. The private priority sets how long this signal must stay strong before acting.
+
+| Private goal | Additional confirmation | Effect |
+|---|---:|---|
+| Protect turn | 0 ms | Stop on the first strong indication. |
+| Neutral | 50 ms | Wait one more check. |
+| Press ahead | 500 ms | Keep speaking unless evidence persists for half a second. |
+
+These priorities are assigned by the experimenter. They do not change the words, source confidence, repeat policy or venue preferences. The log reveals both priorities for analysis. Neither the sampled state nor the eye-level snapshot exposes them. A listener could observe the behaviour, but this experiment does not infer another agent's motives.
+
+When an agent stops, the interrupted speaker keeps talking. The agent waits for local silence plus a quiet tick, then finishes the remaining speech. The first overlap still counts at every listener. The pause adds time to the meeting and shifts later slots. Each listener's clarity denominator counts speech only. The same 80% comprehension requirement and source ownership rules still apply.
+
+~~~sh
+cmake --build editor/build -j 2 --target interaction_compare train_repair
+editor/build/train_repair --verify
+python3 -B editor/replay_repairs.py --example --intent-study
+python3 -B editor/replay_repairs.py --all --intent-study
+python3 -B editor/replay_repairs.py --fresh
+~~~
+
+The first replay uses the four bundled settings. The second checks all 300 original controls against the local validation archive, including speech times, evidence, listener overlap and outcomes. Pass `--archive DIRECTORY` to locate its `paired.csv` and JSON logs. The archive is local and needs the referenced recording. The final run uses 300 separate seeds with the bundled example. Each command writes `replay.csv`, `summary.csv` and a full JSON log per trial in a new directory. Use `--out NEW_DIRECTORY` to choose it.
+
+For a single trial use `interaction_compare --policy repair` with `--ivo-intent` and `--nico-intent`. Each takes `neutral`, `protect` or `press`. In version 5 logs, `anticipationControl` holds the matched result without giving back the floor. Each `repairs` entry records cue checks, scores, detection, action and timing. `floorReturned`, `speechResumed`, `gapArrival` and `resumeArrival` locate the interruption and its propagation. `spokenUnits` excludes the pause.
 
 ### Place a snapshot
 

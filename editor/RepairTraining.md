@@ -27,6 +27,23 @@ After a pilot starting at seed 2,500,000,000, we fixed the detection threshold a
 
 These counts measure recognition under the synthetic speaker model. They do not establish real speech accuracy or count handbacks, recovered messages or changes in belief. A replay can still lose evidence if the agent detects the interruption too late, waits too long or never gets a usable cue.
 
+## Replay of the four missed notices
+
+The [replay driver](replay_repairs.py) checked all 300 previous anticipation controls against the original archived logs. The same forecast starts the interruption in each pair. Only the subsequent reaction changes. The table shows the overlap at the listener who missed the critical line with and without a neutral handback.
+
+| Seed | Interruption | Affected listener | Original overlap | After repair | Added time |
+|---|---|---|---:|---:|---:|
+| 98500064 | Ivo over Mara | Bea | 656.88 ms | 150 ms | 525 ms |
+| 99500042 | Nico over Bea | Mara | 1105.72 ms | 200 ms | 925 ms |
+| 99500073 | Ivo over Mara | Bea | 506.88 ms | 150 ms | 375 ms |
+| 100500057 | Nico over Bea | Mara | 755.72 ms | 200 ms | 575 ms |
+
+Mara received the notice and her rule recommendation changed from Garden to Atrium in each of the four cases. The 296 earlier deliveries survived. The four pauses cost 600 ms per recovery on average, or 8 ms per meeting over all 300. A second block of 300 synthetic performances, seeds 161000000 through 161000299, improved from 298 to 300 deliveries. Neutral repair saved an average of 118 ms and 119 ms respectively compared with always yielding.
+
+**Private-intention comparison.** With only the interrupter's goal changed, detection occurred at 100 ms for Ivo and 150 ms for Nico in all three conditions. Protecting the speaker restored all four notices with a mean pause of 650 ms. Neutral restored all four with a mean pause of 600 ms. Pressing ahead restored none. Ivo kept talking in both cases. Nico stopped after 650 ms in both cases, by which point more than 20% of the 3000 ms relay had already been masked. A late handback cannot retroactively restore lost speech.
+
+The experimenter assigns each priority. The test measures information delivery in one synthetic room and meeting. Archived dialogue and model ballots remain fixed. See [Interaction Lab](README.md#recognizing-an-interruption-and-giving-the-floor-back) for commands and log fields.
+
 ## Reproduce
 
 Run from the repository root after configuring the Studio build. Each log needs a new path.

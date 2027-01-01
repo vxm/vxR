@@ -190,6 +190,36 @@ static void checkRecording(NSString *path) {
     CHECK([mistaken.report[@"yieldControl"][@"requestReceived"] boolValue]);
     CHECK(![leg(mistaken)[@"requestReceived"] boolValue]);
     CHECK([final(mistaken,@"both",@"Mara") isEqual:@"Garden"]);
+    // Only the interrupter sees the private intention. Keep all inputs at
+    // entry and recognition identical, and check actual pause boundaries.
+    auto returning=[&](FloorIntent ivo,FloorIntent nico) {
+        InteractionSettings s{142,0,true,true,collision,Mode::repair,{2100,3000,99500073},{ivo,nico}};
+        return [[InteractionComparison alloc] initWithTrace:trace settings:s];
+    };
+    using Goal=FloorIntent;
+    auto back=returning(Goal::neutral,Goal::neutral);
+    auto quick=returning(Goal::protect,Goal::neutral);
+    auto press=returning(Goal::press,Goal::neutral);
+    CHECK([back.report[@"anticipationControl"] isEqual:leg(mistaken)]);
+    CHECK([leg(back)[@"repairs"][0][@"detectedAt"] isEqual:leg(press)[@"repairs"][0][@"detectedAt"]]);
+    CHECK([leg(quick)[@"repairs"][0][@"detectedAt"] isEqual:leg(back)[@"repairs"][0][@"detectedAt"]]);
+    CHECK([leg(back)[@"repairs"][0][@"checks"][0][@"score"] isEqual:leg(press)[@"repairs"][0][@"checks"][0][@"score"]]);
+    CHECK([leg(back)[@"repairs"][0][@"returned"] boolValue] && ![leg(press)[@"repairs"][0][@"returned"] boolValue]);
+    CHECK([final(back,@"both",@"Mara") isEqual:@"Atrium"] && [final(press,@"both",@"Mara") isEqual:@"Garden"]);
+    NSDictionary *handoff=leg(back)[@"turns"][5];
+    int stopped=SimulationClock::tick([handoff[@"pauseStart"] longLongValue]);
+    int resumed=SimulationClock::tick([handoff[@"resume"] longLongValue]);
+    auto speaking=[&](int tick) -> NSArray * { return [back sampleAtTick:tick branch:@"both"][@"speakers"]; };
+    CHECK([speaking(stopped-1) count]==2 && [speaking(stopped) isEqual:@[@"Mara"]]);
+    CHECK([speaking(resumed) isEqual:@[@"Ivo"]] && ![speaking(resumed-1) containsObject:@"Ivo"]);
+    CHECK(![back sampleAtTick:stopped branch:@"both"][@"intentions"]);
+    CHECK([leg(back)[@"turns"][4][@"listeners"][@"Bea"][@"overlap"] longLongValue]==SimulationClock::milliseconds(150));
+    CHECK([leg(back)[@"turns"][4][@"listeners"][@"Bea"][@"heard"] boolValue]);
+    CHECK([leg(back)[@"turns"][7][@"states"] isEqual:[back sampleAtTick:25*simulationHz branch:@"both"][@"states"]]);
+    // Changing only Nico's future priority cannot affect Ivo or earlier turns.
+    auto other=returning(Goal::neutral,Goal::press);
+    for (int i=0;i<6;++i) CHECK([leg(back)[@"turns"][i] isEqual:leg(other)[@"turns"][i]]);
+    CHECK([leg(back)[@"repairs"][0] isEqual:leg(other)[@"repairs"][0]]);
     auto after=varying(Mode::anticipate,longLines,{2250,3000});
     CHECK(![leg(after)[@"requested"] boolValue] && ![leg(after)[@"waited"] longLongValue]);
     for (InteractionComparison *run in @[normal,together,late,interrupt,learned,brief,

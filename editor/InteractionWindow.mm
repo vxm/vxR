@@ -9,6 +9,15 @@ using namespace studio;
 
 namespace {
 constexpr unsigned white=0xeaf1fa, grey=0xa6b7c8, teal=0x78e2c6, orange=0xffb16e;
+// Four performances where the original anticipation policy lost the notice.
+// Use the loaded recording, with the same timing, lengths and synthetic seed.
+struct MissedNotice { MeetingTiming timing; SpeechLengths speech; bool request; };
+constexpr MissedNotice misses[]={
+    {{1250,1250,500,900},{2100,1600,98500064},true},
+    {{600,250,500,1000},{1200,3000,99500042},false},
+    {{600,250,500,1000},{2100,3000,99500073},true},
+    {{1250,1250,500,900},{1550,3000,100500057},false}
+};
 NSColor *ink(unsigned color,double alpha=1) {
     return [NSColor colorWithSRGBRed:(color>>16)/255.0 green:((color>>8)&255)/255.0
                                blue:(color&255)/255.0 alpha:alpha];
@@ -112,6 +121,8 @@ struct Plan {
     InteractionMap *_map;
     NSPopUpButton *_logs,*_listener,*_noise,*_strategy;
     NSPopUpButton *_mara,*_bea,*_ivo,*_nico,*_requestLength,*_relayLength;
+    NSPopUpButton *_ivoIntent,*_nicoIntent;
+    int _speechSeed;
     NSSegmentedControl *_timeline,*_inspector,*_camera,*_policy;
     NSButton *_divider,*_preview,*_edit,*_trolley,*_copyLog;
     NSSlider *_height;
@@ -206,9 +217,9 @@ struct Plan {
     _strategy=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [_strategy addItemsWithTitles:@[@"Original rules",@"Learned yielding",@"Learned requests",
                                     @"Both learned",@"Always respond",@"Always yield",
-                                    @"Elapsed only",@"Predict endings"]];
+                                    @"Elapsed only",@"Predict endings",@"Give floor back"]];
     _strategy.target=self; _strategy.action=@selector(strategyChanged:);
-    _strategy.toolTip=@"Compare the two ending predictors with Always yield. All three use learned requests and run offline.";
+    _strategy.toolTip=@"Give floor back checks for continuing speech after an early start. Agents compares it with Predict endings.";
     add(_strategy,357,559,231,30,bottom);
     _camera=segments(@[@"Overview",@"Eye level"],@selector(refresh:));
     add(_camera,18,596,227,32,bottom);
@@ -226,14 +237,14 @@ struct Plan {
         popup.target=self; popup.action=@selector(timingChanged:);
         popup.toolTip=early?@"Advance the planned start. Yielding moves the entire turn later.":
                            @"Wait after the previous voice finishes at this seat.";
-        add(popup,x,638,182,30,bottom);
+        add(popup,x,631,182,30,bottom);
         return popup;
     };
     _mara=timing(@"Mara",18,false); _bea=timing(@"Bea",202,false);
     _ivo=timing(@"Ivo",386,true); _nico=timing(@"Nico",570,true);
     [self setTiming:MeetingTiming{}];
-    button(@"Reset timing",@selector(resetTiming:),756,637,122,bottom);
-    button(@"Try overlap",@selector(tryOverlap:),884,637,128,bottom).toolTip=
+    button(@"Reset timing",@selector(resetTiming:),756,630,122,bottom);
+    button(@"Try overlap",@selector(tryOverlap:),884,630,128,bottom).toolTip=
         @"Use a 142 cm divider, masked report, 600 ms response and 500 ms early interruption. Follow Bea on turn 5.";
     auto length=[&](NSString *name,int turn,double x,NSArray<NSNumber *> *durations) {
         auto popup=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
@@ -243,13 +254,32 @@ struct Plan {
         }
         popup.target=self; popup.action=@selector(strategyChanged:);
         popup.toolTip=[NSString stringWithFormat:@"Change %@’s speech length on turn %d while keeping the reaction delay fixed.",name,turn];
-        add(popup,x,675,182,30,bottom);
+        add(popup,x,663,182,30,bottom);
         return popup;
     };
     _requestLength=length(@"Mara",5,18,@[@700,@1000,@1200,@1550,@2100]);
     _relayLength=length(@"Bea",7,202,@[@1100,@1600,@2000,@2350,@3000]);
     [self resetLengths];
-    _status=label(@"",393,680,w-415,12,grey,bottom|NSViewWidthSizable);
+    auto intent=[&](NSString *name,double x) {
+        auto popup=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        for (NSString *goal in @[@"Neutral",@"Protect turn",@"Press ahead"])
+            [popup addItemWithTitle:[NSString stringWithFormat:@"%@   ·   %@",name,goal]];
+        popup.target=self; popup.action=@selector(strategyChanged:);
+        popup.toolTip=@"Give floor back only. This private goal changes how long the speaker needs evidence before stopping. Other agents cannot see it.";
+        add(popup,x,663,182,30,bottom);
+        return popup;
+    };
+    _ivoIntent=intent(@"Ivo",386); _nicoIntent=intent(@"Nico",570);
+    auto replay=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
+    [replay addItemWithTitle:@"Replay missed notice…"];
+    for (const auto &miss:misses) {
+        auto name=[NSString stringWithFormat:@"%@   ·   %d",miss.request?@"Ivo over Mara":@"Nico over Bea",miss.speech.seed];
+        auto item=[replay.menu addItemWithTitle:name action:@selector(replayMiss:) keyEquivalent:@""];
+        item.target=self; item.tag=miss.speech.seed;
+    }
+    replay.toolTip=@"Apply a missed notice’s timing and seed to this recording. Both private goals start neutral.";
+    add(replay,756,663,256,30,bottom);
+    _status=label(@"",22,696,w-44,12,grey,bottom|NSViewWidthSizable);
     _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing",@"Agents"],@selector(inspect:));
     _inspector.font=font(11);
     add(_inspector,right,101,w-right-21,30,side|top);
@@ -353,8 +383,27 @@ struct Plan {
 }
 - (void)resetLengths {
     const SpeechLengths defaults{};
+    _speechSeed=defaults.seed;
     [_requestLength selectItemWithTag:defaults.requestMs];
     [_relayLength selectItemWithTag:defaults.relayMs];
+}
+- (void)replayMiss:(NSMenuItem *)sender {
+    for (const auto &miss:misses) if (miss.speech.seed==sender.tag) {
+        [_strategy selectItemAtIndex:static_cast<NSInteger>(ConversationMode::repair)];
+        [_ivoIntent selectItemAtIndex:0]; [_nicoIntent selectItemAtIndex:0];
+        [_noise selectItemAtIndex:0];
+        _policy.selectedSegment=0;
+        _trolley.state=_divider.state=NSControlStateValueOn;
+        _height.intValue=142;
+        [self setTiming:miss.timing];
+        [_requestLength selectItemWithTag:miss.speech.requestMs];
+        [_relayLength selectItemWithTag:miss.speech.relayMs];
+        _speechSeed=miss.speech.seed;
+        _timeline.selectedSegment=miss.request?4:6;
+        _preferred=miss.request?2:0; // Bea hearing the question or Mara hearing the reply.
+        [self strategyChanged:nil];
+        return;
+    }
 }
 - (void)tryOverlap:(id)sender {
     [_noise selectItemAtIndex:0];
@@ -373,13 +422,17 @@ struct Plan {
     [self selectSeat:[_trace.names indexOfObject:_trace.start[@"masked"][@"listener"]]];
 }
 - (void)refresh:(id)sender {
+    const auto mode=static_cast<ConversationMode>(_strategy.indexOfSelectedItem);
+    _ivoIntent.enabled=_nicoIntent.enabled=mode==ConversationMode::repair;
     if (!_trace) return;
     try {
+        FloorIntentions goals{};
+        if (mode==ConversationMode::repair)
+            goals={static_cast<FloorIntent>(_ivoIntent.indexOfSelectedItem),static_cast<FloorIntent>(_nicoIntent.indexOfSelectedItem)};
         InteractionSettings settings{_divider.state==NSControlStateValueOn?_height.intValue:0,
             (int)_noise.indexOfSelectedItem,_policy.selectedSegment==0,_trolley.state==NSControlStateValueOn,
             {(int)_mara.selectedTag,(int)_bea.selectedTag,(int)_ivo.selectedTag,(int)_nico.selectedTag},
-            static_cast<ConversationMode>(_strategy.indexOfSelectedItem),
-            {(int)_requestLength.selectedTag,(int)_relayLength.selectedTag}};
+            mode,{(int)_requestLength.selectedTag,(int)_relayLength.selectedTag,_speechSeed},goals};
         if (_comparison.trace!=_trace || !(_comparison.settings==settings)) {
             auto next=[[InteractionComparison alloc] initWithTrace:_trace settings:settings];
             _logPath=[next saveLogIn:ns((root()/"images/editor/interactions/logs").string())];
@@ -423,7 +476,7 @@ struct Plan {
         [input[@"snrDb"] doubleValue],m.after[@"recommendation"]];
     _distance.stringValue=[NSString stringWithFormat:@"%d of %d rays reach the head. Centre ray hits %@ at %.3f m.",
         s.visible,s.samples,ray.hit==SightRay::divider?@"the divider":_trace.names[ray.hit],ray.distance];
-    _status.stringValue=@"120 Hz    ·    Synthetic timing    ·    Both means heard and seen. Masked means overlap prevented reception.";
+    _status.stringValue=[NSString stringWithFormat:@"120 Hz    ·    Synthetic speech seed %d    ·    Both means heard and seen. Masked means overlap prevented reception.",_speechSeed];
     _status.toolTip=nil;
     [self inspect:nil];
 }
@@ -443,10 +496,11 @@ struct Plan {
     if (_inspector.selectedSegment==5) {
         NSDictionary *test=_comparison.report[@"branches"][@"both"];
         const auto mode=_comparison.settings.policy;
+        bool repairing=mode==ConversationMode::repair;
         bool predicting=mode==ConversationMode::elapsed || mode==ConversationMode::anticipate;
-        NSDictionary *control=_comparison.report[predicting?@"yieldControl":@"policyControl"];
+        NSDictionary *control=_comparison.report[repairing?@"anticipationControl":predicting?@"yieldControl":@"policyControl"];
         auto ms=[](NSNumber *t) {return t.doubleValue/SimulationClock::perMs;};
-        title([NSString stringWithFormat:@"%@  →  %@",predicting?@"ALWAYS YIELD":@"ORIGINAL RULES",
+        title([NSString stringWithFormat:@"%@  →  %@",repairing?@"PREDICT ENDINGS":predicting?@"ALWAYS YIELD":@"ORIGINAL RULES",
                _strategy.titleOfSelectedItem.uppercaseString]);
         for (NSString *name in _trace.names) {
             NSString *a=control[@"turns"][7][@"states"][name][@"recommendation"];
@@ -461,6 +515,29 @@ struct Plan {
         };
         double before=duration(control), after=duration(test);
         line([NSString stringWithFormat:@"Meeting    %.3f → %.3f s    ·    %+.1f ms",before/1000,after/1000,after-before],grey,12);
+        if (repairing) {
+            title(@"PRIVATE GOALS    /    EXPERIMENTER VIEW");
+            line(@"Each speaker knows only their own goal. It sets how long strong evidence must continue before they stop.",grey,12);
+            NSDictionary *goals=_comparison.report[@"settings"][@"intentions"];
+            NSDictionary *reasons=@{@"noEarlyStart":@"No early start.",@"noLocalCue":@"No continuing cue.",
+                @"unconfirmed":@"Continuation unconfirmed.",@"continued":@"Kept speaking.",@"returned":@"Gave the floor back."};
+            for (NSDictionary *r in test[@"repairs"]) {
+                NSString *seat=r[@"seat"];
+                bool gaveBack=[r[@"returned"] boolValue];
+                const auto &intents=_comparison.settings.intentions;
+                int delay=confirmationMs([seat isEqual:@"Ivo"]?intents.ivo:intents.nico);
+                line([NSString stringWithFormat:@"T%@    %@    ·    %@  %d ms    ·    %@",r[@"turn"],seat,goals[seat],delay,reasons[r[@"reason"]]],
+                     gaveBack?teal:[r[@"detected"] boolValue]?orange:white,13,true);
+                if ([r[@"detected"] boolValue]) {
+                    double start=ms(test[@"turns"][[r[@"turn"] intValue]-1][@"start"]);
+                    line([NSString stringWithFormat:@"Noticed after %.1f ms    ·    %lu checks",
+                          ms(r[@"detectedAt"])-start,[r[@"checks"] count]],grey,12);
+                    if (gaveBack)
+                        line([NSString stringWithFormat:@"Stopped after %.1f ms    ·    paused %.1f ms",
+                              ms(r[@"stoppedAt"])-start,ms(r[@"resumedAt"])-ms(r[@"stoppedAt"])],grey,12);
+                }
+            }
+        }
         NSDictionary *labels=@{@"ask":@"asks for a repeat",@"skip":@"passes on a repeat",@"noCue":@"misses all cues",
             @"scheduled":@"leaves the relay to Bea",@"understood":@"understands directly",@"floorLost":@"loses the floor",
             @"start":@"starts on time",@"yield":@"yields",@"anticipate":@"anticipates the end"};
@@ -495,7 +572,7 @@ struct Plan {
                 [b[@"requested"] boolValue]?([b[@"requestReceived"] boolValue]?@"request heard":@"request missed"):@"no request",
                 hasNotice?@"notice received":@"notice missing"],hasNotice?white:orange,12);
         }
-        if (predicting)
+        if (predicting || repairing)
             line([NSString stringWithFormat:@"After %d ms of speech, the latest two checks must reach %.2f then %.2f, %d ms apart. A falling score keeps the speaker waiting.",
                 minimumSpeechMs,endingThreshold,confirmationThreshold,checkIntervalMs],grey,12);
         else line(@"A network score above 0.5 favors acting. Final venue choices use the evidence rules. Archived ballots stay fixed.",grey,12);
@@ -521,7 +598,10 @@ struct Plan {
                 seconds(m.event[@"start"]),seconds(m.event[@"end"]),m.stageTick]);
             line([NSString stringWithFormat:@"At %@’s seat     %.4f – %.4f s",m.name,
                 seconds(input[@"arrival"]),seconds(input[@"lastSound"])]);
-            double duration=seconds(m.event[@"end"])-seconds(m.event[@"start"]);
+            if (m.event[@"pauseStart"]!=NSNull.null)
+                line([NSString stringWithFormat:@"Floor returned    %.3f – %.3f s    ·    %.3f s spoken",
+                    seconds(m.event[@"pauseStart"]),seconds(m.event[@"resume"]),seconds(m.event[@"spokenUnits"])],teal,12);
+            double duration=seconds(m.event[@"spokenUnits"]);
             line([NSString stringWithFormat:@"Clear   %.1f%%      ·      Processed at %.4f s",
                 100*seconds(input[@"clear"])/duration,seconds(input[@"perception"])],
                 [input[@"heard"] boolValue]?teal:orange);

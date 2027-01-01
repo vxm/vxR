@@ -97,6 +97,8 @@ if(BUILD_TESTING)
             add_test(NAME lengthstudy COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/test_length_study.py $<TARGET_FILE:interaction_compare>
                 ${CMAKE_CURRENT_SOURCE_DIR}/examples/Meeting.v1.jsonl)
+            add_test(NAME repairreplay COMMAND ${Python3_EXECUTABLE} -B
+                ${CMAKE_CURRENT_SOURCE_DIR}/test_repair_replay.py $<TARGET_FILE:interaction_compare>)
         endif()
         add_executable(test_abtrial test_abtrial.mm ABTrial.mm)
         add_executable(test_abqueue test_abqueue.mm ABQueue.mm ABTrial.mm)
