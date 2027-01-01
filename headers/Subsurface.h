@@ -16,6 +16,14 @@ namespace vxCore
 {
 namespace Subsurface
 {
+// Optional counters for numerical probes. Kept local to one path.
+struct SandStats
+{
+	unsigned direct = 0, pores = 0, neighbours = 0, scatterings = 0;
+	unsigned returns = 0, multiGrainReturns = 0;
+	scalar longestReturn = 0;
+};
+
 // Rebuild the shading frame for each view at the same quartz facet.
 struct RoughInterface
 {
@@ -24,6 +32,7 @@ struct RoughInterface
 	const Collision &hit;
 	v3s outward;
 	scalar curvature;
+	SandStats *stats = nullptr;
 
 	GgxBrdf facing(const v3s &view) const
 	{
@@ -35,24 +44,28 @@ struct RoughInterface
 	// successful return supplies a new interior direction and throughput.
 	bool scatterFromSand(const SandContact &contact, const GgxBrdf::BoundarySample &exit,
 						 v3s &dir, Color &weight) const;
+	bool sampleBed(const MeshInstance &chip, const SandContact &contact, const GgxBrdf &boundary,
+				   v3s &dir, Color &weight, v3s &resume) const;
 
 	// The exterior estimator is valid at an exposed face even if this
 	// particular facet reflected or masked the sampled continuation.
 	template<class Exterior>
-	bool interact(const MeshInstance *instance, v3s &dir, Color &weight, Exterior exterior) const
+	bool interact(const MeshInstance *instance, v3s &dir, Color &weight, v3s &resume, Exterior exterior) const
 	{
 		auto boundary = facing(dir);
 		if (!boundary.valid())
 			return false;
 		boundary.setExit();
-		const auto event = boundary.sampleExit();
 		std::optional<SandContact> contact;
-		if (instance && medium.subsurfaceSandReturn && !event.reflected && event.weight > 0)
+		if (instance && medium.subsurfaceSandReturn)
 			contact.emplace();
-		if (!instance || instance->subsurfaceExposed(hit.position(), contact ? &*contact : nullptr))
+		const bool exposed = !instance || instance->subsurfaceExposed(hit.position(), contact ? &*contact : nullptr);
+		// Choose the outside index before testing for total internal reflection.
+		if (contact && contact->bed)
+			return sampleBed(*instance, *contact, boundary, dir, weight, resume);
+		const auto event = boundary.sampleExit();
+		if (exposed)
 			exterior(boundary, event);
-		else if (contact && contact->bed)
-			return scatterFromSand(*contact, event, dir, weight);
 
 		// Internal reflections, including TIR, never visit the bed.
 		if (!event.reflected || !(event.weight > 0))
@@ -146,7 +159,8 @@ inline v3s inside(const v3s &p, const v3s &outward)
 }
 
 // The callback can accumulate direct light at every boundary encounter.
-// Return true for an internal reflection or for re-entry at the same point.
+// An internal reflection resumes just inside this facet. A path through
+// neighbouring grains can replace the resume point with a different facet.
 template<class Boundary>
 inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &medium,
 					  const Color &albedo, Color &weight, Boundary boundary)
@@ -196,9 +210,9 @@ inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &m
 		v3s outward = (face ? *face : hit.normal()).unit();
 		if (outward.dot(dir) < 0)
 			outward.invert();
-		if (!boundary(hit, outward, dir, weight))
-			return;
 		p = inside(hit.position(), outward);
+		if (!boundary(hit, outward, dir, weight, p))
+			return;
 	}
 }
 
@@ -210,7 +224,7 @@ inline bool walk(const Visible &solid, v3s p, v3s outward, const GgxMaterial &me
 	const auto initial = Mis::sampleCosineHemisphere(outward.inverted(), cosine, pdf);
 	bool escaped = false;
 	transport(solid, inside(p, outward), initial, medium, albedo, weight,
-		[&](const Collision &hit, const v3s &normal, v3s &direction, Color &) {
+		[&](const Collision &hit, const v3s &normal, v3s &direction, Color &, v3s &) {
 			if (MU::getRand() < escape)
 			{
 				exit = hit;

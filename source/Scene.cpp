@@ -1391,8 +1391,8 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				(name == "anisotropy" && std::abs(field) > 1))
 				throw std::invalid_argument(node.name() + ": invalid " + name);
 		}
-		else if (name == "sandGrainSize" || name == "sandQuartzFraction" ||
-				 name == "sandRelief" || name == "sandSeed")
+		else if (name == "sandGrainSize" || name == "sandGrainRadius" || name == "sandScatterDistance" ||
+				 name == "sandQuartzFraction" || name == "sandRelief" || name == "sandSeed")
 		{
 			scalar x = 0;
 			if (!readNumber(x) || !std::isfinite(x) || x < 0 ||
@@ -1400,6 +1400,8 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				((name == "sandQuartzFraction" || name == "sandRelief") && x > 1))
 				throw std::invalid_argument(node.name() + ": invalid " + name);
 			if (name == "sandGrainSize") material.sandGrainSize = x;
+			else if (name == "sandGrainRadius") material.sandGrainRadius = x;
+			else if (name == "sandScatterDistance") material.sandScatterDistance = x;
 			else if (name == "sandQuartzFraction") material.sandQuartzFraction = x;
 			else if (name == "sandRelief") material.sandRelief = x;
 			else material.sandSeed = static_cast<std::uint32_t>(x);
@@ -1521,6 +1523,10 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 		(material.conductor || material.metallic != 0 || material.curvatureMetallic != 0 ||
 		 !std::isfinite(material.ior) || material.ior < 1))
 		throw std::invalid_argument(node.name() + ": sand needs a dielectric with IOR >= 1");
+	if (material.sandGrainRadius > 0 && (!material.hasSand() || material.sandGrainRadius > .7 * material.sandGrainSize))
+		throw std::invalid_argument(node.name() + ": sandGrainRadius requires positive sandGrainSize and cannot exceed 70% of it");
+	if (material.sandScatterDistance > 0 && !(material.sandGrainRadius > 0))
+		throw std::invalid_argument(node.name() + ": sandScatterDistance requires positive sandGrainRadius");
 	if (material.roughBoundary && !(material.subsurfaceMeanFreePath > 0))
 		throw std::invalid_argument(node.name() + ": roughBoundary requires a positive subsurfaceMeanFreePath");
 	if (material.subsurfaceSandReturn && !material.roughBoundary)

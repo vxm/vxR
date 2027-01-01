@@ -33,6 +33,9 @@ public:
 	/// A buried exit can optionally resolve the adjacent dry sand. Any
 	/// enclosing non-sand support blocks the return, regardless of order.
 	bool subsurfaceExposed(const v3s &point, SandContact *sand = nullptr) const;
+	/// From a known sand contact, stay within the same bed for the whole
+	/// world-space segment. Crossing into another layer ends this flight.
+	bool sandSegment(const SandContact &contact, const v3s &a, const v3s &b) const;
 	void updateBoundingBox() override;
 	bool throwRay(const Ray &ray) const override;
 	int throwRay(const Ray &ray, Collision &hit) const override;

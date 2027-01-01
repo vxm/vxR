@@ -177,6 +177,15 @@ def separate(points, radii):
         yield i
 
 
+def packed_bed(scene):
+    """Resolve buried minerals only in the translucent variant."""
+    source = r'(name = "quartz"\ntype = "vxShader"[^}]*?\n    sandGrainSize = 0\.0015\n)'
+    result, count = re.subn(source, r'\1' + '    sandGrainRadius = 0.00084\n    sandScatterDistance = 0.003\n', scene)
+    if count != 1:
+        raise ValueError("Expected a single 1.5 mm quartz sand shader")
+    return result
+
+
 def finishes(translucent):
     gravel = node("gravel", "Shader", brdf="ggx", ior=1.52, roughness=.56,
                   multipleScattering=1, roughnessVariation=.21, roughnessScale=.19,
@@ -270,7 +279,7 @@ def main():
     prototypes_text = "".join(sources(shapes))
     with (OUT / "fallen-grit.vx").open("w") as opaque, (OUT / "fallen-quartz.vx").open("w") as crystal:
         opaque.write(base + mesh + finishes(False) + prototypes_text)
-        crystal.write(base + mesh + finishes(True) + prototypes_text)
+        crystal.write(packed_bed(base) + mesh + finishes(True) + prototypes_text)
         for placements in (scatter(floor, shapes, floor_rng, ground), scatter(rim, shapes, rim_rng)):
             for control, variant in placements:
                 opaque.write(control)

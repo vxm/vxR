@@ -109,6 +109,80 @@ bool MeshInstance::subsurfaceExposed(const v3s &point, SandContact *sand) const
 	return !sand || !sand->bed;
 }
 
+bool MeshInstance::sandSegment(const SandContact &contact, const v3s &a, const v3s &b) const
+{
+	const auto delta = b - a;
+	const scalar length = delta.length();
+	if (!contact.bed || !std::isfinite(length))
+		return false;
+	SandContact end;
+	if (subsurfaceExposed(b, &end) || end.bed != contact.bed)
+		return false;
+
+	// Ignore only roundoff at the two contacts. In particular a very
+	// short step must not see geometry beyond the sampled free flight.
+	const scalar scale = std::max({1., std::abs(a.x()), std::abs(a.y()), std::abs(a.z()),
+								 std::abs(b.x()), std::abs(b.y()), std::abs(b.z())});
+	const scalar eps = 64 * std::numeric_limits<scalar>::epsilon() * scale;
+	if (length <= 2 * eps)
+		return true;
+	const Ray ray(a + delta * (eps / length), delta, VisionType::kInterior);
+	const RayInv inv(ray);
+	for (const auto &bed : m_subsurfaceBeds)
+	{
+		// The flight can hit copper or escape through a hollow even if its
+		// endpoints are buried. Treat crossings of overlapping sand meshes
+		// conservatively too, without assuming their optical media match.
+		scalar near, far;
+		if (!bed->bounds().intersect(inv, near, far) || near >= length - 2 * eps)
+			continue;
+		Collision hit;
+		// Reference traversal starts in the first cell inside the mesh box.
+		hit.setPosition(bed->bounds().closestPointInside(ray.origin() + ray.direction() * near, 0));
+		if (bed->throwRay(ray, hit) && a.distance(hit.position()) < length - eps)
+			return false;
+	}
+
+	// An open deposit can have holes with no vertical side triangles.
+	// Certify the entire XZ footprint by clipping against the projected
+	// triangle at each probe. Only the uncovered intervals need new probes.
+	const auto &triangles = contact.bed->triangles();
+	auto covered = [&](auto &&self, scalar lo, scalar hi, std::size_t id, unsigned depth) -> bool {
+		if (depth > std::numeric_limits<scalar>::digits || id >= triangles.size())
+			return false;
+		const auto &t = triangles[id];
+		const auto normal = (t.p2 - t.p1).cross(t.p3 - t.p1);
+		const scalar sign = normal.y() > 0 ? 1 : -1;
+		scalar first = lo, last = hi;
+		auto clip = [&](scalar x, scalar y) {
+			// Intersect with the half-space x*(1-t) + y*t >= 0.
+			if (x < 0 && y < 0)
+				return false;
+			if (x < 0) first = std::max(first, x / (x - y));
+			if (y < 0) last = std::min(last, x / (x - y));
+			return first <= last;
+		};
+		auto edge = [&](const v3s &p, const v3s &q) {
+			const auto e = q - p;
+			const scalar slack = eps * (std::abs(e.x()) + std::abs(e.z()));
+			return clip(sign * e.cross(a - p).y() + slack, sign * e.cross(b - p).y() + slack);
+		};
+		const scalar slack = eps * (std::abs(normal.x()) + std::abs(normal.y()) + std::abs(normal.z()));
+		if (!edge(t.p1, t.p2) || !edge(t.p2, t.p3) || !edge(t.p3, t.p1) ||
+			!clip(sign * normal.dot(t.p1 - a) + slack, sign * normal.dot(t.p1 - b) + slack))
+			return false;
+		auto gap = [&](scalar from, scalar to) {
+			if ((to - from) * length <= eps)
+				return true;
+			SandContact mid;
+			return !subsurfaceExposed(a + delta * ((from + to) * .5), &mid) &&
+				   mid.bed == contact.bed && self(self, from, to, mid.projection.m_primitiveId, depth + 1);
+		};
+		return gap(lo, first) && gap(last, hi);
+	};
+	return covered(covered, 0, 1, end.projection.m_primitiveId, 0);
+}
+
 v3s MeshInstance::localVector(const v3s &v) const
 {
 	return {m_du.dot(v), m_dv.dot(v), m_dw.dot(v)};

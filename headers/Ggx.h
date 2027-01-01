@@ -60,8 +60,10 @@ struct GgxMaterial
 	scalar subsurfaceScale = 0.05;
 	std::uint32_t subsurfaceSeed = 0;
 	scalar diffuseSigma = 0; // Oren-Nayar RMS slope angle in radians
-	// Dry granular surface. Spacing is in material coordinates.
+	// Dry granular surface. All three lengths are in material coordinates.
 	scalar sandGrainSize = 0;
+	scalar sandGrainRadius = 0;
+	scalar sandScatterDistance = 0;
 	scalar sandQuartzFraction = 0.38;
 	scalar sandRelief = 0.32;
 	std::uint32_t sandSeed = 0;
@@ -69,6 +71,7 @@ struct GgxMaterial
 	scalar copperPatina = 0;
 	const PatinaReflectance *patinaSpectrum = nullptr;
 	bool hasSand() const { return sandGrainSize > 0; }
+	Color sandPigmentAt(const v3s &point, const Color &base) const;
 	scalar mediumField(const v3s &point) const;
 
 	bool hasCurvature() const { return curvatureStrength > 0 && curvatureScale > 0; }
@@ -120,8 +123,10 @@ public:
 	/// Ordinary entry integrates reflection separately. In an enclosed air
 	/// gap sample both branches, with Fresnel as the branch probability.
 	enum class EntryMode { Split, SampleFresnel };
-	BoundarySample enter(EntryMode mode = EntryMode::Split) const;
-	BoundarySample sampleExit() const;
+	// Buried paths can sample a mineral on the outside. The exterior
+	// light estimator in evaluate() still assumes air.
+	BoundarySample enter(EntryMode mode = EntryMode::Split, scalar outsideIor = 1) const;
+	BoundarySample sampleExit(scalar outsideIor = 1) const;
 	void setExit() { m_exit = true; }
 	bool matchedExit() const { return m_exit && m_matched; }
 	static GgxBrdf diffuseExit(const v3s &normal, scalar ior);

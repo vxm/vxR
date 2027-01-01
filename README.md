@@ -494,9 +494,21 @@ For partially buried `vxInstance` objects using `roughBoundary = 1`, `subsurface
 
 Fallen Quartz enables `subsurfaceSandReturn = 1` on the `milkyQuartz` shader. Set it to `0` (the default) to reproduce the absorbing contact with the same translucent chips. The switch requires `roughBoundary = 1`. Only a listed support with a dry GGX sand shader (`sandGrainSize > 0`, no subsurface medium) can return light. When several sand layers cover the same point, the nearest surface above it supplies the material. A point inside the copper or another non-sand support remains absorbing even if sand covers it.
 
-The [contact model](source/Subsurface.cpp) assumes a thin air gap between the buried facet and the sand. After leaving quartz, the path samples the sand's diffuse and glossy response, then meets the rough quartz boundary again. Fresnel reflection sends it back to the sand. Refraction resumes the interior walk. The sand grain pattern is evaluated at the buried point in the support's material coordinates, with UVs taken from the vertical projection. The contact follows the quartz facet. This local model omits lateral travel through neighbouring grains, direct mineral-to-mineral contact and cavities under overhangs.
+The [contact model](source/Subsurface.cpp) has three settings for a controlled comparison. The first column belongs to the chip shader. The two lengths belong to the supporting sand shader and use its material coordinates.
 
-The [standalone test](tools/test_quartz.cpp) checks material binding, free flights, a matched-index diffuse backing, repeated reflections against a smooth-interface reference and paired paths through all 321 floor chips. It creates no images.
+| `subsurfaceSandReturn` | `sandGrainRadius` | `sandScatterDistance` | Buried transmission |
+|---|---|---|---|
+| 0 | unchanged | unchanged | Absorbed at the support |
+| 1 | 0 | 0 | Local air gap with diffuse and glossy sand reflections at the same point |
+| 1 | 0.00084 | 0.003 | Fallen Quartz, with direct mineral contacts and lateral travel |
+
+Fallen Quartz uses a 1.5 mm grain spacing. [The packing](source/SandPacking.cpp) generates only the grains along a path. Spherical grains meet at flat bisectors where their volumes would overlap. The remaining space holds air. A buried facet can therefore touch either mineral or air. The exterior index is chosen before the Fresnel test. Two contacting minerals at IOR 1.54 transmit straight through. At a pore, the path can refract, reflect or undergo total internal reflection. A return through a different facet resumes the walk just inside that facet.
+
+The radius must be at most 70% of the spacing. A positive scattering distance sets the mean free path for isotropic scattering **inside** each sand grain. Zero disables that scattering while retaining the optical interfaces for a positive radius. Absorption follows Beer–Lambert attenuation with the dry sand pigment sampled at the grain centre as a proxy for RGB transmission over one diameter. The lengths, packing and absorption are estimates. The packing uses the shader's seeded sites without its surface coordinate warp. The visible sand shader stays unchanged.
+
+This model follows excursions from a chip back into the same chip. Crossing a support boundary, an open gap or copper ends the excursion. It omits transport to other chip instances, light emerging through the sand surface and cavities under overhangs.
+
+The [standalone test](tools/test_quartz.cpp) checks all 321 floor chips, the absorbing and local controls, reversible grain crossings, a single-scattering half-space reference, and obstruction by copper and holes. It creates no images.
 
 ```sh
 cmake -S . -B build/quartz-check -DCMAKE_BUILD_TYPE=Release

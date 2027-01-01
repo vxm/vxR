@@ -92,6 +92,7 @@ public:
 	{
 		return m_worldToMaterial.transformPoint(world);
 	}
+	v3s materialVector(const v3s &world) const { return m_worldToMaterial.transformVector(world); }
 	v3s materialNormal(const v3s &world) const override
 	{
 		return m_transform.transpose().transformVector(world);

@@ -17,7 +17,14 @@ class GritTests(unittest.TestCase):
                 for name in ('fallen-grit.vx', 'fallen-quartz.vx')]
         self.assertEqual(len(a), len(b))
         counts = {"sand drifts": 0, "venus deposits": 0}
+        self.assertEqual(sum('name = "quartz"' in node for node in a), 1)
         for opaque, crystal in zip(a, b):
+            if 'name = "quartz"' in opaque:
+                self.assertEqual(grit.packed_bed(opaque), crystal)
+                packing = '    sandGrainRadius = 0.00084\n    sandScatterDistance = 0.003\n'
+                self.assertEqual(crystal.count(packing), 1)
+                self.assertEqual(crystal.replace(packing, ''), opaque)
+                continue
             if 'name = "milkyQuartz"' in opaque:
                 self.assertNotIn('subsurfaceMeanFreePath', opaque)
                 self.assertIn('subsurfaceMeanFreePath = 0.0024', crystal)

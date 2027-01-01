@@ -1,4 +1,5 @@
 #include "Ggx.h"
+#include "SandPacking.h"
 #include "LightPaths.h"
 #include "Conductor.h"
 #include "Mis.h"
@@ -128,17 +129,13 @@ bool inNoiseRange(const v3s &p)
 // Rotate the lattice between octaves so their grid lines do not coincide.
 v3s rotateOctave(const v3s &p, scalar frequency)
 {
-	return v3s(2 * p.x() - 2 * p.y() + p.z(),
-			   p.x() + 2 * p.y() + 2 * p.z(),
-			   -2 * p.x() - p.y() + 2 * p.z()) * (frequency / 3.0);
+	return SandPacking::rotate(p, frequency);
 }
 
 // The transpose brings the gradient back into the previous octave's frame.
 v3s unrotateGradient(const v3s &g)
 {
-	return v3s(2 * g.x() + g.y() - 2 * g.z(),
-			   -2 * g.x() + 2 * g.y() - g.z(),
-			   g.x() + 2 * g.y() + 2 * g.z()) * (1.0 / 3.0);
+	return SandPacking::unrotate(g);
 }
 
 v3s bumpedNormal(const v3s &n, const v3s &view, const v3s &gradient,
@@ -165,13 +162,6 @@ v3s bumpedNormal(const v3s &n, const v3s &view, const v3s &gradient,
 }
 // A jittered cellular field fixes each grain to the object, independently
 // of camera, lighting, sample count, and the renderer's random streams.
-std::uint32_t grainHash(std::uint32_t h)
-{
-	h = (h ^ (h >> 16)) * 0x7feb352du;
-	h = (h ^ (h >> 15)) * 0x846ca68bu;
-	return h ^ (h >> 16);
-}
-
 void drySand(const GgxMaterial &material, const v3s &point, Color &pigment,
 			 scalar &roughness, v3s &slope)
 {
@@ -196,9 +186,8 @@ void drySand(const GgxMaterial &material, const v3s &point, Color &pigment,
 			for (int dx = -1; dx <= 1; ++dx)
 			{
 				const int x = ix + dx, y = iy + dy, z = iz + dz;
-				const auto id = grainHash((std::uint32_t(x)*374761393u + std::uint32_t(y)*668265263u +
-										   std::uint32_t(z)*2146121005u) ^ material.sandSeed);
-				auto centre = [&](unsigned shift) { return .3 + .4 * ((id >> shift) & 1023u) / 1023; };
+				const auto id = SandPacking::site(x, y, z, material.sandSeed);
+				auto centre = [&](unsigned shift) { return SandPacking::jitter(id, shift); };
 				const v3s delta(p.x()-x-centre(0), p.y()-y-centre(10), p.z()-z-centre(20));
 				const scalar distance2 = delta.dot(delta);
 				if (distance2 < nearest)
@@ -212,7 +201,7 @@ void drySand(const GgxMaterial &material, const v3s &point, Color &pigment,
 					second = distance2;
 			}
 	const auto unit = [&](std::uint32_t tag) {
-		return grainHash(grain ^ tag) / 4294967296.0;
+		return SandPacking::grainHash(grain ^ tag) / 4294967296.0;
 	};
 	const bool quartz = unit(11) < material.sandQuartzFraction;
 	const scalar tone = unit(23);
@@ -384,6 +373,15 @@ v3s GgxMaterial::bumpGradient(const v3s &point) const
 		weight = 1 + 0.7 * weight;
 	}
 	return weight > 0 ? sum * (2 * saturate(bumpStrength) / weight) : v3s::zero;
+}
+
+Color GgxMaterial::sandPigmentAt(const v3s &point, const Color &base) const
+{
+	auto pigment = albedoAt(point, base);
+	scalar width = roughness;
+	v3s slope;
+	if (hasSand()) drySand(*this, point, pigment, width, slope);
+	return pigment;
 }
 
 scalar GgxBrdf::smithRoot(const v3s &w, scalar cosine) const
@@ -632,15 +630,15 @@ scalar GgxBrdf::maskingRatio(const v3s &w, scalar cosine) const
 	return cosine * (m_nv + m_viewRoot) / (cosine * m_viewRoot + m_nv * root);
 }
 
-GgxBrdf::BoundarySample GgxBrdf::enter(EntryMode mode) const
+GgxBrdf::BoundarySample GgxBrdf::enter(EntryMode mode, scalar outsideIor) const
 {
-	if (m_matched)
+	if (outsideIor == 1 ? m_matched : outsideIor == m_ior)
 		return {m_v.inverted(), 1, false};
 	const auto h = sampleFacet();
 	const scalar ci = m_v.dot(h);
 	if (!(ci > 0))
 		return {};
-	const scalar eta = 1 / m_ior;
+	const scalar eta = outsideIor / m_ior;
 	scalar ct;
 	const scalar F = dielectricFresnel(ci, eta, ct);
 	const bool sampleReflection = mode == EntryMode::SampleFresnel;
@@ -661,19 +659,21 @@ GgxBrdf::BoundarySample GgxBrdf::enter(EntryMode mode) const
 	return {dir, (sampleReflection ? 1 : 1 - F) * maskingRatio(dir, cosine), false};
 }
 
-GgxBrdf::BoundarySample GgxBrdf::sampleExit() const
+GgxBrdf::BoundarySample GgxBrdf::sampleExit(scalar outsideIor) const
 {
-	if (m_matched)
+	if (outsideIor == 1 ? m_matched : outsideIor == m_ior)
 		return {m_v, 1, false};
 	const auto h = sampleFacet();
 	const scalar ci = m_v.dot(h);
 	if (!(ci > 0))
 		return {};
+	// The relative index can be below one at a mineral contact.
+	const scalar eta = m_ior / outsideIor;
 	scalar ct;
-	const scalar F = dielectricFresnel(ci, m_ior, ct);
+	const scalar F = dielectricFresnel(ci, eta, ct);
 	const bool reflect = MU::getRand() < F;
 	const auto dir = (reflect ? m_v - h * (2 * ci) :
-		m_v * m_ior + h * (ct - m_ior * ci)).unit();
+		m_v * eta + h * (ct - eta * ci)).unit();
 	const scalar sign = reflect ? -1 : 1;
 	const scalar cosine = sign * m_n.dot(dir);
 	if (!(cosine > 0 && sign * m_surfaceN.dot(dir) > 0))

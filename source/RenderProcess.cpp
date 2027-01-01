@@ -1014,14 +1014,13 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 		const auto *instance = dynamic_cast<const MeshInstance *>(&solid);
 		Subsurface::transport(solid, Subsurface::inside(col.position(), brdf.surfaceNormal()),
 			entry.direction, material, brdf.albedo(), throughput,
-			[&](const Collision &hit, const v3s &outward, v3s &dir, Color &weight) {
+			[&](const Collision &hit, const v3s &outward, v3s &dir, Color &weight, v3s &resume) {
 				// Mirror the inside view into an outward-facing frame so the
 				// light loop, offsets and dome MIS all use exterior directions.
 				const scalar mask = material.hasCurvature() ?
 					solid.curvatureMask(hit, material.curvatureScale) : 0;
 				const Subsurface::RoughInterface layer{solid, material, hit, outward, mask};
-				return layer.interact(instance, dir, weight, [&](const GgxBrdf &boundary,
-																 const GgxBrdf::BoundarySample &event)
+				return layer.interact(instance, dir, weight, resume, [&](const auto &boundary, const auto &event)
 				{
 					const bool escapes = !event.reflected && event.weight > 0;
 					const auto transmitted = escapes ? event.direction : v3s::zero;

@@ -19,6 +19,7 @@ set(VXR_SOURCES
 	source/PathTrace.cpp
 	source/Ggx.cpp
 	source/Subsurface.cpp
+	source/SandPacking.cpp
 	source/Conductor.cpp
 	source/Mis.cpp
 	source/MisUnitTest.cpp
