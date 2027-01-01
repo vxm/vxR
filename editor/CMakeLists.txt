@@ -7,12 +7,14 @@ add_library(studio_core Document.cpp Mesh.cpp Scene.cpp Gizmo.cpp ABMaterial.cpp
                         NodeGraph.cpp InstanceSimulation.cpp CrowdSimulation.cpp InstanceBake.cpp LabLog.cpp CrowdSenses.cpp
                         InteractionSight.cpp InteractionSound.cpp InteractionStage.cpp MeetingTimeline.cpp)
 add_executable(crowd_yield crowd_yield.cpp)
+add_executable(train_conversation train_conversation.cpp)
 target_link_libraries(crowd_yield PRIVATE studio_core)
 add_executable(crowd_cooperate crowd_cooperate.cpp)
 target_link_libraries(crowd_cooperate PRIVATE studio_core)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(studio_core PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
     target_compile_options(crowd_yield PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
+    target_compile_options(train_conversation PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
     target_compile_options(crowd_cooperate PRIVATE -Wall -Wextra -fno-fast-math -ffp-contract=off)
 endif()
 
@@ -51,6 +53,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME yieldnetwork COMMAND test_yieldnetwork)
     add_test(NAME yieldholdout COMMAND crowd_yield --verify)
+    add_test(NAME conversationholdout COMMAND train_conversation --verify)
     foreach(test document mesh scene gizmo groups abmaterial abpixels abview liveframe sweeppixels sweepview
                  nodegraph instancesimulation crowdsimulation instancebake opposing lablog senses cooperation interactionsound simulationclock meetingtimeline)
         add_executable(test_${test} test_${test}.cpp)

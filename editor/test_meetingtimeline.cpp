@@ -50,6 +50,37 @@ int main() {
             if (e.kind==MeetingEvent::begin && e.turn==4) CHECK(processed);
         }
         CHECK(processed && previous==C::milliseconds(18300));
+        // Decisions at local arrival times. Waiting preserves speech lengths,
+        // shifts subsequent deadlines and cannot resurrect a forfeited slot.
+        const auto defer=[](const FloorObservation &x) {
+            CHECK(x.visible || x.audible);
+            return FloorChoice{true,1.};
+        };
+        const MeetingTiming early{600,250,500,1000};
+        const auto base=plan(early);
+        const auto held=scheduleMeeting(early,signals,6,defer);
+        auto first=held.floor[0].waited, second=held.floor[1].waited;
+        CHECK(first>0 && second>0);
+        CHECK(held.floor[0].at==base.windows[5].start);
+        CHECK(held.windows[5].start==held.windows[4].end+C::perTick);
+        CHECK(held.windows[6].start==base.windows[6].start+first);
+        CHECK(held.windows[6].deadline==base.windows[6].deadline+first);
+        CHECK(held.windows[7].end==base.windows[7].end+first+second);
+        for (int i=0;i<8;++i)
+            CHECK(held.windows[i].end-held.windows[i].start==base.windows[i].end-base.windows[i].start);
+        CHECK(held.windows[4].listeners[2].overlap==0 && held.windows[6].listeners[0].overlap==0);
+        CHECK(!scheduleMeeting({2250},signals,6,defer).floor[0].waited);
+        signals[4][1].snrDb=-1;
+        CHECK(!scheduleMeeting(early,signals,6,defer).floor[0].waited);
+        signals[4][1].visible=true;
+        CHECK(scheduleMeeting(early,signals,6,defer).floor[0].waited==first);
+        signals[4][1]={18,.020,false};
+        CHECK(!scheduleMeeting({1980},signals,6,defer).floor[0].waited); // sound still in flight
+        signals[4][2].snrDb=-20; // Bea's level cannot influence Ivo's choice
+        const auto delayed=scheduleMeeting(early,signals,6,defer);
+        CHECK(delayed.floor[0].waited==first+3*C::perTick);
+        CHECK(delayed.floor[0].observation.elapsed+C::propagation(.020)==held.floor[0].observation.elapsed);
+        CHECK(!delayed.windows[4].listeners[2].heard);
         for (MeetingTiming bad:{MeetingTiming{-1},MeetingTiming{250,3001},MeetingTiming{250,250,1001}}) {
             bool rejected=false;
             try { plan(bad); } catch (const std::invalid_argument &) { rejected=true; }

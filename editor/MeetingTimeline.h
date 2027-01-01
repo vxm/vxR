@@ -16,8 +16,27 @@ struct MeetingTiming {
     }
 };
 
-struct SpeechSignal { double snrDb=0, travelSeconds=0; };
+// Detecting a voice does not imply understanding its words.
+inline constexpr double voiceDetectionDb=0.;
+struct SpeechSignal { double snrDb=0, travelSeconds=0; bool visible=false; };
 using MeetingSignals=std::array<std::array<SpeechSignal,4>,8>; // turn, listener
+
+// Only cues available at the incoming speaker's seat at their planned onset.
+// No other seat's reception, privileged timestamps or dialogue content.
+struct FloorObservation {
+    bool audible=false, visible=false;
+    SimulationClock::Time elapsed=0, expected=0;
+};
+struct FloorChoice {
+    bool wait=false;
+    double score=0;
+};
+using FloorPolicy=FloorChoice (*)(const FloorObservation &);
+struct FloorDecision {
+    SimulationClock::Time at=0, waited=0;
+    FloorObservation observation;
+    FloorChoice choice;
+};
 struct SpeechReception {
     using Time=SimulationClock::Time;
     Time first=0, last=0, overlap=0, clear=0;
@@ -35,7 +54,7 @@ struct SpeechWindow {
 struct MeetingEvent {
     // Ties consume arrivals before deciding whether to speak. 'finish'
     // freezes a turn's state once all its listeners have processed it.
-    enum Kind { stop, perceive, begin, arrive, finish };
+    enum Kind { stop, perceive, floor, begin, arrive, finish };
     SimulationClock::Time time;
     Kind kind;
     int turn, seat;
@@ -43,9 +62,11 @@ struct MeetingEvent {
 
 struct MeetingTimeline {
     std::array<SpeechWindow,8> windows{};
+    std::array<FloorDecision,2> floor{};
     std::vector<MeetingEvent> events;
 };
 
 // Speakers in the validated v1 fixture repeat in seat order twice.
-MeetingTimeline scheduleMeeting(const MeetingTiming &,const MeetingSignals &,double hearingThresholdDb);
+MeetingTimeline scheduleMeeting(const MeetingTiming &,const MeetingSignals &,double hearingThresholdDb,
+                                FloorPolicy policy=nullptr);
 } // namespace studio

@@ -16,7 +16,8 @@ void checkRange(int value,int limit) {
 }
 }
 
-MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals &signals,double threshold) {
+MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals &signals,double threshold,
+                                FloorPolicy policy) {
     checkRange(timing.maraMs,3000);
     checkRange(timing.beaMs,3000);
     checkRange(timing.ivoEarlyMs,1000);
@@ -52,8 +53,46 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
         w.start=std::min(w.ready,w.deadline);
         w.end=w.start+(w.ready<w.deadline?ms(duration):0);
     };
+    // Only the two incoming speakers can interrupt a response. Once they
+    // decide to defer, sample their own cues on successive ticks. Preserve
+    // each speech duration and shift later slots, including their deadlines.
+    auto takeFloor=[&](int i,int nominalMs,FloorDecision &d) {
+        const auto &prior=speech[i-1];
+        const int seat=i%4;
+        const auto &signal=signals[i-1][seat];
+        const auto lag=delay(i-1,seat);
+        d.at=speech[i].start;
+        d.observation.expected=ms(nominalMs);
+        timeline.events.push_back({d.at,MeetingEvent::floor,i,seat});
+        auto active=[&](Time now,Time offset) {
+            return prior.start+offset<=now && now<prior.end+offset;
+        };
+        auto audible=[&](Time now){return signal.snrDb>=voiceDetectionDb && active(now,lag);};
+        auto visible=[&](Time now){return signal.visible && active(now,0);};
+        d.observation.audible=audible(d.at);
+        d.observation.visible=visible(d.at);
+        if (!d.observation.audible && !d.observation.visible) return;
+        d.observation.elapsed=d.at-prior.start-(d.observation.visible?0:lag);
+        if (!policy) return;
+        d.choice=policy(d.observation);
+        if (!d.choice.wait) return;
+        // Cap at one full long response plus the maximum indoor travel
+        // delay and a one-tick quiet guard. Never wait on a future onset.
+        Time now=d.at;
+        do { now+=Clock::perTick; }
+        while (now-d.at<ms(2100) && (audible(now) || visible(now)));
+        d.waited=now+Clock::perTick-d.at;
+        // Only move the fixed slots. Bea's response follows Ivo's new end.
+        for (int k=i;k<8;k+=2) {
+            speech[k].start+=d.waited;
+            speech[k].end+=d.waited;
+            if (k!=i) speech[k].ready+=d.waited;
+        }
+    };
     respond(4,timing.maraMs,1200);
+    takeFloor(5,1200,timeline.floor[0]);
     respond(6,timing.beaMs,2000);
+    takeFloor(7,2000,timeline.floor[1]);
 
     for (int i=0;i<8;++i) {
         auto &w=speech[i];
