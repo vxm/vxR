@@ -72,7 +72,11 @@ std::vector<double> speak(Voice *voice,NSString *line,float rate,const Cancel &c
             [speech stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
             throw std::runtime_error(cancel()?"Voice preparation cancelled.":"Local speech timed out. Check installed macOS voices.");
         }
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        // A dispatch worker need not have any run-loop sources. In that
+        // case runMode returns immediately, so sleep between polls.
+        if (![NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode
+                                    beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]])
+            [NSThread sleepForTimeInterval:.01];
     }
     if (capture->failed || capture->samples.empty())
         throw std::runtime_error("Local speech produced no usable mono audio.");

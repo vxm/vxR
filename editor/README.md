@@ -169,6 +169,33 @@ The room uses the recorded seat positions. **Raytrace Turn** renders the overvie
 
 Speech starts at the recorded open-table signal-to-noise ratio. All branches share any added noise. For blocked mouth-to-ear segments the sound estimate uses the shorter of a route over the top and one around the sides. For excess distance Δ in metres, the single-band approximation uses `N = 2 Δ × 2000 / 343` and subtracts `-10 log10(0.01 + 0.99 / (1 + 20 N))` dB. These parameters are assumptions. The model omits phase, reflections, frequency-dependent materials and speech recognition. Each branch logs the chosen path length and travel time at 343 m/s.
 
+#### Play a voiced meeting
+
+Choose **Scene → Interaction Lab → Replay missed notice… → Nico over Bea · 99500042** and click **Play Meeting**. The first play prepares the voices on a background queue. Subsequent plays reuse the current mix. **Pause** freezes all voices together, **Resume** continues from the same sample and **Stop** also cancels preparation. Changing the recording or simulation settings stops playback. Selecting a different turn or listener keeps the audio running.
+
+The plan highlights everyone speaking at the current audio position, including both voices during interruptions. The time display follows the audio cursor. The turn inspector, saved memory and raytrace snapshot keep their selected positions. Playing a meeting cannot add it to memory.
+
+For an A/B test, select **Predict endings** and listen from 15.400 s. Nico talks across the end of Bea's warning. Switch to **Give floor back** and play again. Nico starts at the same instant, stops at 15.600 s, waits 925 ms and resumes at 16.525 s. At Mara's seat the model counts 1,105.716 ms of overlap in the first case and 200 ms in the second. Her simulated recommendation changes from Garden to Atrium. Speech reception still uses the existing timing and signal rules.
+
+**What you hear.** This is a stereo mix of the speakers at their source. The voices use short scripted lines for the venue exercise. The recording has no word timings and its free-form remarks can disagree with the evidence cards. **Original** retains that transcript. The spoken cues follow the simulated actions, including asking for a repeat, withholding the notice and losing a turn. The audio has no trolley noise, divider filtering, listener propagation delay or room reflections. Those effects belong to the perception model where applicable.
+
+Studio uses installed English macOS voices, preferring Samantha for Mara, Daniel for Ivo, Tessa for Bea and Rishi for Nico. It tries local alternatives if needed and reports an error if four distinct voices are unavailable. No language model or microphone is required.
+
+[MeetingAudio.mm](MeetingAudio.mm) uses 24,000 stereo frames/s, exactly 200 per simulation tick and 125 clock units per frame. It [fits each utterance](SpeechFit.cpp) to its active speech budget using waveform similarity overlap-add, then splits it at the handback and resumes from the next source sample. Four-millisecond edge fades stay inside the intervals. Mixing uses double precision before conversion to a 16-bit listening WAV.
+
+Studio writes `meeting.wav`, `voices.json` and `transport.jsonl` under `images/editor/interactions/voices/voices-<id>/`. The manifest records the text, voice identifiers, comparison log, sample ranges and source offsets. The transport log records preparation, playback, pause, resume, stop, cancellation and errors. The following commands generate the same comparison headlessly without opening an audio device. Each invocation writes a new directory under the chosen output path.
+
+~~~sh
+cmake --build editor/build -j 2 --target interaction_compare
+for policy in anticipate repair
+do
+  editor/build/interaction_compare --voices --policy "$policy" --divider-cm 142 \
+    --mara-ms 600 --bea-ms 250 --ivo-early-ms 500 --nico-early-ms 1000 \
+    --request-ms 1200 --relay-ms 3000 --speech-seed 99500042 \
+    --out "images/editor/interactions/voices/$policy"
+done
+~~~
+
 #### Reaction times and interruptions
 
 **Try overlap** sets the divider to 142 cm, restores the trolley and on-request policy, and selects Bea listening to Mara on turn 5. **Timing** compares the final recommendations against a control in the same room with both response delays at 250 ms and no early starts. **Reset timing** restores just those four values. **Compare** isolates the divider effects under the selected timing.
@@ -332,8 +359,6 @@ out=$(mktemp -d)
 python3 -B editor/replay_memory.py --out "$out/replays"
 editor/build/check_intent_memory --log "$out/validation.jsonl"
 ~~~
-
-The simulation models voice activity and masking. Interaction Lab has no spoken dialogue playback. Crowd Lab's stereo listening preview uses synthesized sound cues.
 
 ### Place a snapshot
 
