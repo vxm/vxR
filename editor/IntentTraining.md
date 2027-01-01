@@ -51,6 +51,48 @@ With the divider affecting both sight and sound, all three observers had equival
 
 We checked all 48 branches against the earlier replay, including controls that bypassed the divider's effect on sight, sound or both. Removing the new observer records and events left the same dialogue, timing and decisions. These four cases were selected because an earlier policy missed the notice. Use the separate holdout above to assess how often the model can answer.
 
+## Beliefs across meetings
+
+Each of the six observer–speaker pairs has a separate [memory](IntentMemory.h). For every new meeting the predicted prior is `0.85 × previous posterior + 0.15 × uniform`. Equivalently, a speaker retains their priority with probability 0.90 and moves to either alternative with probability 0.05 each. We chose this transition rate for the experiment. The observer never receives a change flag.
+
+When a row has at least 15 training observations, multiply the predicted prior by the single-meeting probabilities and normalize. The balanced training prior makes these probabilities proportional to the likelihoods. With no usable cue or too little training support the prior simply carries forward. The memory threshold remains 70%. A confident forecast can therefore survive a meeting without fresh evidence. The UI marks these cases **Prior only** and the logs set `updated` to false. A continued overlap can also carry very little information even when `updated` is true.
+
+[Replay](replay_memory.py) reopens the saved series in a new process for each performance and checks every update independently. The dialogue, floor policy and ballot still run without feedback from these beliefs. We vary synthetic speech and timing on one recorded script. The exercise measures persistence across performances of that script.
+
+### Four original cases and a reversal
+
+In the original four neutral cases in seed order, Mara's probability that Ivo was neutral went from 63.1% to 58.7%, then 72.5% and 66.6%. Two individually ambiguous 150 ms stops put the combined belief above the reporting threshold for one meeting. Mara's estimate of neutral for Nico reached 96.1% at the second meeting and 99.4% at the fourth.
+
+In a second demonstration we selected the first twelve seeds from 216000000 onward where a neutral control gave the floor back at least once. A stable replay keeps Ivo neutral and Nico protective. In the changing replay Ivo becomes protective at meeting 5. Nico presses ahead in meetings 6–8, then returns to protecting the speaker. Below are Mara's beliefs about Nico. The three observers had equivalent views, so the table uses one witness.
+
+| Meeting | Nico's assigned goal | Local observation | Single meeting | With memory |
+|---|---|---|---|---|
+| 3 | Protect | Stopped at 100 ms | Protect 99.6% | Protect 99.6% |
+| 4 | Protect | Stopped at 150 ms | Uncertain | Protect 91.0% |
+| 5 | Protect | Too brief | Uncertain | Protect 82.3% from prior |
+| 6 | Press | Stopped at 600 ms | Press 98.8% | Press 94.2% |
+| 7 | Press | Stopped at 600 ms | Press 98.8% | Press 99.9% |
+| 8 | Press | Continued through overlap | Uncertain | Press 89.9% |
+| 9 | Protect | Stopped at 150 ms | Uncertain | Uncertain, neutral leads at 62.5% |
+| 10 | Protect | Stopped at 100 ms | Protect 99.6% | Protect 99.7% |
+
+The same 150 ms stop at meeting 9 in the stable replay produced 83.6% protect. The earlier meetings explain the difference. The first twelve consecutive seeds, with no selection for handbacks, produced no confident forecasts. The replay saves one series JSON per condition, full comparison logs and `confidence.csv` for all seats. See the [Studio and CLI instructions](README.md#remembering-other-speakers).
+
+### Independent sequences
+
+[check_intent_memory.cpp](check_intent_memory.cpp) runs 3,600 matched pairs of 18 meetings. One observer follows one speaker per pair. The six pairings and six permutations of the goals are balanced. Both worlds share the same initial goal, timings, speech seeds and signal conditions. One world holds the goal fixed. The other changes it on meetings 7 and 13. The score includes every meeting, even when the observer missed the overlap.
+
+| Condition | Method | Correct / forecasts above threshold | Multiclass Brier score ↓ |
+|---|---|---:|---:|
+| Stable, 64,800 meetings | Single meeting | 48 / 48 | 0.666046 |
+| Stable, 64,800 meetings | Memory | 187 / 187 | 0.662520 |
+| Changing, 64,800 meetings | Single meeting | 50 / 50 | 0.666095 |
+| Changing, 64,800 meetings | Memory | 128 / 189 | 0.667248 |
+
+The memory model made 61 errors after changes. All favoured the preceding goal and 46 lacked a usable overlap. At the exact switch it made 32 forecasts in 7,200 meetings, of which 27 were stale. The model had no opportunity to see a new cue in many of those meetings. Its probabilities improved slightly with stable goals and worsened with frequent changes. A uniform forecast scores 0.666667. Coverage stayed below 0.3% in every condition.
+
+The validation log records the evidence row for every meeting, detailed probabilities for every named forecast and a complete sample trajectory. Treat inferred priorities as hypotheses. Tests with different persistence assumptions and change rates are needed before using them to steer behaviour.
+
 ## Reproduction
 
 Run these commands from the repository root with a configured Studio build and fresh log paths.

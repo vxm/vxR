@@ -316,6 +316,25 @@ Each branch's `inferences` array records the cues, duration, support and probabi
 
 Run `python3 -B editor/replay_repairs.py --intent-study` to check the four cases against the local archive. Add `--example` for the bundled settings. Read `observers.csv` for individual views and `confidence.csv` for [results by case](IntentTraining.md#four-missed-notices). Identical observations of one interruption count once.
 
+#### Remembering other speakers
+
+In **Give floor back**, use **Replay missed notice… → Remember this meeting**. Each seat keeps separate probabilities for the other incoming speakers. Only the combined divider branch counts. The **Intent** tab shows saved beliefs above the current single-meeting estimate. Choose an observer to see their last four estimates. **Prior only** means there was no usable new evidence. **Still talking** means the observer saw the first speaker finish before the incoming speaker stopped.
+
+**Try next speech seed** previews a distinct performance. Adjust a priority or timing, then explicitly remember the result. Scrubbing, changing settings and replaying a seed never add evidence automatically. A speech seed counts at most once in a series, even if you change a goal. Use separate series for alternative versions of the same performance.
+
+**Copy memory path** locates the saved JSON under `images/editor/interactions/memory/`. After restarting Studio, select the same recording and use **Open memory…**. **Start fresh memory** leaves previous files intact. Loading another recording detaches the current series. A file holds up to 1,024 meetings or 8 MiB. Reopening rebuilds probabilities from the logged observations and checks the stored results. The operator's comparison logs contain assigned priorities. Agent queries return only that observer's beliefs through the requested meeting.
+
+The headless equivalent is `interaction_compare --policy repair --speech-seed 216000012 --memory series.json`. Run again with a different seed to extend the same file. Omit `--memory` for an independent trial. For the [paired tests and interpretation](IntentTraining.md#beliefs-across-meetings), run from the repository root with a fresh output directory.
+
+~~~sh
+cmake --build editor/build -j 2 --target interaction_compare check_intent_memory
+out=$(mktemp -d)
+python3 -B editor/replay_memory.py --out "$out/replays"
+editor/build/check_intent_memory --log "$out/validation.jsonl"
+~~~
+
+The simulation models voice activity and masking. Interaction Lab has no spoken dialogue playback. Crowd Lab's stereo listening preview uses synthesized sound cues.
+
 ### Place a snapshot
 
 Open **Copper Court** and select `venus_proto` or one of its instances. Choose a small count and click **Bake instances** in Particle Lab or **Bake A** or **Bake B** in Crowd Lab. Each agent or particle becomes a static `vxInstance` of that prototype, uniformly scaled and translated so the lowest vertex follows the proxy's bottom. The new placements are selected together. Use **Undo** to remove the batch or **Save a Copy** to keep it. The labs use their own flat floor and test wall. They ignore the scene's sand and architecture. Baking keeps the original mesh orientation and prototype material. It omits the test wall, emitter, motion, simulation controls and any selected placement's local material override.
