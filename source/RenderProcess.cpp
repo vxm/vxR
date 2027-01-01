@@ -143,6 +143,11 @@ Status::code RenderProcess::execute()
 		return Status::code::kError;
 	}
 	m_glassTargets.clear();
+	if (m_scene->heatedAir() && !m_mis)
+	{
+		std::cerr << "vxHeatedAir requires dome MIS for curved light paths\n";
+		return Status::code::kError;
+	}
 	if (m_caustics && m_mis)
 		for (const auto &geo : m_scene->geometries())
 			if (const auto *sphere = dynamic_cast<const Sphere *>(geo.get()))
@@ -324,6 +329,15 @@ Shader *RenderProcess::getShader(const Collision &col)
 	return sh;
 }
 
+// The legacy centimetre bias can jump over the entire hot surface layer.
+// Use the same small offset as GGX for both partners of a dome estimate.
+static scalar surfaceBias(const Scene &scene, const v3s &p)
+{
+	if (!scene.heatedAir()) return smallScalar;
+	const auto scale = std::max({std::abs(p.x()), std::abs(p.y()), std::abs(p.z())});
+	return std::max(1e-9, 128 * std::numeric_limits<scalar>::epsilon() * scale);
+}
+
 Color RenderProcess::computeReflection(const Ray &ray, const Collision &col,
 									   unsigned int bounces)
 {
@@ -342,7 +356,7 @@ Color RenderProcess::computeReflection(const Ray &ray, const Collision &col,
 	PathRng::Scope branch(PathRng::kReflect);
 	mirrorRay += MU::getSolidSphereRand3(sh->getReflectionRadius());
 
-	scalar bias = smallScalar;
+	scalar bias = surfaceBias(*m_scene,col.position());
 	if (const auto *cloud = dynamic_cast<const FractureCloud *>(col.m_geo))
 		bias = std::max(scalar(1e-4), cloud->radius() * scalar(0.2));
 	auto reflexRay = Ray(col.position() + n * bias, mirrorRay, VisionType::kAll);
@@ -398,7 +412,7 @@ Color RenderProcess::computeGI(const Ray &ray, const Collision &col,
 		dir.setUnit();
 	}
 
-	const auto p = col.position() + n.small();
+	const auto p = col.position() + n * surfaceBias(*m_scene,col.position());
 
 	const Ray giRay(p, dir, VisionType::kOpaque);
 
@@ -411,14 +425,16 @@ Color RenderProcess::computeGI(const Ray &ray, const Collision &col,
 
 	PERF_COUNT(kRayGI);
 	auto sh = getShader(col);
-	const Color seen = computeEnergyAndColor(giRay, nextRound, bounces, nullptr, nullptr, true) *
+	v3s arrival;
+	const Color seen = computeEnergyAndColor(giRay, nextRound, bounces, nullptr, nullptr, true,
+											 nullptr, nullptr, &arrival) *
 					   sh->getGiColorMultiplier();
 	// A miss is the dome. Weight it against the light samples. A geometry hit
 	// is indirect light; the light pdf of that direction is not applied.
 	if (!nextRound.isValid())
 	{
 		// Only the endpoint radiance competes with dome light sampling.
-		const auto endpoint = weightDome ? weightDomeSample(n, giRay.direction(), seen) : seen;
+		const auto endpoint = weightDome ? weightDomeSample(n, giRay.direction(), arrival, seen) : seen;
 		return m_scene->propagate(endpoint, giRay);
 	}
 	return seen;
@@ -465,7 +481,7 @@ Color RenderProcess::computeRefraction(const Ray &ray, const Collision &col,
 	}
 	dir.setUnit();
 
-	scalar bias = smallScalar;
+	scalar bias = surfaceBias(*m_scene,col.position());
 	if (const auto *cloud = dynamic_cast<const FractureCloud *>(col.m_geo))
 		bias = std::max(scalar(1e-4), cloud->radius() * scalar(0.2));
 	Ray next(col.position() + dir * bias, dir, VisionType::kAll);
@@ -508,7 +524,7 @@ Color RenderProcess::computeSubsurface(const Ray &ray, const Collision &col,
 		dir = n.inverted();
 	}
 
-	const Ray inside(origin, dir.unit(), VisionType::kOpaque);
+	const Ray inside(origin, dir.unit(), m_scene->heatedAir() ? VisionType::kInterior : VisionType::kOpaque);
 	Collision hit;
 
 	if (bounces)
@@ -521,16 +537,24 @@ Color RenderProcess::computeSubsurface(const Ray &ray, const Collision &col,
 		   sh->getSscColorMultiplier();
 }
 
-Color RenderProcess::computeEnergyAndColor(const Ray &ray, Collision &col,
+Color RenderProcess::computeEnergyAndColor(const Ray &launch, Collision &col,
 										   unsigned int bounces, v3s *shadingNormal,
 										   Color *shadingAlbedo, bool deferMiss,
-										   const Visible *medium, CameraPaths *paths)
+										   const Visible *medium, CameraPaths *paths, v3s *arrival)
 {
 	if (m_rayDepth >= bounces)
 	{
 		PathRng::setBounce(m_rayDepth - bounces);
 	}
-	m_scene->throwRay(ray, col);
+	std::optional<Ray> curved;
+	if (m_scene->heatedAir() && !medium)
+	{
+		curved.emplace(launch);
+		m_scene->traceIncoming(*curved, col);
+	}
+	else m_scene->throwStraight(launch, col);
+	const Ray &ray = curved ? *curved : launch;
+	if (arrival) *arrival = ray.direction();
 
 	// A ray that misses every surface takes its light from the dome (light
 	// image, with the dome intensity and sample clamp applied). Shading
@@ -1076,9 +1100,13 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 	const auto &lights = m_scene->meshLights();
 	if (brdf.matchedExit() && transmitted)
 	{
-		const Ray next(brdf.rayOrigin(col.position()), *transmitted, VisionType::kOpaque);
+		if (!(transmitted->length() > 0)) return Color::zero;
+		// A pore exit bypasses the general GGX proposal loop, but still
+		// launches a transport ray into the scene.
+		PERF_COUNT(kRayRefraction);
+		Ray next(brdf.rayOrigin(col.position()), *transmitted, VisionType::kOpaque);
 		Collision hit;
-		if (m_scene->throwRay(next, hit))
+		if (m_scene->traceIncoming(next, hit))
 		{
 			if (m_rayDepth >= bounces)
 				PathRng::setBounce(m_rayDepth - bounces + 1);
@@ -1099,8 +1127,9 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		const auto sky = m_scene->dome();
 		if (!sky)
 			return Color::zero;
-		return m_scene->propagate(sky->sunPdf(*transmitted, brdf.normal()) > 0 ?
-			sky->sunDiskRadiance() : sky->lightRadiance(*transmitted), next);
+		const auto endpoint = m_scene->heatedAir() ? next.direction() : *transmitted;
+		const bool sun = m_scene->heatedAir() ? sky->onSun(endpoint) : sky->sunPdf(*transmitted, brdf.normal()) > 0;
+		return m_scene->propagate(sun ? sky->sunDiskRadiance() : sky->lightRadiance(endpoint), next);
 	}
 	RadianceSum result;
 	result.add(shader.getLightLoop(ray, col, &brdf, paths));
@@ -1145,9 +1174,9 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 			PERF_COUNT(kRayGI);
 
 		// Explicit lights have their own samples in getLightLoop.
-		const Ray next(origin, dir, VisionType::kOpaque);
+		Ray next(origin, dir, VisionType::kOpaque);
 		Collision hit;
-		if (m_scene->throwRay(next, hit))
+		if (m_scene->traceIncoming(next, hit))
 		{
 			if (path == Path::shadow || path == Path::sun)
 			{
@@ -1205,7 +1234,11 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		PERF_COUNT(kDomeLookup);
 		const scalar sunPdf = dome->sunPdf(dir, n);
 		const scalar lightPdf = m_mis ? sunPdf + dome->skyPdf(dir, n) : 0;
-		const Color le = sunPdf > 0 ? dome->sunDiskRadiance() : dome->lightRadiance(dir);
+		// Integrate reduced radiance in local solid angle. All proposals
+		// sample the launch direction. Only Le follows the bend to infinity.
+		const auto endpoint = m_scene->heatedAir() ? next.direction() : dir;
+		const bool sun = m_scene->heatedAir() ? dome->onSun(endpoint) : sunPdf > 0;
+		const Color le = sun ? dome->sunDiskRadiance() : dome->lightRadiance(endpoint);
 		return project(m_scene->propagate(le, next), e.pdf + lightPdf);
 	};
 
@@ -1291,19 +1324,18 @@ Color RenderProcess::domeNextEvent(const Ray &ray, const Collision &col,
 	{
 		n = n.inverted();
 	}
-	const auto origin = col.position() + n.small();
+	const auto origin = col.position() + n * surfaceBias(*m_scene,col.position());
 
 	Color sum = Color::zero;
 	if (dome->hasSun() && n.dot(dome->sunDirection()) > scalar(0.0))
 	{
 		sum += connectDome(origin, n, true, brdfPartner, skyTint);
 	}
-	// The sky sample is only drawn together with the cosine sample. The last
-	// bounce has no BRDF ray, matching the old path where sky light came only
-	// from GI. The sun shadow ray still runs there.
-	if (brdfPartner)
+	// Without GI the legacy Lambert estimator integrates only the sun.
+	// A uniform proposal covers the displaced disk outside the local cone.
+	if (brdfPartner || (m_scene->heatedAir() && dome->hasSun()))
 	{
-		sum += connectDome(origin, n, false, true, skyTint);
+		sum += connectDome(origin, n, false, brdfPartner, skyTint);
 	}
 	return sum;
 }
@@ -1319,17 +1351,20 @@ Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
 	}
 
 	PathRng::Scope branch(sunStrategy ? PathRng::kSun : PathRng::kSky);
-	const v3s dir = sampleDome(*dome, normal, sunStrategy);
+	const bool uniform = m_scene->heatedAir() && !brdfPartner;
+	scalar unused;
+	const v3s dir = uniform && !sunStrategy ? Mis::sampleUniformHemisphere(normal, unused)
+										   : sampleDome(*dome, normal, sunStrategy);
 	const scalar cosTheta = normal.dot(dir);
 	if (!(cosTheta > scalar(0.0)))
 	{
 		return Color::zero;
 	}
 
-	const Ray shadow(origin, dir, VisionType::kOpaque);
+	Ray shadow(origin, dir, VisionType::kOpaque);
 	Collision blocked;
 	PERF_COUNT(kRayShadow);
-	const bool occluded = m_scene->throwRay(shadow, blocked) == 1;
+	const bool occluded = m_scene->traceIncoming(shadow, blocked) == 1;
 	if (PathTrace::enabled())
 		PathTrace::visibility(sunStrategy ? PathTrace::kSun : PathTrace::kSky, occluded);
 	if (occluded)
@@ -1338,7 +1373,8 @@ Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
 	}
 
 	const scalar pdfSun = dome->sunPdf(dir, normal);
-	const scalar pdfEnv = brdfPartner ? dome->skyPdf(dir, normal) : scalar(0.0);
+	const scalar pdfEnv = brdfPartner ? dome->skyPdf(dir, normal) :
+		uniform ? Mis::uniformHemispherePdf(cosTheta) : scalar(0.0);
 	const scalar pdfBrdf =
 		brdfPartner ? Mis::cosineHemispherePdf(cosTheta) : scalar(0.0);
 	const scalar pdfUsed = sunStrategy ? pdfSun : pdfEnv;
@@ -1357,8 +1393,10 @@ Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
 	// integral: the clamp caps each pixel, while sunIrradiance caps the sum.
 	// A sky hit takes the same GI tint whichever strategy found it. The
 	// direct sun keeps its own color, also on a cosine hit in weightDomeSample.
-	const Color le = pdfSun > scalar(0.0) ? dome->sunDiskRadiance()
-										  : dome->lightRadiance(dir) * skyTint;
+	const auto endpoint = m_scene->heatedAir() ? shadow.direction() : dir;
+	const bool sun = m_scene->heatedAir() ? dome->onSun(endpoint) : pdfSun > 0;
+	if (!sun && uniform) return Color::zero;
+	const Color le = sun ? dome->sunDiskRadiance() : dome->lightRadiance(endpoint) * skyTint;
 	// Lambert f = kd/π. kd is the surface color, applied by the caller.
 	// Le * f * cos / pdf * w = kd * Le * (cos/π) / pdf * w.
 	const scalar scale = (cosTheta / MU::PI) * w / pdfUsed;
@@ -1366,7 +1404,7 @@ Color RenderProcess::connectDome(const v3s &origin, const v3s &normal,
 }
 
 Color RenderProcess::weightDomeSample(const v3s &normal, const v3s &dir,
-									  const Color &le) const
+									  const v3s &arrival, const Color &le) const
 {
 	const auto dome = m_scene->dome();
 	if (!dome)
@@ -1381,7 +1419,8 @@ Color RenderProcess::weightDomeSample(const v3s &normal, const v3s &dir,
 	const scalar w = Mis::balance(pdfBrdf, pdfSun, pdfEnv);
 	// Same Le as the light strategy. A sun hit at full pixel radiance would
 	// add the disk again on top of the shadow ray.
-	const Color radiance = pdfSun > scalar(0.0) ? dome->sunDiskRadiance() : le;
+	const bool sun = m_scene->heatedAir() ? dome->onSun(arrival) : pdfSun > 0;
+	const Color radiance = sun ? dome->sunDiskRadiance() : le;
 	return radiance * w;
 }
 
@@ -1458,14 +1497,16 @@ std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, uns
 				if (sample) active.emplace(CameraPaths{*sample, Color(factor*lensWeight)});
 				auto *paths = active ? &*active : nullptr;
 				Collision seenCol;
-				v3s n;
+				v3s n, arrival;
 				Color raw;
 				const Color energy = computeEnergyAndColor(in, seenCol, m_rayDepth,
 														   guides ? &n : nullptr,
-														   guides ? &raw : nullptr, true, nullptr, paths);
+														   guides ? &raw : nullptr, true, nullptr, paths, &arrival);
 				if (!seenCol.isValid())
 				{
-					const bool sky = m_scene->domeThrowRay(in, seenCol);
+					const bool sky = m_scene->heatedAir() ?
+						m_scene->domeThrowRay(Ray(in.origin(),arrival,in.m_vision),seenCol) :
+						m_scene->domeThrowRay(in, seenCol);
 					const Color background = sky ? seenCol.color() : Color::zero;
 					if (!paths) return m_scene->propagate(background, in);
 					paths->add(LightPath::Emission, m_scene->attenuate(background, in));
@@ -1495,7 +1536,7 @@ std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, uns
 					if (n.length() > scalar(1e-8))
 					{
 						n = n.unit();
-						if (n.dot(in.direction()) > 0.0)
+						if (n.dot(arrival) > 0.0)
 							n = n.inverted();
 						normalSum = normalSum + n * weight;
 					}

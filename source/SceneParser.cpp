@@ -112,6 +112,8 @@ Attribute SceneParser::parseAttribute(const std::string &txt)
 			field == "subsurfaceOptics" || field == "sandOptics" || field == "sandStain" ||
 			field == "sandGrainRadius" || field == "sandScatterDistance" ||
 			field == "lensModel" || field == "spectralTransport" || field == "lensGhosts" ||
+			field == "terrain" || field == "ambientC" || field == "surfaceC" ||
+			field == "pressurePa" || field == "scaleHeight" || field == "edgeFade" ||
 			field == "splitPower" || field == "splitOffsetMM" || field == "splitRotation" ||
 			field == "blockVariation" || field == "circleStrength" || field == "circlePattern" ||
 			field == "interiorPalette" || field == "roll")

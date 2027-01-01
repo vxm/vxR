@@ -13,6 +13,7 @@ namespace vxCore
 class Collision;
 class Ray;
 class TriRef;
+struct ArcBounds;
 
 ///
 /// Per-mesh triangle BVH, the default VXR_MESH backend (also VXR_MESH=bvh).
@@ -87,6 +88,7 @@ public:
 	/// \return
 	///
 	bool hasCollision(const std::vector<TriRef> &tris, const Ray &ray) const;
+	bool mayIntersect(const std::vector<TriRef> &tris, const ArcBounds &arc) const;
 
 	///
 	/// \brief empty

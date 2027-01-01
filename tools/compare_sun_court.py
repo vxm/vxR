@@ -1,6 +1,7 @@
 """Measure the matched Sun Court renders and isolate indirect RGB64 radiance."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -13,19 +14,81 @@ PATCHES = {"frame": np.s_[:, :], "face": np.s_[594:720, 2358:2466],
            "below_ribs": np.s_[996:1128, 2406:2598], "step": np.s_[1320:1440, 2094:2232]}
 
 
-def load(name, depth=10):
+def load(name, depth=10, samples=256, scene=None):
     path = OUT / (name + "-4k")
     info = json.loads(path.with_suffix(".json").read_text())
     cfg = info["config"]
-    expected = dict(width=3840, height=2160, pixel_samples=256, seed=271828, ray_depth=depth)
+    expected = dict(width=3840, height=2160, pixel_samples=samples, seed=271828, ray_depth=depth)
     if (any(cfg[k] != v for k, v in expected.items()) or info["build"]["fast_math"]
-            or not info["checks"]["all_ok"] or info["counters"]["ray_primary"] != 3840*2160*256
-            or Path(info["scene"]["path"]).name != ("roof" if name == "roof-10" else name) + ".vx"):
+            or not info["checks"]["all_ok"] or info["counters"]["ray_primary"] != 3840*2160*samples
+            or Path(info["scene"]["path"]).name != (scene or ("roof" if name == "roof-10" else name)) + ".vx"):
         raise ValueError(f"Unexpected render settings or failed checks for {name}")
     raw = np.load(path.with_suffix(".npy"), mmap_mode="r")
     if raw.shape != (2160, 3840, 3) or raw.dtype != np.float64 or not np.isfinite(raw).all():
         raise ValueError(f"Expected finite RGB64 data for {name}")
     return raw, info
+
+
+def heat_scenes():
+    """Keep both tests in RGB so the only optical difference is the air gradient."""
+    source = Path("scenes/brutalist/heat.vx")
+    asset = r'((?:filePath|imagePath|lensFile|albedoMap|roughnessMap) = ")([^"]+)"'
+    text = re.sub(asset, lambda m: m[1] + str((source.parent / m[2]).resolve()) + '"', source.read_text())
+    if text.count("spectralTransport = 1") != 1 or text.count("surfaceC = 55") != 1:
+        raise ValueError("Expected the spectral Sun Court heat study")
+    hot = text.replace("spectralTransport = 1", "spectralTransport = 0")
+    return {"cool10": hot.replace("surfaceC = 55", "surfaceC = 28"), "hot10": hot}
+
+
+def verify_rendered_scene(info, path):
+    # Match PerfStats::fnv1aFile, including its project-specific initial value.
+    fingerprint = 1469598103934665603
+    for byte in path.read_bytes():
+        fingerprint = ((fingerprint ^ byte) * 1099511628211) & 0xffffffffffffffff
+    if info["scene"]["fnv1a64"] != f"{fingerprint:016x}":
+        raise ValueError(f"The render used a different version of {path}")
+
+
+def heat_test(prepare):
+    directory = OUT / "heat"
+    for name, expected in heat_scenes().items():
+        path = directory / (name + ".vx")
+        if prepare and not path.exists():
+            directory.mkdir(parents=True, exist_ok=True)
+            with path.open("x") as out:
+                out.write(expected)
+        if path.read_text() != expected:
+            raise ValueError(f"Unmatched test scene {path}")
+    if prepare:
+        return
+    from PIL import Image
+
+    a, first = load("heat/ambient", samples=2, scene="cool10")
+    b, second = load("heat/heated", samples=2, scene="hot10")
+    verify_rendered_scene(first, directory / "cool10.vx")
+    verify_rendered_scene(second, directory / "hot10.vx")
+    if (first["build"] != second["build"] or first["config"] != second["config"] or
+            first["counters"]["lens_blocked"] != second["counters"]["lens_blocked"]):
+        raise ValueError("Different build settings, ray budgets or lens sample counts")
+
+    def png(name):
+        with Image.open(directory / f"{name}-4k.png") as image:
+            if image.size != (3840, 2160):
+                raise ValueError("Expected 4K display images")
+            return np.asarray(image.convert("RGB"), dtype=np.int16)
+
+    codes = np.abs(png("heated") - png("ambient")).max(axis=2)
+    delta = (b - a) @ Y
+    results = {"render_seconds": [run["timings_sec"]["render_wall"] for run in (first, second)]}
+    for name, rect in {"frame": np.s_[:, :], "stairs": np.s_[170:640, 1800:2600],
+                       "dune_and_shadow": np.s_[990:2070, 2480:3344]}.items():
+        d = delta[rect]
+        results[name] = dict(ambient_Y=float(a[rect].mean(axis=(0, 1)) @ Y),
+                             heated_Y=float(b[rect].mean(axis=(0, 1)) @ Y),
+                             mean_delta_Y=float(d.mean()), mean_abs_delta_Y=float(np.abs(d).mean()),
+                             p99_abs_delta_Y=float(np.percentile(np.abs(d), 99)),
+                             png_within_one_code=float(np.mean(codes[rect] <= 1)))
+    print(json.dumps(results, indent=2))
 
 
 def compare_depths():
@@ -90,7 +153,12 @@ def main():
                       help="Write the raw difference and a filmic PNG (requires Pillow)")
     mode.add_argument("--depths", action="store_true",
                       help="Compare depth 10 and 20 timings, RGB64 light and display pixels (requires Pillow)")
+    mode.add_argument("--prepare-heat", action="store_true", help="Write matched RGB scene files only")
+    mode.add_argument("--heat", action="store_true", help="Compare the two heated-air tests (requires Pillow)")
     args = parser.parse_args()
+    if args.prepare_heat or args.heat:
+        heat_test(args.prepare_heat)
+        return
     if args.depths:
         print(json.dumps(compare_depths(), indent=2))
         return

@@ -153,6 +153,9 @@ public:
 	/// \return
 	/// 1/Ω when dir is inside the disk and the sun faces normal, otherwise 0.
 	scalar sunPdf(const v3s &dir, const v3s &normal) const;
+	// Geometric disk membership at infinity, independent of which
+	// sampling strategies were active at the receiver.
+	bool onSun(const v3s &direction) const;
 	///
 	/// \brief lightRadiance
 	/// \param dir

@@ -48,6 +48,9 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
       <option value="folds">Stones and quartz · folds</option>
       <option value="quartz">Quartz translucency · 4K</option>
       <option value="chips">Quartz translucency · dune</option>
+      <option value="heat">Heated air · 4K test</option>
+      <option value="heat-sand">Heated air · dune and shadow</option>
+      <option value="scree">Broken concrete · lower camera · 4K</option>
     </select>
   </label>
 </header>
@@ -78,6 +81,9 @@ const right = document.querySelector('#right');
 const missing = document.querySelector('#missing');
 left.onerror = right.onerror = () => { missing.hidden = false; };
 const notes = {
+  scree: 'Two compositions with warm air. The lower camera looks across a broken slab, quartz and loose concrete towards Venus. The angle, geometry and mineral transport change together, so use Heated air for the controlled test.',
+  heat: 'Only the sand boundary temperature changes. With this elevated camera the strongest bending occurs on grazing paths near the floor. Both images are low-sample tests.',
+  'heat-sand': 'Look along the shadow under the head. Local differences can also come from paths hitting different objects and from denoising. This pair cannot resolve a precise mirage displacement.',
   direct: 'Drag across the face and torso to see the light reflected by the hall and sand. Both views sample the sun and sky at the first surface.',
   neutral: 'Watch the band of light below the ribs. The neutral control changes the two sand pigments to greys of matching linear luminance. The quartz grains keep their colour.',
   gusts: 'Follow the lower edge of the frame. Two crossing ripple patterns break up the foreground crests. The statue and the slope at its waist stay in place.',
@@ -98,6 +104,8 @@ const notes = {
   chips: 'Check the same chip edges and shadowed facets in both frames. The model absorbs light escaping through buried surfaces.'
 };
 const pairs = {
+  scree: ['heat/heated-4k', 'heat/scree-4k', 'Elevated view', 'Lower view · broken concrete'],
+  heat: ['heat/ambient-4k', 'heat/heated-4k', 'Uniform air · 28 °C', 'Warm layer · 55 °C at sand'],
   copper: ['weathered-4k', 'aged-4k', 'Original copper', 'Aged copper'],
   measured: ['aged-4k', 'measured-4k', 'Original patina', 'USGS mineral patina'],
   roof: ['measured-4k', 'roof-4k', 'Open court', 'Upper roof'],
@@ -108,8 +116,8 @@ const pairs = {
   quartz: ['fallen-grit-4k', 'fallen-quartz-4k', 'Opaque quartz', 'Translucent quartz']
 };
 const crops = {detail: 'copper', minerals: 'measured', shade: 'bounce', 'depth-face': 'depth',
-               grains: 'grit', folds: 'grit', chips: 'quartz'};
-const origins = {grains: [2340, 740], folds: [1120, 700], chips: [2540, 1060]};
+               grains: 'grit', folds: 'grit', chips: 'quartz', 'heat-sand': 'heat'};
+const origins = {grains: [2340, 740], folds: [1120, 700], chips: [2540, 1060], 'heat-sand': [2480, 990]};
 function display() {
   const detail = Object.hasOwn(crops, mode.value);
   const pair = pairs[crops[mode.value] || mode.value];
@@ -131,7 +139,8 @@ function display() {
   left.alt = firstLabel;
   right.alt = secondLabel;
   document.querySelector('#settings').textContent = 'One Kloofendal HDR sky · ' +
-      (is4k ? '3840 × 2160 · 256 samples per pixel' : '640 × 360 · 64 samples per pixel');
+      (pair === pairs.heat || pair === pairs.scree ? '3840 × 2160 · 2 samples per pixel · RGB · 10 bounces · denoised' :
+       is4k ? '3840 × 2160 · 256 samples per pixel' : '640 × 360 · 64 samples per pixel');
   document.querySelector('#label').textContent = left.alt;
   document.querySelector('#comparison').textContent = right.alt;
   document.querySelector('#note').textContent = notes[mode.value];

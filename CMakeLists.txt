@@ -98,6 +98,9 @@ set(VXR_SOURCES
 	source/TriRef.cpp
 	source/TriangleMesh.cpp
 	source/HeightField.cpp
+	source/HeatedAir.cpp
+	source/AirPath.cpp
+	source/ArcBounds.cpp
 	source/Stopwatch.cpp
 	source/Status.cpp
 	source/StandardShader.cpp
@@ -188,7 +191,8 @@ list(FILTER QUARTZ_TEST_SOURCES EXCLUDE REGEX "(main|UnitTest)\\.cpp$")
 add_library(vxr_optics_core OBJECT EXCLUDE_FROM_ALL ${QUARTZ_TEST_SOURCES})
 add_executable(vxr_quartz_test EXCLUDE_FROM_ALL tools/test_quartz.cpp $<TARGET_OBJECTS:vxr_optics_core>)
 add_executable(vxr_specialty_test EXCLUDE_FROM_ALL tools/test_specialty_lenses.cpp $<TARGET_OBJECTS:vxr_optics_core>)
-foreach(target vxr_optics_core vxr_quartz_test vxr_specialty_test)
+add_executable(vxr_heat_test EXCLUDE_FROM_ALL tools/test_heated_air.cpp $<TARGET_OBJECTS:vxr_optics_core>)
+foreach(target vxr_optics_core vxr_quartz_test vxr_specialty_test vxr_heat_test)
     foreach(prop INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_OPTIONS LINK_LIBRARIES)
         set_property(TARGET ${target} PROPERTY ${prop} "$<TARGET_PROPERTY:vxR,${prop}>")
     endforeach()

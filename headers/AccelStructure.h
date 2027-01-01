@@ -11,6 +11,7 @@
 
 namespace vxCore
 {
+struct ArcBounds;
 
 ///
 /// The scene level spatial structure. Scene owns one and only talks to it
@@ -47,6 +48,9 @@ public:
 	/// Closest hit among the visibles. Planes and the dome are handled
 	/// by Scene. Returns 1 when collide is valid.
 	virtual int throwRay(const Ray &ray, Collision &collide) const = 0;
+	// False excludes every surface from the entire bounded arc, including
+	// possible grazing hits off the chord. True requests finer traversal.
+	virtual bool mayIntersect(const ArcBounds &arc) const;
 	///
 	/// \brief throwRayBounded
 	/// \param ray

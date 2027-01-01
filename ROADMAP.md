@@ -594,7 +594,7 @@ This is a working order of increasing implementation difficulty for vxR. It can 
 | Order | Subject | Current state and next experiment |
 |---:|---|---|
 | 1 | Spectral rendering | Implemented for selected optics and minerals. Add measured sources and spectral conductor Fresnel. |
-| 2 | Graded-index refraction | Planned. Test a stratified atmosphere and a radial glass rod against known trajectories. |
+| 2 | Graded-index refraction | [Sun Court heated air](README.md#heated-air-above-the-sand) implemented for dome lighting. Layered and radial rod checks pass. Finite emitters and moving temperature fields remain open. |
 | 3 | Compound optical lenses | Spherical, anamorphic, split-diopter and probe designs implemented. Compare to bench measurements and add coatings. |
 | 4 | Fluorescence | Planned. Sample excitation and emission wavelengths jointly with a measured excitation–emission matrix. Account for quantum yield and photon energy. |
 | 5 | Polarization | Planned. Carry Stokes vectors, rotate reference frames at interfaces and test Brewster's angle and crossed polarizers. |
@@ -603,9 +603,9 @@ This is a working order of increasing implementation difficulty for vxR. It can 
 | 8 | Diffraction | Planned. Check a round aperture against the Airy pattern, then evaluate the blade shapes with the lens pupil. |
 | 9 | Coherent wave interference | Planned. Carry phase and optical path differences across mutually coherent paths. Start with two slits and vary coherence length. |
 
-### First graded-index experiment
+### Graded-index refraction in Sun Court
 
-Above the Sun Court sand, model a continuous atmospheric index n(x, λ) from a temperature profile. With geometric arc length s and unit tangent t, use the [geometric-optics ray equation](https://gge.ext.unb.ca/Pubs/TR262.pdf#page=77)
+[Sun Court Heat](scenes/brutalist/heat.vx) derives a continuous dry-air index n(x, λ) from a [prescribed temperature profile](docs/heated-air-field.md) above two displaced sand surfaces. With geometric arc length s and unit tangent t, the [integrator](headers/GradedRay.h) follows the [geometric-optics ray equation](https://gge.ext.unb.ca/Pubs/TR262.pdf#page=77)
 
 ```
 dx/ds = t
@@ -613,9 +613,11 @@ dt/ds = (∇n − t (t · ∇n)) / n
 d(optical path length)/ds = n
 ```
 
-Start with an adaptive embedded Runge–Kutta pair. Bound local error in position and direction and check the unit tangent independently. Retain the straight segment solver for constant index. Use conservative enclosures of the curved segments for acceleration queries, refine the earliest crossing and restart with Snell refraction only at a discontinuity. Accumulate extinction over geometric length. Track optical length separately for later phase work.
+**Implemented.** Adaptive Runge–Kutta integration tracks position, direction and optical length in binary64. [Arc bounds](source/ArcBounds.cpp) exclude empty space before [refining candidate hits](source/AirPath.cpp). Constant-index regions use straight segments. The dome estimator samples local directions and evaluates the HDR environment along the escaping tangent. The [tests](tools/test_heated_air.cpp) cover a smooth turning point, the layered Snell invariant, reversal, convergence, rod focus, near-tangent visibility, dispersion and the real Sun Court meshes.
 
-Before a mirage study, require straight paths in a constant field, conservation of the tangential component of n t in a layered field, reversible paths, convergence under tighter tolerances and agreement with a reference graded-index rod. A curved shadow path must also find the light endpoint. Test boundary-value connections and the focusing Jacobian before using the model in direct lighting.
+**Scene tests.** The [air comparison](scenes/brutalist/compare.html#heat) keeps the camera fixed. The [lower views](README.md#sun-court-with-broken-concrete) add partially buried concrete fragments, packed sand and translucent quartz. The bank view keeps the stairway visible. The crest view probes long paths close to the dune.
+
+**Next.** Render paired, high-sample temperature controls at grazing incidence. Measure apparent displacement separately from sampling noise. Validate a sunlit and shaded temperature field against measurements before adding convection. Finite emitters need a boundary-value solve, potentially several connecting paths and a focusing Jacobian. Integrate extinction over geometric length before combining this model with fog. Curved ray differentials and temporal reprojection remain open.
 
 ## Later / specialized
 

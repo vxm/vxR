@@ -290,7 +290,8 @@ public:
 	Color computeEnergyAndColor(const Ray &ray, Collision &col,
 								unsigned int bounces, v3s *shadingNormal = nullptr,
 								Color *shadingAlbedo = nullptr, bool deferMiss = false,
-								const Visible *medium = nullptr, CameraPaths *paths = nullptr);
+								const Visible *medium = nullptr, CameraPaths *paths = nullptr,
+								v3s *arrival = nullptr);
 	///
 	/// \brief computeReflection
 	/// \param iter
@@ -355,7 +356,7 @@ private:
 					  bool brdfPartner, const Color &skyTint) const;
 	/// Le * w_brdf for a cosine sample that hit the dome.
 	Color weightDomeSample(const v3s &normal, const v3s &dir,
-						   const Color &le) const;
+						   const v3s &arrival, const Color &le) const;
 };
 
 #endif // VXRENDERPROCESS_H

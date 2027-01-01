@@ -131,6 +131,12 @@ Color Dome::sunDiskRadiance() const
 	return m_sunIrradiance / m_sunSolidAngle;
 }
 
+bool Dome::onSun(const v3s &direction) const
+{
+	return m_hasSun && m_sunSolidAngle > 0 &&
+		Mis::sunDiskPdf(direction,m_sunDir,m_sunSolidAngle) > 0;
+}
+
 scalar Dome::sunPdf(const v3s &dir, const v3s &normal) const
 {
 	if (!m_hasSun || !(m_sunSolidAngle > scalar(0.0)))

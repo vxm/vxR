@@ -51,6 +51,7 @@ public:
 	/// \return
 	/// Closest hit. Ties keep the visible that was added first. Returns 1 on a hit.
 	int throwRay(const Ray &ray, Collision &collide) const override;
+	bool mayIntersect(const ArcBounds &arc) const override;
 	///
 	/// \brief throwRayBounded
 	/// \param ray

@@ -539,6 +539,52 @@ cmake --build build/quartz-check --target vxr_quartz_test -j 3
 
 In path sampling, walk index zero now belongs to the entry direction. Interior steps start at one so the first free flight uses fresh random draws. This changes seeded subsurface results. Use the same updated build for both sides of future comparisons. The [slider](scenes/brutalist/compare.html#quartz) expects `fallen-grit-4k` and `fallen-quartz-4k` files.
 
+#### Heated air above the sand
+
+[Sun Court Heat](scenes/brutalist/heat.vx) keeps the Fallen Venus camera, Kloofendal HDRI, materials and ten bounces. It enables sampled wavelengths and a stationary layer of warm dry air. For a matched control set only `surfaceC = 28`, equal to `ambientC`. For a lower-noise RGB test set `spectralTransport = 0` in **both** scenes. Air then uses a fixed 550 nm index. The original Fallen Venus scene uses RGB and straight rays.
+
+The [field and path notes](docs/heated-air-field.md) explain the temperature assumptions and intersection tolerances. The `vxHeatedAir` node can also be copied into [Fallen Quartz](scenes/brutalist/fallen-quartz.vx). Leave dome MIS on. Only exterior paths bend. Geometry inside glass, quartz and the packed bed keeps its own transport. There is no thermal emission or animated turbulence.
+
+The [numerical checks](tools/test_heated_air.cpp) need the scene meshes but no HDRI. They test ray bending, visibility, dispersion, optical length and the illumination falloff of the actual Sun Court lens without producing an image.
+
+```sh
+cmake -S . -B build/quartz-check -DCMAKE_BUILD_TYPE=Release
+cmake --build build/quartz-check --target vxr_heat_test vxR -j 2
+./build/quartz-check/vxr_heat_test
+```
+
+The [4K air comparison](scenes/brutalist/compare.html#heat) and [dune detail](scenes/brutalist/compare.html#heat-sand) use two samples per pixel at fixed exposure. These are quick visibility tests. The camera is well above the hot layer. Most primary paths cross it briefly. Differences also include noise from rays taking different subsequent paths, plus filtering in the PNG and EXR. The comparison script measures the unfiltered RGB64 arrays separately.
+
+```sh
+python3 -B tools/compare_sun_court.py --prepare-heat
+for run in ambient heated
+do
+  src=cool10
+  if [ "$run" = heated ]; then src=hot10; fi
+  base="images/brutalist/heat/$run-4k"
+  ./build/quartz-check/vxR -r -scene "images/brutalist/heat/$src.vx" --accel bvh --seed 271828 \
+    --threads 2 --rng path --quiet --res 3840x2160 --samples 2 --out "brutalist/heat/$run-4k.png" \
+    --stats-out "$base.json" --checkpoint "$base.vxcp"
+done
+python3 -B tools/compare_sun_court.py --heat
+```
+
+#### Sun Court with broken concrete
+
+The [lower view](scenes/brutalist/compare.html#scree) combines heated air, the packed sand bed and translucent quartz with 142 pieces of fallen concrete. The [scene generator](tools/brutalist_scree.py) seats eight large fragments and trails of chips at varying depths in the displaced bed. Four [closed triangle meshes](tools/brutalist_rubble.py) share the worn wall material. One slab breaks across a form-tie hole. The camera, materials and geometry all change in this view. Use the original air pair to isolate temperature.
+
+Run from the repository root after building the renderer. The generator writes the meshes and scene together. `bank` keeps the stairway in the picture. `crest` looks across the dune at grazing incidence. Omit `--rgb` for wavelength sampling.
+
+```sh
+python3 -B tools/brutalist_scree.py --out build/sun-court --view bank --rgb
+python3 -B tools/brutalist_scree.py --out build/sun-court --view crest
+./build/quartz-check/vxr_heat_test --crest build/sun-court/scree-crest.vx
+mkdir -p images/brutalist/heat
+./build/quartz-check/vxR -r -scene build/sun-court/scree-bank-rgb.vx --accel bvh --seed 271828 \
+  --threads 4 --rng path --quiet --res 3840x2160 --samples 2 --out brutalist/heat/scree-4k.png \
+  --stats-out images/brutalist/heat/scree-4k.json --checkpoint images/brutalist/heat/scree-4k.vxcp
+```
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.

@@ -14,6 +14,7 @@
 #include "Cylinder.h"
 #include "Dome.h"
 #include "Grid.h"
+#include "GradedRay.h"
 #include "Volume.h"
 #include "Image.h"
 #include "ImageProperties.h"
@@ -32,6 +33,7 @@
 namespace vxCore {
 
 class MeshInstance;
+class HeatedAir;
 class Shader;
 class Grid;
 class Light;
@@ -75,6 +77,8 @@ protected:
   std::shared_ptr<Camera> m_camera = {nullptr};
 
   MeshLights m_meshLights;
+  std::shared_ptr<const HeatedAir> m_heatedAir;
+  int intersectSegment(const Ray &ray, Collision &hit, scalar limit) const;
   // The scene owns placements and beds. The lookup borrows both.
   std::unordered_map<const TriangleMesh *, const MeshInstance *> m_sandSupports;
   AccelStructureHandle m_sandAccel;
@@ -109,6 +113,8 @@ public:
   void buildShaders();
 
   const MeshLights &meshLights() const { return m_meshLights; }
+  void buildHeatedAir();
+  const HeatedAir *heatedAir() const { return m_heatedAir.get(); }
   const MeshInstance *sandSupport(const TriangleMesh *bed) const;
   const AccelStructure *sandAccel() const { return m_sandAccel.get(); }
   const std::vector<std::shared_ptr<Light>> &lights() const { return m_lights; }
@@ -421,6 +427,14 @@ public:
   /// tested first so their distance bounds the search. On a tie the earlier
   /// candidate wins. Returns 1 on a hit.
   int throwRay(const Ray &ray, Collision &collide) const;
+  // The launch direction is needed for the sampling PDF. Shading and the
+  // environment use the arrival tangent returned in the mutable ray.
+  int traceIncoming(Ray &ray, Collision &hit) const;
+  // Distances and sag are metres. An unbounded miss ends in uniform air.
+  GradedRay::State traceAir(const Ray &launch, Collision &hit,
+      scalar limit = std::numeric_limits<scalar>::infinity(), scalar sag = 1e-7) const;
+  int throwStraight(const Ray &ray, Collision &hit,
+      scalar limit = std::numeric_limits<scalar>::infinity()) const;
   ///
   /// \brief hasCollision
   /// \param ray

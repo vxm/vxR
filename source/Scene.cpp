@@ -180,6 +180,7 @@ void Scene::build(std::shared_ptr<SceneParser> nodeDB, unsigned workers)
 	buildDomes();
 
 	buildLights();
+	buildHeatedAir();
 
 	// Update caches
 	updateCache();
@@ -2056,13 +2057,27 @@ int Scene::domeComputeLight(const Ray &ray, Collision &collide) const
 
 int Scene::throwRay(const Ray &ray, Collision &collide) const
 {
+	if (!m_heatedAir) return throwStraight(ray, collide);
+	traceAir(ray, collide);
+	return collide.isValid();
+}
+
+int Scene::throwStraight(const Ray &ray, Collision &collide, scalar limit) const
+{
+	PERF_COUNT(kAccelCast);
+	const auto hit = intersectSegment(ray,collide,limit);
+	if (hit) PERF_COUNT(kCastHit);
+	else PERF_COUNT(kCastMiss);
+	return hit;
+}
+
+int Scene::intersectSegment(const Ray &ray, Collision &collide, scalar limit) const
+{
 	collide.setValid(false);
 	collide.m_primitiveId = Collision::noPrimitive;
 	collide.m_geo = nullptr;
 	collide.m_shader = nullptr;
 	collide.m_plane = nullptr;
-
-	PERF_COUNT(kAccelCast);
 
 	// Planes first: the closest plane hit is an upper bound for the search in
 	// the acceleration structure. The result is the closest of (visible,
@@ -2080,6 +2095,7 @@ int Scene::throwRay(const Ray &ray, Collision &collide) const
 		}
 
 		const auto d = planeHit.position().distance(ray.origin());
+		if (d > limit) continue;
 		if (!planeFound || d < planeDist)
 		{
 			planeBest = planeHit;
@@ -2089,11 +2105,16 @@ int Scene::throwRay(const Ray &ray, Collision &collide) const
 	}
 
 	bool visibleFound = false;
-	if (planeFound ? m_accel->throwRayBounded(ray, collide, planeDist)
-				   : m_accel->throwRay(ray, collide))
+	const bool bounded = std::isfinite(limit);
+	const bool found = planeFound || bounded ?
+		m_accel->throwRayBounded(ray, collide, std::min(planeDist, limit)) : m_accel->throwRay(ray, collide);
+	if (found)
 	{
-		collide.setValid(true);
-		visibleFound = true;
+		// The accelerator may only use the bound to prune nodes. A leaf's
+		// nearest intersection can lie beyond the end of a visibility chord.
+		visibleFound = !bounded || collide.position().distance(ray.origin()) <= limit;
+		if (!visibleFound) collide = Collision{};
+		else collide.setValid(true);
 	}
 
 	if (planeFound &&
@@ -2103,18 +2124,17 @@ int Scene::throwRay(const Ray &ray, Collision &collide) const
 		collide.setValid(true);
 	}
 
-	if (collide.isValid())
-	{
-		PERF_COUNT(kCastHit);
-		return 1;
-	}
-
-	PERF_COUNT(kCastMiss);
-	return 0;
+	return collide.isValid();
 }
 
 bool Scene::hasCollision(const Ray &ray) const
 {
+	if (m_heatedAir)
+	{
+		Collision hit;
+		traceAir(ray, hit, ray.length());
+		return hit.isValid();
+	}
 	if (m_accel->hasCollision(ray))
 	{
 		return true;
