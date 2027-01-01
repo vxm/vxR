@@ -5,6 +5,7 @@
 #include "Ggx.h"
 #include "Mis.h"
 #include "MathUtils.h"
+#include "MineralOptics.h"
 #include "PathRng.h"
 #include "PathTrace.h"
 #include <algorithm>
@@ -167,6 +168,7 @@ inline Color veinAlbedo(const GgxMaterial &medium, const Color &base, scalar fie
 // diffuse body reflectance. Keep it separate from radiance and path RNG.
 inline Color guide(const GgxMaterial &medium, const Color &albedo, const v3s &local)
 {
+	if (medium.subsurfaceOptics) return medium.subsurfaceOptics->guide();
 	const auto field = medium.subsurfaceAbsorptionVariation || medium.subsurfaceVeinColor ?
 		medium.mediumField(local) : 0;
 	const auto pigment = veinAlbedo(medium, albedo, field);
@@ -216,8 +218,25 @@ inline void transport(const Interior &body, v3s p, v3s dir, Color &weight, Bound
 		hit.setPosition(p); // Reference mesh traversal starts in the origin cell.
 		if (!solid.throwRay(Ray(p, dir, VisionType::kInterior), hit) || !hit.isValid())
 			return;
+		const auto limit = p.distance(hit.position());
 		scalar field;
-		if (collision(solid, medium, p, dir, p.distance(hit.position()), field))
+		if (const auto *optics = medium.subsurfaceOptics)
+		{
+			// Sample scattering separately from continuous absorption. The
+			// final, unscattered segment to a facet also loses energy.
+			const auto incoming = dir;
+			scalar distance;
+			const bool event = optics->advance(limit, distance, dir, weight);
+			if (!(weight.r() + weight.g() + weight.b() > 0)) return;
+			if (event)
+			{
+				if (vxCompute::PathTrace::enabled())
+					vxCompute::PathTrace::sss(step, true);
+				p = p + incoming*distance;
+				continue;
+			}
+		}
+		else if (collision(solid, medium, p, dir, limit, field))
 		{
 			if (vxCompute::PathTrace::enabled())
 				vxCompute::PathTrace::sss(step, true);

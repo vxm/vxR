@@ -486,26 +486,31 @@ For a matched comparison, use the Fallen Venus settings above with `name=fallen-
 
 #### Translucent quartz
 
-[Fallen Quartz](scenes/brutalist/fallen-quartz.vx) shares all 9,939 placements with [Fallen Grit](scenes/brutalist/fallen-grit.vx). The 321 quartz pieces on the dunes and 1,493 quartz grains on the sculpture use the existing rough GGX dielectric boundary and subsurface random walk. The camera, HDR dome, copper, sand and other stones stay fixed. The generator writes both scenes together.
+[Fallen Quartz](scenes/brutalist/fallen-quartz.vx) shares all 9,939 placements with [Fallen Grit](scenes/brutalist/fallen-grit.vx). The 321 quartz pieces on the dunes and 1,493 quartz grains on the sculpture use a rough GGX boundary and a subsurface random walk. The chips and supporting sand have [measurement-based optical profiles](data/spectra/README.md#quartz-and-sand). The camera, HDR dome, copper, terrain meshes and other stones stay fixed. The generator writes both scenes together.
 
-The quartz retains IOR 1.54 and roughness 0.23. Its nominal extinction mean free path is 2.4 mm in world space for every fragment. The optical thickness therefore depends on how far light travels through the piece. A local noise field varies density and absorption, with forward scattering at `subsurfaceAnisotropy = 0.35`. The instance colours are near-white single-scattering albedos, since the walk applies absorption at each real collision. These values are design estimates for cloudy quartz. They have no specimen calibration.
+Both profiles use one world unit per metre and set IOR to 1.542. If you specify `ior` explicitly, it must agree. Absorption accumulates over the distance travelled in each solid, including the last segment to a boundary. Scattering samples a separate free flight. The calculations remain binary64 RGB.
+
+- On the chip shader, `subsurfaceOptics = "veinQuartz"` requires `roughBoundary = 1`. The profile uses three bands of crystalline-quartz optical data and calculates scattering from a measured fraction and size of fluid inclusions. The angular distribution comes from a spherical water-inclusion model. Omit the legacy mean free path, anisotropy, density and absorption variations and vein colour. Instance tints no longer set the survival probability of this walk.
+- On the supporting dry sand shader, `sandOptics = "quartzQS550"` requires `sandSurfaceTransport = 1`, a positive grain radius and a chip referencing the bed with `subsurfaceSandReturn = 1`. Omit `sandScatterDistance`. The profile replaces both the pigment-based absorption and internal scattering rate. Its single-wavelength fit applies equally to RGB, so the old ochre pigment no longer colours transmission. The nominal grain diameter and spacing are both 0.31 mm.
+
+The measured inputs come from different specimens. The two profiles model cloudy vein quartz and a nearly pure quartz sand. They do not establish the colour or scattering of an iron-stained dune.
 
 For partially buried `vxInstance` objects using `roughBoundary = 1`, `subsurfaceBed = "sand drifts"` names one or more opaque supports separated by spaces. Use active `vxHeightField` or non-prototype `vxGeometry` nodes. The rim grains use `"venus deposits"` for the copper and settled sand. Beneath a support's upper surface along world Y, a quartz face cannot sample direct light or the environment. Internal reflections can continue.
 
 Fallen Quartz enables `subsurfaceSandReturn = 1` on the `milkyQuartz` shader. Set it to `0` (the default) to reproduce the absorbing contact with the same translucent chips. The switch requires `roughBoundary = 1`. Only a listed support with a dry GGX sand shader (`sandGrainSize > 0`, no subsurface medium) can return light. When several sand layers cover the same point, the nearest surface above it supplies the material. A point inside the copper or another non-sand support remains absorbing even if sand covers it.
 
-The [contact model](source/Subsurface.cpp) has four settings for a controlled comparison. The first column belongs to the chip shader. The next three belong to the supporting sand shader. The two lengths use its material coordinates.
+For the earlier [contact controls](source/Subsurface.cpp), remove both optical profiles, restore IOR 1.54 on both shaders and use `sandGrainSize = 0.0015`. On the chips restore `subsurfaceMeanFreePath = 0.0024`, `subsurfaceAnisotropy = 0.35`, `subsurfaceDensityVariation = 0.38`, `subsurfaceAbsorptionVariation = 0.18`, `subsurfaceScale = 0.28` and `subsurfaceSeed = 407`. In the table the first column belongs to the chip shader. The next three belong to the supporting sand shader. The two lengths use its material coordinates.
 
 | `subsurfaceSandReturn` | `sandSurfaceTransport` | `sandGrainRadius` | `sandScatterDistance` | Buried transmission |
 |---|---|---|---|---|
 | 0 | 0 | unchanged | unchanged | Absorbed at the support |
 | 1 | 0 | 0 | 0 | Local air gap with diffuse and glossy sand reflections at the same point |
 | 1 | 0 | 0.00084 | 0.003 | Packed grains with return to the same chip only |
-| 1 | 1 | 0.00084 | 0.003 | Fallen Quartz with transport between chips and across the exposed sand surface |
+| 1 | 1 | 0.00084 | 0.003 | Earlier connected bed with transport between chips and across the exposed sand surface |
 
-Fallen Quartz uses a 1.5 mm grain spacing. [The packing](source/SandPacking.cpp) generates only the grains along a path. Spherical grains meet at flat bisectors where their volumes would overlap. The remaining space holds air. A buried facet can therefore touch either mineral or air. The exterior index is chosen before the Fresnel test. Two contacting minerals at IOR 1.54 transmit straight through. At a pore, the path can refract, reflect or undergo total internal reflection. A return through a different facet resumes the walk just inside that facet.
+[The packing](source/SandPacking.cpp) generates only the grains along a path. Spherical grains meet at flat bisectors where their volumes would overlap. The remaining space holds air. A buried facet can therefore touch either mineral or air. The exterior index is chosen before the Fresnel test. Two contacting minerals with matching indices transmit straight through. At a pore, the path can refract, reflect or undergo total internal reflection. A return through a different facet resumes the walk just inside that facet.
 
-The radius must be at most 70% of the spacing. A positive scattering distance sets the mean free path for isotropic scattering **inside** each sand grain. Zero disables that scattering while retaining the optical interfaces for a positive radius. Absorption follows Beer–Lambert attenuation with the dry sand pigment sampled at the grain centre as a proxy for RGB transmission over one diameter. The lengths, packing and absorption are estimates. The packing uses the shader's seeded sites without its surface coordinate warp.
+The radius must be at most 70% of the spacing. The packing uses the shader's seeded sites without its surface coordinate warp. Without `sandOptics`, a positive scattering distance sets the mean free path for isotropic scattering **inside** each sand grain. Zero disables that scattering while retaining the optical interfaces for a positive radius. In this legacy mode the dry sand pigment at the grain centre approximates RGB transmission over one diameter.
 
 `sandSurfaceTransport = 1` requires a positive grain radius. It takes effect on a sand bed referenced by at least one chip with `subsurfaceSandReturn = 1`. Participating chips on that bed must list the same set of supports. A shared BVH checks each flight against the nearest instanced triangle, including opaque gravel. On transmission into another participating chip in the same bed, the walk switches to that chip's material and geometry while retaining its accumulated weight and scattering depth.
 
@@ -513,12 +518,13 @@ At the exposed sand surface, paths can enter or leave through actual mesh triang
 
 The bed follows the upper surface along world Y. Copper, opaque gravel, open gaps and crossings into other beds terminate the buried path. The model does not resolve cavities under overhangs or light escaping through open side walls.
 
-The [standalone test](tools/test_quartz.cpp) checks all 321 floor chips, the absorbing and local controls, reversible grain crossings, a single-scattering half-space reference, and obstruction by copper, gravel and holes. It also checks surface paths in both directions and transfer between two chips in a controlled setup and in Fallen Quartz. It creates no images.
+The [standalone test](tools/test_quartz.cpp) checks RGB transmission, first-scatter probabilities, angular moments, whole-grain albedo and porosity. It checks all 321 floor chips, both directions across the surface, a 50 µm gap between two chips, the earlier contact controls, an analytic half-space and obstruction by copper, gravel and holes. It creates no images. The optional last command repeats the fit without editing the source.
 
 ```sh
 cmake -S . -B build/quartz-check -DCMAKE_BUILD_TYPE=Release
 cmake --build build/quartz-check --target vxr_quartz_test -j 3
 ./build/quartz-check/vxr_quartz_test
+./build/quartz-check/vxr_quartz_test --fit-sand
 ```
 
 In path sampling, walk index zero now belongs to the entry direction. Interior steps start at one so the first free flight uses fresh random draws. This changes seeded subsurface results. Use the same updated build for both sides of future comparisons. The [slider](scenes/brutalist/compare.html#quartz) expects `fallen-grit-4k` and `fallen-quartz-4k` files.

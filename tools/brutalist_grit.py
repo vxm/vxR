@@ -178,11 +178,12 @@ def separate(points, radii):
 
 
 def packed_bed(scene):
-    """Resolve buried minerals only in the translucent variant."""
-    source = r'(name = "quartz"\ntype = "vxShader"[^}]*?\n    sandGrainSize = 0\.0015\n)'
-    packing = ('    sandGrainRadius = 0.00084\n    sandScatterDistance = 0.003\n'
+    """Match the QS diameter and approximately 50% porosity of the dry bed."""
+    source = (r'(name = "quartz"\ntype = "vxShader"[^}]*?\n    ior = )1\.54'
+              r'(\n[^}]*?\n    sandGrainSize = )0\.0015\n')
+    packing = ('0.00031\n    sandGrainRadius = 0.000155\n    sandOptics = "quartzQS550"\n'
                '    sandSurfaceTransport = 1\n')
-    result, count = re.subn(source, r'\1' + packing, scene)
+    result, count = re.subn(source, r'\g<1>1.542\g<2>' + packing, scene)
     if count != 1:
         raise ValueError("Expected a single 1.5 mm quartz sand shader")
     return result
@@ -192,14 +193,10 @@ def finishes(translucent):
     gravel = node("gravel", "Shader", brdf="ggx", ior=1.52, roughness=.56,
                   multipleScattering=1, roughnessVariation=.21, roughnessScale=.19,
                   albedoVariation=.28, albedoScale=.21, bumpStrength=.085, bumpScale=.078)
-    # World metres for extinction, local coordinates for the cloudy inclusions.
-    # A single mean free path makes thin edges clearer than thick cores.
-    body = (dict(subsurfaceMeanFreePath=.0024, subsurfaceAnisotropy=.35,
-                 subsurfaceDensityVariation=.38, subsurfaceAbsorptionVariation=.18,
-                 subsurfaceScale=.28, subsurfaceSeed=407, roughBoundary=1, subsurfaceGuides=1,
+    body = (dict(subsurfaceOptics="veinQuartz", roughBoundary=1, subsurfaceGuides=1,
                  subsurfaceSandReturn=1)
             if translucent else dict(albedoVariation=.19, albedoScale=.25))
-    return gravel + node("milkyQuartz", "Shader", brdf="ggx", ior=1.54, roughness=.23,
+    return gravel + node("milkyQuartz", "Shader", brdf="ggx", ior=1.542 if translucent else 1.54, roughness=.23,
                          multipleScattering=1, roughnessVariation=.15, roughnessScale=.34,
                          **body, bumpStrength=.017, bumpScale=.054)
 
@@ -253,8 +250,8 @@ def scatter(points, shapes, rng, ground=None):
                      color=color, transform=matrix)
         control = node(f"{name}{count}", "Instance", **attrs)
         if crystal:
-            # RGB/256 now means survival per collision. Keep the same random
-            # variate for a small, warm impurity tint without moving any chips.
+            # Retain the original tint for comparisons with the legacy walk.
+            # The physical profile replaces RGB survival per collision.
             loss = (1.13-tone)/.37
             attrs["color"] = tuple(round(c-k*loss) for c, k in zip((254,253,251), (3,5,9)))
             attrs["subsurfaceBed"] = "venus deposits" if rim else "sand drifts"

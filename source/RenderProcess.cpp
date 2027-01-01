@@ -992,7 +992,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 		GgxBrdf(material, pigment, col.normal(), ray.direction().inverted(),
 				col.position(), col.m_geo, curvature, face ? &*face : nullptr);
 	if (shadingAlbedo)
-		*shadingAlbedo = brdf.albedo();
+		*shadingAlbedo = support && material.sandOptics ? material.sandOptics->guide() : brdf.albedo();
 	if (!brdf.valid())
 		return Color::zero;
 	if (shadingNormal && (material.hasBump() || material.hasSand() || face))
@@ -1000,7 +1000,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 
 	const auto surface = support && brdf.indexMatched() ? Color::zero :
 		integrateGgx(ray, col, shader, bounces, brdf, nullptr, paths);
-	if (!support && (!(material.subsurfaceMeanFreePath > 0) || !col.m_geo))
+	if (!support && (!material.hasSubsurface() || !col.m_geo))
 		return surface;
 
 	const bool guide = !support && material.subsurfaceGuides && shadingAlbedo;

@@ -138,9 +138,12 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		const auto next = packing.next(origin, velocity/speed, grain);
 		scalar length = next.distance;
 		bool collision = false;
-		if (grain && sand.sandScatterDistance > 0)
+		if (grain && (sand.sandOptics || sand.sandScatterDistance > 0))
 		{
-			const scalar flight = -(sand.sandScatterDistance/spacing)*std::log1p(-MU::getRand());
+			// Convert the profile's world metres to lattice units. The
+			// legacy scattering length is already in material coordinates.
+			const scalar flight = sand.sandOptics ? sand.sandOptics->flight(weight)*speed :
+				-(sand.sandScatterDistance/spacing)*std::log1p(-MU::getRand());
 			if (flight < length)
 			{
 				length = flight;
@@ -172,11 +175,15 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 					crossed = true;
 					if (stats) ++stats->neighbours;
 				}
-				pigment = grainPigment(chip, contact, *grain);
+				if (!sand.sandOptics) pigment = grainPigment(chip, contact, *grain);
 				previous = grain;
 			}
-			const scalar distance = returning || stop == SandEnd::Surface ? p.distance(end)*speed : length;
-			weight *= grainTransmission(pigment, distance/(2*packing.radius));
+			const bool clipped = returning || stop == SandEnd::Surface;
+			if (sand.sandOptics)
+				sand.sandOptics->apply(clipped ? p.distance(end) : length/speed,
+									   collision && !clipped, dir, weight);
+			else
+				weight *= grainTransmission(pigment, (clipped ? p.distance(end)*speed : length)/(2*packing.radius));
 			if (!(weight.r() + weight.g() + weight.b() > 0)) return false;
 		}
 		p = end;
@@ -242,7 +249,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		if (collision)
 		{
 			if (stats) ++stats->scatterings;
-			dir = scatter(dir, 0);
+			if (!sand.sandOptics) dir = scatter(dir, 0);
 		}
 		else if (grain && next.beyond)
 			grain = next.beyond; // touching minerals share the sand IOR

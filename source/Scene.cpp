@@ -20,6 +20,7 @@
 #include "Light.h"
 #include "MathUtils.h"
 #include "MeshInstance.h"
+#include "QuartzPhase.h"
 #include "PathRng.h"
 #include "PathTrace.h"
 #include "PerfStats.h"
@@ -1380,6 +1381,16 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				throw std::invalid_argument(node.name() + ".conductor must be copper, bronze or gold");
 			hasParameters = true;
 		}
+		else if (name == "subsurfaceOptics" || name == "sandOptics")
+		{
+			const bool chip = name == "subsurfaceOptics";
+			const std::string profile = chip ? "veinQuartz" : "quartzQS550";
+			if (value.valueType != ValueType::kString || value.asString() != profile)
+				throw std::invalid_argument(node.name() + ": " + name + " expects " + profile);
+			if (chip) material.subsurfaceOptics = &MineralOptics::veinQuartz();
+			else material.sandOptics = &MineralOptics::quartzQS550();
+			hasParameters = true;
+		}
 		else if (name == "subsurfaceAnisotropy" || name == "subsurfaceDensityVariation" ||
 				 name == "subsurfaceVeinWidth" || name == "subsurfaceVeinStretch" ||
 				 name == "subsurfaceAbsorptionVariation" || name == "subsurfaceScale" ||
@@ -1537,6 +1548,20 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 						  << ", ignoring the pigment\n";
 		}
 	}
+	if (material.subsurfaceOptics || material.sandOptics)
+	{
+		if ((!model.empty() && model != "ggx" && model != "GGX") ||
+			(node.attribute("ior") && material.ior != QuartzPhase::hostIor))
+			throw std::invalid_argument(node.name() + ": quartz optics require GGX and IOR 1.542");
+		material.ior = QuartzPhase::hostIor;
+		if (material.subsurfaceOptics &&
+			(!material.roughBoundary || material.hasSand() || material.subsurfaceMeanFreePath ||
+			 material.subsurfaceAnisotropy || material.subsurfaceDensityVariation ||
+			 material.subsurfaceAbsorptionVariation || material.subsurfaceVeinColor))
+			throw std::invalid_argument(node.name() + ": subsurfaceOptics requires roughBoundary and replaces legacy volume controls");
+		if (material.sandOptics && (!material.sandSurfaceTransport || material.sandScatterDistance))
+			throw std::invalid_argument(node.name() + ": sandOptics requires sandSurfaceTransport and replaces sandScatterDistance");
+	}
 	if (material.subsurfaceVeinColor && (!(material.subsurfaceVeinWidth > 0) ||
 									   !(material.subsurfaceMeanFreePath > 0)))
 		throw std::invalid_argument("subsurfaceVeinColor needs vein width and mean free path");
@@ -1568,14 +1593,14 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 	if (material.sandScatterDistance > 0 && !(material.sandGrainRadius > 0))
 		throw std::invalid_argument(node.name() + ": sandScatterDistance requires positive sandGrainRadius");
 	if (material.sandSurfaceTransport &&
-		(!(material.sandGrainRadius > 0) || material.subsurfaceMeanFreePath > 0 ||
+		(!(material.sandGrainRadius > 0) || material.hasSubsurface() ||
 		 (!model.empty() && model != "ggx" && model != "GGX")))
 		throw std::invalid_argument(node.name() + ": sandSurfaceTransport requires opaque GGX sand with positive sandGrainRadius");
-	if (material.roughBoundary && !(material.subsurfaceMeanFreePath > 0))
-		throw std::invalid_argument(node.name() + ": roughBoundary requires a positive subsurfaceMeanFreePath");
+	if (material.roughBoundary && !material.hasSubsurface())
+		throw std::invalid_argument(node.name() + ": roughBoundary requires subsurfaceOptics or a positive subsurfaceMeanFreePath");
 	if (material.subsurfaceSandReturn && !material.roughBoundary)
 		throw std::invalid_argument(node.name() + ": subsurfaceSandReturn requires roughBoundary");
-	if (material.subsurfaceMeanFreePath > 0 &&
+	if (material.hasSubsurface() &&
 		(material.conductor || material.metallic != 0 || material.curvatureMetallic != 0 ||
 		 !std::isfinite(material.ior) || material.ior < 1))
 		throw std::invalid_argument(node.name() + ": subsurface requires a dielectric with IOR >= 1");

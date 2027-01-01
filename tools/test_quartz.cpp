@@ -5,10 +5,13 @@
 #include "Subsurface.h"
 #include "SandPacking.h"
 #include "Bvh.h"
+#include "QuartzPhase.h"
+#include "quartz_sand_fit.h"
 
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <iomanip>
 #include <limits>
 #include <stdexcept>
 
@@ -19,6 +22,19 @@ namespace
 void check(bool ok, const char *message)
 {
     if (!ok) throw std::runtime_error(message);
+}
+
+#include "quartz_optics_test.h"
+
+void sandFitTest()
+{
+    const auto &sand = MineralOptics::quartzQS550();
+    const auto w = QuartzSandFit::check(sand.absorption[0], sand.scattering[0]);
+    check(std::abs(w.albedo - QuartzSandFit::target.albedo) < .003 &&
+          std::abs(w.cosine - QuartzSandFit::target.cosine) < .008, "QS550 whole-grain response changed");
+    check(std::abs(QuartzSandFit::check(0, sand.scattering[0]).albedo-1) < 1e-12,
+          "lossless sphere lost energy");
+    std::cout << "QS550 single grain: albedo " << w.albedo << ", forward cosine " << w.cosine << '\n';
 }
 
 auto tetrahedron(scalar height = 1)
@@ -327,17 +343,19 @@ void mineralTest()
     PathRng::endSample();
 }
 
-void halfSpaceTest()
+void halfSpaceTest(bool calibrated)
 {
     // Place the centre of one mineral exactly on a flat crystal facet.
     // More than 60 mean free paths separate the probe from every other
     // interface, so a single scatter sees an index-matched half-space.
     auto bed = sandBed(1, Color(.74, .42, .17, 1));
     auto sand = *bed->shader()->ggx();
-    sand.ior = 1.54;
+    sand.ior = calibrated ? QuartzPhase::hostIor : 1.54;
     sand.sandGrainSize = .04;
     sand.sandGrainRadius = .0224;
-    sand.sandScatterDistance = .00015;
+    if (calibrated) sand.sandOptics = &MineralOptics::quartzQS550();
+    else sand.sandScatterDistance = .00015;
+    const auto mfp = calibrated ? 1/sand.sandOptics->scattering[0] : sand.sandScatterDistance;
     bed->shader()->setGgx(sand);
     const auto id = SandPacking::site(2, 8, -2, sand.sandSeed);
     const v3s centre(2+SandPacking::jitter(id,0), 8+SandPacking::jitter(id,10), -2+SandPacking::jitter(id,20));
@@ -350,7 +368,7 @@ void halfSpaceTest()
     check(!chip.subsurfaceExposed(p, &contact) && contact.bed, "half-space probe outside sand");
     const auto n = v3s::constMinusZ;
     const Collision hit(p, n, Color(1));
-    GgxMaterial quartz{.23, 0, 1.54};
+    GgxMaterial quartz{.23, 0, sand.ior};
     quartz.roughBoundary = quartz.subsurfaceSandReturn = true;
     constexpr unsigned count = 24000;
     unsigned singles = 0;
@@ -378,7 +396,9 @@ void halfSpaceTest()
     const scalar theory = (1-std::log(2.))*.5;
     const auto pigment = sand.sandPigmentAt(p, bed->color());
     auto expected = [&](scalar channel) {
-        return theory/(1-std::log(channel)*sand.sandScatterDistance/(2*sand.sandGrainRadius));
+        const auto absorption = calibrated ? sand.sandOptics->absorption[0] :
+            -std::log(channel)/(2*sand.sandGrainRadius);
+        return theory/(1+absorption*mfp);
     };
     std::cout << "Slab single scatter " << scalar(singles)/count << " vs " << theory << '\n';
     check(std::abs(scalar(singles)/count - theory) < .009, "single-scattering reference mismatch");
@@ -388,7 +408,7 @@ void halfSpaceTest()
     check(std::abs(conditional.r()-expected(pigment.r())/theory) < .0005 &&
           std::abs(conditional.g()-expected(pigment.g())/theory) < .0005 &&
           std::abs(conditional.b()-expected(pigment.b())/theory) < .0005, "wrong mineral absorption");
-    check(std::hypot(displacement.x(), displacement.y()) < singles * sand.sandScatterDistance * .05,
+    check(std::hypot(displacement.x(), displacement.y()) < singles * mfp * .05,
           "isotropic medium shows lateral drift");
 }
 
@@ -519,6 +539,45 @@ void connectedTest()
     launch();
     check(!receiver && stats.chipTransfers == 0 && stats.blocked == 1,
           "light jumped through opaque gravel");
+
+    // The measured sandy medium scatters over much shorter distances.
+    // A narrow gap tests inter-chip transport without relying on a rare
+    // multi-millimetre flight. Zero instance tints must not kill a walk.
+    const auto near = place(.01005, .00045, Color(0));
+    auto crystal = clear;
+    crystal.subsurfaceMeanFreePath = 0;
+    crystal.subsurfaceOptics = &MineralOptics::veinQuartz();
+    crystal.ior = sand.ior = QuartzPhase::hostIor;
+    a->shader()->setGgx(crystal);
+    a->setColor(Color(0));
+    near->shader()->setGgx(crystal);
+    sand.sandOptics = &MineralOptics::quartzQS550();
+    sand.sandGrainSize = .00031;
+    sand.sandGrainRadius = .000155;
+    base->setGgx(sand);
+    Bvh pair;
+    pair.addVisible(a);
+    pair.addVisible(near);
+    pair.updateCache();
+    unsigned arrivals = 0, escapes = 0;
+    auto detect = [&](const Visible &object, const Collision &, const v3s &, const Color &w,
+                      const GgxBrdf &, const GgxBrdf::BoundarySample &event) {
+        if (&object == near.get() && event.weight > 0 && !event.reflected && w.r() > 0)
+            ++escapes;
+    };
+    for (unsigned i = 0; i < 2048; ++i)
+    {
+        PathRng::beginSample(512, 47, i);
+        PathRng::Scope branch(PathRng::kWalk);
+        Color w(1);
+        stats = {};
+        Subsurface::RoughWalk walk{{a.get(), &crystal, Color(0)}, &pair, detect, &stats};
+        walk.follow({.00998, -.0001, .004}, d, w);
+        if (stats.chipTransfers) ++arrivals;
+        PathRng::endSample();
+    }
+    std::cout << "50 um gap: " << arrivals << " transfers, " << escapes << " escapes in 2048 paths\n";
+    check(arrivals && escapes && escapes <= arrivals, "missing transport across a 50 um gap");
 }
 
 // Follow a unit-weight probe from an exposed facet until absorption or
@@ -648,7 +707,7 @@ struct ProbeCounts
     Subsurface::SandStats stats;
     unsigned escapedAfterTransfer = 0;
 
-    void probe(const MeshInstance &chip, bool packed, ConnectedProbes &connected, const Scene &scene)
+    static std::pair<v3s, v3s> exposedFacet(const MeshInstance &chip)
     {
         const auto pose = chip.transform();
         v3s top, n;
@@ -674,6 +733,12 @@ struct ProbeCounts
             if (found) break;
         }
         check(found, "no exposed facet for floor probe");
+        return {top, n};
+    }
+
+    void probe(const MeshInstance &chip, bool packed, ConnectedProbes &connected, const Scene &scene)
+    {
+        const auto [top, n] = exposedFacet(chip);
         if (packed) connected.run(chip, top, n, scene);
         for (unsigned i = 0; i < 16; ++i, ++pairs)
         {
@@ -708,7 +773,7 @@ class MaterialScene : public Scene
 public:
     // A deliberately conditioned probe of two nearby real chips. This is
     // a connectivity check, not a frequency estimate for the whole scene.
-    void closePair()
+    void closePair(bool requireTransfer)
     {
         const auto a = std::static_pointer_cast<MeshInstance>(m_nodeDB->getNodeByName("stone1869")->node());
         const auto b = std::static_pointer_cast<MeshInstance>(m_nodeDB->getNodeByName("stone1942")->node());
@@ -727,15 +792,18 @@ public:
         };
         const auto destinations = sites(*b);
         std::vector<std::pair<Site, v3s>> probes;
+        scalar gap = std::numeric_limits<scalar>::infinity();
         for (auto s : sites(*a))
             for (auto t : destinations)
             {
+                if (s.bed != t.bed) continue;
+                gap = std::min(gap, s.p.distance(t.p));
                 const auto d = (t.p-s.p).unit();
-                if (s.bed == t.bed && s.n.dot(d) > .3 && t.n.dot(d) < -.3 && s.p.distance(t.p) < .009)
+                if (s.n.dot(d) > .3 && t.n.dot(d) < -.3 && s.p.distance(t.p) < .009)
                     probes.emplace_back(s,d);
             }
         check(!probes.empty(), "missing facing facets on the close pair");
-        unsigned reached = 0, escaped = 0;
+        unsigned transfers = 0, reached = 0, escaped = 0;
         constexpr unsigned count = 8192;
         for (unsigned i = 0; i < count; ++i)
         {
@@ -750,12 +818,17 @@ public:
             };
             Subsurface::RoughWalk path{{a.get(), &*a->shader()->ggx(), a->color()}, sandAccel(), inspect, &stats};
             path.follow(Subsurface::inside(s.p,s.n), d, weight);
+            if (stats.chipTransfers) ++transfers;
             if (stats.chipTransfers && path.body.solid == b.get()) ++reached;
             PathRng::endSample();
         }
-        std::cout << "Close pair: " << count << " targeted probes, " << reached
-                  << " ended in chip B, " << escaped << " transmitted through its exposed facets\n";
-        check(reached && escaped, "no path between the actual buried chips");
+        std::cout << "Close pair: nearest sampled sites " << gap*1000 << " mm, " << count << " targeted probes, "
+                  << transfers << " with transfers, " << reached << " ended in chip B, " << escaped
+                  << " transmitted through its exposed facets\n";
+        // The calibrated medium can extinguish all transfers across this
+        // relatively wide gap. Require connectivity in the legacy control.
+        if (requireTransfer)
+            check(reached && escaped, "no path between the actual buried chips");
     }
 
     MaterialScene() : Scene(nullptr, "bvh")
@@ -781,9 +854,87 @@ public:
             }
             check(rejected, "invalid grain geometry or scattering distance accepted");
         }
+        for (const auto &setting : std::vector<std::vector<const char *>>{
+                {"subsurfaceOptics = \"unknown\"", "roughBoundary = 1"},
+                {"subsurfaceOptics = \"veinQuartz\""},
+                {"subsurfaceOptics = \"veinQuartz\"", "roughBoundary = 1", "subsurfaceMeanFreePath = 0.002"},
+                {"subsurfaceOptics = \"veinQuartz\"", "roughBoundary = 1", "subsurfaceAnisotropy = 0.35"},
+                {"subsurfaceOptics = \"veinQuartz\"", "roughBoundary = 1", "ior = 1.4"},
+                {"sandOptics = \"quartzQS550\"", "sandGrainSize = 0.001", "sandGrainRadius = 0.0005"},
+                {"sandOptics = \"quartzQS550\"", "sandGrainSize = 0.001", "sandGrainRadius = 0.0005",
+                 "sandSurfaceTransport = 1", "sandScatterDistance = 0.001"}})
+        {
+            std::vector<Attribute> attrs;
+            for (const auto *key : setting) attrs.push_back(m_nodeDB->parseAttribute(key));
+            bed->setAttributes(attrs);
+            bool rejected = false;
+            try { buildShaders(); }
+            catch (const std::invalid_argument &) { rejected = true; }
+            check(rejected, "invalid or double-counted mineral optics");
+        }
         bed->setAttributes(original);
         buildShaders();
         buildGeometries(1);
+    }
+
+    void checkOptics()
+    {
+        const auto sand = std::static_pointer_cast<Shader>(m_nodeDB->getNodeByName("quartz")->node());
+        const auto quartz = std::static_pointer_cast<Shader>(m_nodeDB->getNodeByName("milkyQuartz")->node());
+        auto bed = *sand->ggx(), chip = *quartz->ggx();
+        check(bed.sandOptics == &MineralOptics::quartzQS550() && bed.sandSurfaceTransport &&
+              bed.sandGrainSize == .00031 && bed.sandGrainRadius == .000155 && bed.ior == 1.542 &&
+              bed.sandScatterDistance == 0, "missing QS profile");
+        check(chip.subsurfaceOptics == &MineralOptics::veinQuartz() && chip.hasSubsurface() &&
+              chip.subsurfaceMeanFreePath == 0 && chip.ior == bed.ior && chip.roughBoundary &&
+              chip.subsurfaceSandReturn, "missing inclusion profile");
+        const auto guide = Subsurface::guide(chip, Color(0), v3s::zero);
+        check(guide.r() > 0 && guide.r() < 1 && guide.r() == chip.subsurfaceOptics->guide().r(),
+              "mineral guide used instance tint");
+
+        SandPacking::Packing field{bed.sandGrainRadius/bed.sandGrainSize, bed.sandSeed};
+        PathRng::beginSample(78, 11, 0);
+        unsigned pores = 0;
+        for (unsigned i = 0; i < 100000; ++i)
+            if (!field.at({MU::getRand(100), MU::getRand(100), MU::getRand(100)})) ++pores;
+        PathRng::endSample();
+        check(std::abs(pores/100000. - .5) < .01, "QS packing porosity");
+
+        ConnectedProbes probe;
+        for (const auto &node : m_nodeDB->getNodesByType("vxInstance"))
+        {
+            if (!node->attribute("subsurfaceBed") || node->name().find("stone") != 0) continue;
+            const auto instance = std::static_pointer_cast<MeshInstance>(node->node());
+            const auto [p,n] = ProbeCounts::exposedFacet(*instance);
+            probe.run(*instance, p, n, *this);
+        }
+        std::cout << "Calibrated: porosity " << pores/100000. << ", " << probe.paths << " chip probes, "
+                  << probe.crystals.surfaceExits << " sand exits, " << probe.terrain << " bed probes, "
+                  << probe.surface.sandToChip << " chip entries\n";
+        check(probe.paths == 321*64 && probe.crystals.surfaceExits && probe.surface.sandToChip &&
+              probe.surface.scatterings && probe.surface.surfaceExits, "incomplete mineral transport");
+        closePair(false);
+
+        // Re-run the original contact, neighbourhood and close-pair controls
+        // on the very same mesh instances with the previous optical settings.
+        chip.subsurfaceOptics = nullptr;
+        chip.subsurfaceMeanFreePath = .0024;
+        chip.subsurfaceAnisotropy = .35;
+        chip.subsurfaceDensityVariation = .38;
+        chip.subsurfaceAbsorptionVariation = .18;
+        chip.subsurfaceScale = .28;
+        chip.subsurfaceSeed = 407;
+        quartz->setGgx(chip);
+        std::cout << "Legacy chip walk with QS550 bed\n";
+        closePair(false);
+        bed.sandOptics = nullptr;
+        chip.ior = bed.ior = 1.54;
+        bed.sandGrainSize = .0015;
+        bed.sandGrainRadius = .00084;
+        bed.sandScatterDistance = .003;
+        sand->setGgx(bed);
+        quartz->setGgx(chip);
+        std::cout << "Legacy optical controls\n";
     }
 
     GgxMaterial checkChips()
@@ -913,12 +1064,21 @@ void boundaryTest(const GgxMaterial &medium)
 }
 }
 
-int main()
+int main(int argc, char **argv)
 {
     try
     {
         GeoGrid::setBackend(MeshBackend::kBvh);
         PathRng::setEnabled(true);
+        if (argc == 2 && std::string(argv[1]) == "--fit-sand")
+        {
+            const auto fit = QuartzSandFit::fit();
+            std::cout << std::setprecision(16) << "QS550 fitted rates per metre: "
+                      << fit.absorption << " absorption, " << fit.scattering << " scattering\n";
+            return 0;
+        }
+        opticsTest();
+        sandFitTest();
         flightTest(.002);
         flightTest(.004);
         bedSyntaxTest();
@@ -927,11 +1087,13 @@ int main()
         returnTest();
         packingTest();
         mineralTest();
-        halfSpaceTest();
+        halfSpaceTest(false);
+        halfSpaceTest(true);
         connectedTest();
         MaterialScene scene;
+        scene.checkOptics();
         boundaryTest(scene.checkChips());
-        scene.closePair();
+        scene.closePair(true);
         std::cout << "Quartz transport checks passed\n";
     }
     catch (const std::exception &error)

@@ -21,14 +21,17 @@ class GritTests(unittest.TestCase):
         for opaque, crystal in zip(a, b):
             if 'name = "quartz"' in opaque:
                 self.assertEqual(grit.packed_bed(opaque), crystal)
-                packing = ('    sandGrainRadius = 0.00084\n    sandScatterDistance = 0.003\n'
+                packing = ('    sandGrainRadius = 0.000155\n    sandOptics = "quartzQS550"\n'
                            '    sandSurfaceTransport = 1\n')
                 self.assertEqual(crystal.count(packing), 1)
-                self.assertEqual(crystal.replace(packing, ''), opaque)
+                self.assertEqual(crystal.replace(packing, ''), opaque.replace('ior = 1.54', 'ior = 1.542')
+                                 .replace('sandGrainSize = 0.0015', 'sandGrainSize = 0.00031'))
                 continue
             if 'name = "milkyQuartz"' in opaque:
                 self.assertNotIn('subsurfaceMeanFreePath', opaque)
-                self.assertIn('subsurfaceMeanFreePath = 0.0024', crystal)
+                self.assertIn('subsurfaceOptics = "veinQuartz"', crystal)
+                self.assertNotIn('subsurfaceMeanFreePath', crystal)
+                self.assertIn('ior = 1.542', crystal)
                 self.assertIn('roughBoundary = 1', crystal)
                 self.assertIn('subsurfaceSandReturn = 1', crystal)
                 self.assertIn(grit.finishes(True), (grit.OUT / 'fallen-quartz.vx').read_text())

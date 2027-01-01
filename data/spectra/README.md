@@ -2,6 +2,34 @@
 
 The GGX `conductor` setting selects one of the three immutable profiles below. The renderer embeds the tables at build time. Optical constants use the dimensionless complex index `n + i k` relative to air, with positive extinction coefficient `k`. Wavelengths are in nanometres.
 
+## Quartz and sand
+
+The two [mineral profiles](../../source/MineralOptics.cpp) use different experiments. Each rate is per metre of travel in solid mineral. Air pores have no mineral extinction. These are RGB approximations with distinct uncertainties.
+
+### Vein quartz
+
+The [Herbin et al. (2023) S1 table](https://eodg.atm.ox.ac.uk/ARIA/data_files/Minerals/Quartz/Quartz_%28Herbin_et_al_2023%29/quartz_Herbin_2023.ri) reports optical constants retrieved from randomly oriented airborne crystalline quartz particles smaller than 63 µm. [The paper](https://doi.org/10.1080/02786826.2023.2165899) describes the inversion. We use three rows as a proxy for the host mineral. Applying these constants to centimetre-scale material has substantial uncertainty, particularly the small imaginary part of the index. The scene uses a single refractive index of 1.542. No birefringence or wavelength-dependent paths are implied.
+
+| Channel | Wavenumber (cm⁻¹) | Vacuum wavelength (nm) | k | Absorption (m⁻¹) | Modelled scattering (m⁻¹) | Mean scattering cosine |
+|---|---:|---:|---:|---:|---:|---:|
+| R | 16100 | 621.12 | 6.28332 × 10⁻⁶ | 127.12 | 6281 | 0.9502 |
+| G | 18200 | 549.45 | 5.54056 × 10⁻⁶ | 126.72 | 6742 | 0.9540 |
+| B | 21700 | 460.83 | 4.62559 × 10⁻⁶ | 126.14 | 5656 | 0.9458 |
+
+Absorption follows `σa = 4π k × 100 × wavenumber`. We exclude the scattering of the aerosol particles in air. The [inclusion model](../../source/QuartzPhase.cpp) uses a different specimen. [Kinnunen (1989), table 2, specimen 3](https://www.geologinenseura.fi/sites/geologinenseura.fi/files/sgs_bt_061_2_pages_197_208.pdf#page=5) measured a 0.917% fluid inclusion fraction and a mean inclusion intercept of 3.13 µm in vein quartz from Palokiimaselkä. The model replaces the varied inclusions with equal spheres of radius ¾ of that intercept. It approximates their contents with [distilled water at 20 °C](https://doi.org/10.1364/AO.46.003811). This omits brine concentration, vapour bubbles, size dispersion, clustering and cracks.
+
+For independent spheres, the number of geometric interceptions per metre is the volume fraction divided by the mean intercept. Multiplying by the Lorenz–Mie scattering efficiency gives `σs`. We integrate the unpolarized angular response over 16,384 bins per band and sample the resulting distributions directly. Only the denoising guide uses the reduced rate `σs (1 − g)`. At each flight, the current RGB weights determine the channel proposal. Both the distance and direction estimators divide by the corresponding mixture probability. Absorption acts along the entire travelled segment, including any clipped leg up to a boundary.
+
+### Quartz sand
+
+[Shepard and Helfenstein (2007), tables 1 and 2](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2005JE002625) report a 310 ± 80 µm quartz sand sample with about 50% porosity. Their 550 nm baseline photometric inversion gives a whole-grain albedo of 0.95 and two-term Henyey–Greenstein parameters b = 0.21 and c = −0.55. The mean cosine in the direction of travel is −bc = 0.1155. The authors discuss non-uniqueness of the fitted parameters.
+
+The [numerical fit](../../tools/quartz_sand_fit.h) samples the projected disc of an isolated 310 µm sphere in air, including Fresnel reflection, refraction, repeated internal reflections, isotropic internal scattering and absorption. It matches those two whole-grain moments by varying the two internal rates. This yields approximately **107.55 m⁻¹ absorption** and **7,260 m⁻¹ scattering**. The extra digits in code reproduce the fit. These effective rates depend on the assumed shape and internal phase function. They are inferred from photometry of packed grains and are not unique measurements of the crystal interior.
+
+We apply the 550 nm result equally to RGB. The model does not infer a yellow absorption spectrum from one wavelength. All resolved bed grains use this profile. The surface shader's `sandQuartzFraction` still influences surface detail. The nominal diameter and spacing match the sample mean and approximate its porosity, while the packing clips overlapping grains and omits the measured size distribution.
+
+An independent bulk benchmark has different conditions. [Kühl and Jørgensen (1994), table 2](https://www.mbl.ku.dk/MKuhl/pages/PDF/Kuhl%26Jorgensen1994.pdf) report an asymptotic attenuation of 2.33 mm⁻¹ and derived absorption of 0.86 ± 0.10 mm⁻¹ for a **bed** of dry 125–250 µm grains at 650 nm. These values include the effects of the granular medium. A future comparison should reproduce their experiment before comparing bulk observables. Neither number is an input to the solid-grain walk.
+
 ## Copper and gold
 
 [Johnson and Christy, *Optical Constants of the Noble Metals* (1972)](https://doi.org/10.1103/PhysRevB.6.4370) measured these metals at room temperature. The [copper](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/Cu/nk/Johnson.yml) and [gold](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/Au/nk/Johnson.yml) tabulations come from the RefractiveIndex.INFO database under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).

@@ -91,7 +91,7 @@ bool MeshInstance::subsurfaceExposed(const v3s &point, SandContact *sand) const
 			return false;
 		const auto shader = bed->shader();
 		if (!shader || !shader->ggx() || !shader->ggx()->hasSand() ||
-			shader->ggx()->subsurfaceMeanFreePath > 0)
+			shader->ggx()->hasSubsurface())
 		{
 			// No return through the copper below a layer of loose grains.
 			sand->bed = nullptr;

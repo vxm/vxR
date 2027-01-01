@@ -504,7 +504,7 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	const scalar grazing = schlickWeight(m_nv);
 	const scalar trans = 1 - dielectric;
 	m_diffuse = m_albedo * (baseArea * trans * trans * (m_matched ? 1 : 1 - grazing));
-	if (material.subsurfaceMeanFreePath > 0 || lobes == Lobes::InterfaceOnly)
+	if (material.hasSubsurface() || lobes == Lobes::InterfaceOnly)
 		m_diffuse = Color::zero;
 	else if (material.diffuseSigma > 0 && metal < 1)
 	{

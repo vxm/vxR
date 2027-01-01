@@ -11,6 +11,7 @@ namespace vxCore
 class Visible;
 class Conductor;
 struct PatinaReflectance;
+struct MineralOptics;
 struct ProjectedLobes;
 
 struct GgxMaterial
@@ -47,6 +48,8 @@ struct GgxMaterial
 	scalar anisotropyRotation = 0; // degrees about the shading normal
 
 	scalar subsurfaceMeanFreePath = 0; // world units, zero keeps the local base
+	const MineralOptics *subsurfaceOptics = nullptr;
+	bool hasSubsurface() const { return subsurfaceOptics || subsurfaceMeanFreePath > 0; }
 
 	bool roughBoundary = false;
 	bool subsurfaceGuides = false;
@@ -64,6 +67,7 @@ struct GgxMaterial
 	scalar sandGrainSize = 0;
 	scalar sandGrainRadius = 0;
 	scalar sandScatterDistance = 0;
+	const MineralOptics *sandOptics = nullptr;
 	bool sandSurfaceTransport = false;
 	scalar sandQuartzFraction = 0.38;
 	scalar sandRelief = 0.32;
