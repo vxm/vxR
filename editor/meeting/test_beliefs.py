@@ -50,6 +50,12 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             share(initial_records(), "Mara", ["notice"], ["Ivo"])
 
+    def test_notice_threshold(self):
+        for rating, expected in [(0.57, "Garden"), (4 / 7, "Garden"), (0.58, "Atrium")]:
+            sources = dict(SOURCES, notice=replace(SOURCES["notice"], reliability=rating))
+            state = snapshot({"Mara": tuple(sources)}, sources)["Mara"]
+            self.assertEqual(state["recommendation"], expected)
+
     def test_late_delivery_counts_same_origin_once(self):
         records = initial_records()
         opening = snapshot(records)

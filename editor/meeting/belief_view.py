@@ -56,6 +56,8 @@ article{background:var(--pale);border-top:3px solid var(--accent);padding:18px}
 .track::after{content:"";position:absolute;left:var(--cut);top:-2px;height:9px;border-left:2px solid var(--ink)}
 .below{background:#ad6638}.delta{color:var(--rust);font-weight:bold}
 #results{border-top:2px solid var(--ink);margin:28px 0;padding-top:22px}
+#rating{width:100%;margin:8px 0;accent-color:var(--accent)}
+#whatif{background:var(--pale);padding:16px;margin-top:16px}
 table{width:100%;border-collapse:collapse;text-align:left;margin:12px 0;font-size:14px}
 th,td{border-bottom:1px solid var(--line);padding:8px 3px}th[scope=row]{font-weight:500;width:34%}
 thead th{color:var(--mute)}summary{cursor:pointer;color:var(--accent);margin-top:14px}
@@ -99,6 +101,12 @@ A star means the raw choice flipped when the two options switched places. Each v
 <table id="margins" aria-label="Combined score differences"></table></details></section>
 <section><h2>Which sources mattered?</h2><p class="note" id="policy"></p>
 <table id="outcomes" aria-label="Rule recommendations"></table>
+<div id="whatif" hidden>
+<label for="rating"><b>Try a different drilling notice reliability</b></label>
+<input type="range" id="rating" min="50" max="99.9" step="0.1">
+<output for="rating" id="recalculated" aria-live="polite"></output>
+<p class="note">Final evidence · All four seats · Rule only. The recorded model votes stay fixed.</p>
+</div>
 <details open><summary>Recalculate the rule with different evidence</summary>
 <p class="note">Removing a record also removes every copy. Bold marks a change from the final rule recommendation. These are calculations without a model call.</p>
 <table id="drop" aria-label="Rule recommendations under evidence changes"></table></details></section>
@@ -147,6 +155,31 @@ if(Object.keys(margins).length){
 const controls=Object.entries(end.controls).map(([id,v])=>[changedSource(id),v]);
 if(weaker)controls.push([changedWeight,recommendations(weaker)]);
 table("drop","Change",controls,recommendations(last));
+// What-if analysis is local to the page. Change one record in the final file,
+// without editing a state, querying the model or applying a relay a second time.
+const rating=$("rating"), finalState=last.states[names[0]];
+if(start.sources.notice&&finalState.sources.includes("notice")&&names.every(n=>
+    last.states[n].sources.length===finalState.sources.length&&
+    finalState.sources.every(id=>last.states[n].sources.includes(id)))){
+  $("whatif").hidden=false;
+  rating.value=100*start.sources.notice.reliability;
+  rating.oninput=()=>{
+    const reliability=Number(rating.value)/100;
+    let logOdds=0;
+    for(const id of finalState.sources){
+      const s=start.sources[id];
+      if(s.fact!==start.sources.notice.fact)continue;
+      const r=id==="notice"?reliability:s.reliability;
+      logOdds+=(s.supports?1:-1)*Math.log(r/(1-r));
+    }
+    const quiet=1/(1+Math.exp(-logOdds));
+    const p={...finalState.probabilities,[start.sources.notice.fact]:quiet};
+    const qualifies=v=>[p.guests,p[v+"_seats"],p[v+"_quiet"]].every(x=>x>=start.threshold);
+    const decision=qualifies("garden")?"Garden":qualifies("atrium")?"Atrium":"Wait";
+    $("recalculated").textContent=pct(reliability)+" reliable · "+pct(quiet)+" chance of quiet in the Garden · "+decision;
+  };
+  rating.oninput();
+}
 if(end.probes){
   $("checks").hidden=false;
   const probes=Object.entries(end.probes).map(([id,p])=>[id==="weaker_notice"?changedWeight:changedSource(id),p.votes,p.unstable]);
@@ -194,7 +227,7 @@ function show(i){
   $("quote").textContent=i?t.say:"Which venue can seat everyone in quiet?";
   $("heard").textContent=i?"Heard by "+(t.heard.join(", ")||"nobody")+
     (t.missed.length?" · Missed by "+t.missed.join(", "):"")+
-    (t.diagnostic?.stop==="limit"?" · Token limit reached":""):"Each person begins with their own records.";
+    (t.diagnostic?.stop==="limit"?" · Token limit reached":t.diagnostic?.stop==="newline"?" · Stopped at newline":""):"Each person begins with their own records.";
   if(i){
     add(area,"h2",t.cards.length?"Shared evidence":"No records shared");
     for(const id of t.cards){
@@ -221,7 +254,7 @@ for(const [id,t] of [["miss",missed],["relay",relay],["last",last]]){
 seek.max=turns.length;seek.oninput=()=>show(+seek.value);
 $("back").onclick=()=>show(index-1);$("next").onclick=()=>show(index+1);
 document.onkeydown=e=>{
-  if(e.target===seek||e.altKey||e.metaKey||e.ctrlKey)return;
+  if(e.target===seek||e.target===rating||e.altKey||e.metaKey||e.ctrlKey)return;
   if(e.key==="ArrowLeft")$("back").click();
   if(e.key==="ArrowRight")$("next").click();
 };

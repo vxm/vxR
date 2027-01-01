@@ -49,6 +49,10 @@ The two presentations describe the same underlying probabilities. The default al
 * **Evidence only** removes every utterance while retaining final records. **Initial + chat** restores opening records with each person's final transcript. A transcript can still mention a fact missing from the records.
 * The rule is recalculated without each original and all its copies. The model separately revotes without conversation after removing the drilling notice, the sound check or the chair inspection, one at a time. A final probe changes only the notice rating to 55%. None of these replays modifies the live beliefs.
 
+The reliability slider uses the final records and recalculates only the rule. Yesterday's walkthrough starts the Garden at 80% confidence in quiet, or 4 to 1 odds. A conflicting notice of reliability `r` changes those odds to `4 × (1 − r) / r`. At the 75% confidence threshold, the required odds are 3 to 1. The Garden qualifies through `r = 4/7` (about 57.14%). Above that, the rule recommends the Atrium if its capacity and quiet are adequately supported. Without the sound check, or without the Atrium floor plan, the rule waits. These thresholds describe the experiment's assumptions and cannot measure human trust.
+
+In [the first two runs](../INSTANCE_RESEARCH.md#which-evidence-changes-a-private-decision), the rule ended with four recommendations for the Atrium while the local model kept voting for the Garden. The fixed wording run took 189.6 seconds at 505.8 MiB peak process RSS. The likely-first run took 169.1 seconds at 518.1 MiB. Both used the small CPU worker sequentially.
+
 ## Free-form discussion
 
 Run `editor/meeting/rocket.sh --discussion` from vxR. Open `meeting.html` in the printed directory. Select **First words** to read the exchange. Click a line to see who heard it and which earlier remarks that speaker received. Select any private ballot to see its input and both option orders. All results are visible to the observer.

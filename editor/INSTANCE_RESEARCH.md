@@ -164,6 +164,25 @@ printf '%s\n' '0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0' | editor/build/crowd_coopera
 printf '%s\n' '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0' | editor/build/crowd_cooperate --replay 64 .14 1.4 1.05 271828 1
 ```
 
+## Which evidence changes a private decision?
+
+The [Rocket-Next belief experiment](meeting/README.md#private-beliefs) gives each seat its own set of source IDs, estimated probabilities and recorded history. A listener can miss a document and receive it later from another person. Repeating one origin never increases the weight of that origin. Source exchange follows a scripted schedule, while the model supplies speech and ballots.
+
+We ran two versions with the same four people and records. The default showed the probability of each original proposition. The alternative expressed an unlikely proposition through its more likely opposite. The sound engineer's drilling notice changed from 7.5% quiet to 92.5% noisy. The facts and the rule did not change.
+
+| Evidence delivered | Mara | Ivo | Bea | Nico |
+| --- | --- | --- | --- | --- |
+| Opening rule recommendation | Garden | Garden | Garden | Wait |
+| Bea shares the Atrium sound check | Garden | Garden | Garden | Atrium |
+| Nico shares the drilling notice | Garden | Atrium | Atrium | Atrium |
+| Bea relays Nico's document | Atrium | Atrium | Atrium | Atrium |
+
+The effect of a document depended on what the listener already knew. Nico already had the notice. He needed confirmation of a quiet alternative. Mara missed his report. Her estimate for a quiet Garden fell from 80% to 7.55% only when the copy reached her. Without the original notice, everyone preferred the Garden. Without the Atrium sound check or seating plan, everyone waited. Removing the extra chair inspection made no difference.
+
+**Model result.** We checked 88 API replies across both runs, including 16 generated remarks and 72 ballots with the control replays. Each individual pass selected its first option. Combining scores across both option orders gave the Garden on every ballot. In the silent final-evidence comparison, switching the wording reduced the average Garden score advantage from 1.515 to 1.475 logits. These scores are sensitive to prompt wording. They provide no reliable evidence of persuasion. Generated speech sometimes contradicted the source or attributed a remark to the wrong speaker.
+
+**Next test.** Swap venue names and remove the default Garden preference independently. Compare the model with an abstaining policy before using a ballot to drive crowd motion. Treat the source reliabilities as experimental inputs and test correlated sources before using these estimates outside the toy scene.
+
 ## Proposed work in order
 
 ### 1. Let a simulation travel with the scene
