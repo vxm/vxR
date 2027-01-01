@@ -8,6 +8,7 @@
 @property(nonatomic, readonly) InteractionTrace *trace;
 @property(nonatomic, readonly) InteractionComparison *comparison;
 @property(nonatomic, readonly) NSUInteger index, listener;
+@property(nonatomic, readonly) int stageTick;
 @property(nonatomic, readonly) NSDictionary *turn, *event, *before, *after;
 @property(nonatomic, readonly) NSString *name, *ballot, *vote;
 @property(nonatomic, readonly) BOOL unstable;

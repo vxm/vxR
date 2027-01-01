@@ -1,5 +1,6 @@
 #import "InteractionMoment.h"
 #import "StudioIO.h"
+#include <algorithm>
 
 using namespace studio;
 namespace fs=std::filesystem;
@@ -21,6 +22,23 @@ namespace fs=std::filesystem;
     _event=[comparison turnAt:index branch:@"both"];
     _stage=comparison.stage;
     _stage.speaker=(int)[trace.names indexOfObject:_turn[@"speaker"]];
+    // Render the middle of simultaneous emissions when possible. Sound
+    // overlap at an individual listener may differ by a few milliseconds.
+    _stage.silent=![_event[@"spoken"] boolValue];
+    auto start=[_event[@"start"] longLongValue], end=[_event[@"end"] longLongValue];
+    for (NSUInteger i=0;i<trace.turns.count;++i) if (i!=index) {
+        auto other=[comparison turnAt:i branch:@"both"];
+        auto a=std::max(start,[other[@"start"] longLongValue]);
+        auto b=std::min(end,[other[@"end"] longLongValue]);
+        if (a<b || (_stage.silent && [other[@"start"] longLongValue]==start)) {
+            start=a;
+            end=b;
+            break;
+        }
+    }
+    _stageTick=SimulationClock::tick(start+(end-start)/2);
+    for (NSString *name in [comparison sampleAtTick:_stageTick branch:@"both"][@"speakers"])
+        if (![name isEqual:_turn[@"speaker"]]) _stage.concurrent=(int)[trace.names indexOfObject:name];
     // When scrubbing across the listener's own turn, show the next seat.
     _listener=int(listener)==_stage.speaker?(listener+1)%trace.names.count:listener;
     _name=trace.names[_listener];
@@ -38,7 +56,10 @@ namespace fs=std::filesystem;
     const auto &ray=_sight.centre();
     NSString *hit=ray.hit==SightRay::divider?@"divider":_trace.names[ray.hit];
     return @{
-        @"format":@"vxRStudio.Interaction.2", @"recording":_trace.path,
+        @"format":@"vxRStudio.Interaction.3", @"recording":_trace.path,
+        @"clock":_comparison.report[@"clock"],@"stageTick":@(_stageTick),
+        @"atStageTick":[_comparison sampleAtTick:_stageTick branch:@"both"],
+        @"concurrentSpeaker":_stage.concurrent<0?NSNull.null:_trace.names[_stage.concurrent],
         @"participants":_trace.start[@"agents"], @"sourceCards":_trace.start[@"sources"],
         @"goal":_trace.start[@"goal"], @"settings":_comparison.report[@"settings"],
         @"hearingThresholdDb":_trace.start[@"hearing_threshold_db"], @"ruleThreshold":_trace.start[@"threshold"],

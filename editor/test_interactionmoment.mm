@@ -20,6 +20,19 @@ int main(int argc, const char **argv) {
                 return [[InteractionMoment alloc] initWithComparison:run index:turn-1 listener:listener];
             };
             auto report=select(4,0), blocked=select(4,0,178), relay=select(7,0), half=select(4,0,142);
+            auto request=[&](int ms) {
+                auto run=[[InteractionComparison alloc] initWithTrace:trace
+                    settings:InteractionSettings{142,0,true,true,{ms,250,500,0}}];
+                return [[InteractionMoment alloc] initWithComparison:run index:4 listener:2];
+            };
+            auto overlap=request(600), lost=request(2200);
+            CHECK([overlap.event[@"listeners"][@"Bea"][@"reception"] isEqual:@"interrupted"]);
+            CHECK(!overlap.stage.silent && overlap.stage.concurrent==1 && overlap.stageTick>=11*simulationHz);
+            CHECK(lost.stage.silent && lost.stage.concurrent==1 && lost.stageTick==11*simulationHz);
+            CHECK(interactionScene(overlap.stage).find("Mara_speaker")!=std::string::npos);
+            CHECK(interactionScene(overlap.stage).find("Ivo_speaker")!=std::string::npos);
+            CHECK(interactionScene(lost.stage).find("Mara_speaker")==std::string::npos);
+            CHECK(interactionScene(lost.stage).find("Ivo_speaker")!=std::string::npos);
             auto withheld=select(7,0,178);
             CHECK([report.name isEqual:@"Mara"] && [report.turn[@"speaker"] isEqual:@"Nico"]);
             CHECK([report.turn[@"missed"] containsObject:report.name]);

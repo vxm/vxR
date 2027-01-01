@@ -29,5 +29,8 @@ struct InteractionSettings {
 - (studio::InteractionSettings)settings;
 - (const studio::InteractionStage &)stage;
 - (NSDictionary *)turnAt:(NSUInteger)index branch:(NSString *)branch;
+// Absolute simulation time, on the same grid as evaluateParticles and
+// CrowdSimulation::evaluate. No turn outcome is visible before perception.
+- (NSDictionary *)sampleAtTick:(int)tick branch:(NSString *)branch;
 - (NSString *)saveLogIn:(NSString *)parent;
 @end

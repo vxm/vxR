@@ -83,7 +83,7 @@ struct Plan {
         const auto &seat=stage.seats[i];
         auto p=plan.at(seat);
         auto name=_moment.trace.names[i];
-        bool speaking=i==stage.speaker, listening=i==int(_moment.listener);
+        bool speaking=(i==stage.speaker && !stage.silent) || i==stage.concurrent, listening=i==int(_moment.listener);
         NSDictionary *input=_moment.event[@"listeners"][name];
         bool heard=[input[@"heard"] boolValue], seen=[input[@"seen"] boolValue];
         if (speaking || listening) {
@@ -95,7 +95,8 @@ struct Plan {
         const double x=p.x+(seat.x>0?66:seat.x<0?-66:0);
         const double y=p.y+(seat.z>0?-39:seat.z<0?39:0);
         caption(name,{x,y+(seat.z?0.:9.)},14,white,true);
-        NSString *status=speaking?@"Speaking":heard?(seen?@"Both":@"Heard"):(seen?@"Saw":@"Neither");
+        NSString *status=speaking?@"Speaking":stage.silent?(i==stage.speaker?@"Too late":@"—"):
+            [input[@"reception"] isEqual:@"interrupted"]?@"Masked":heard?(seen?@"Both":@"Heard"):(seen?@"Saw":@"Neither");
         auto color=speaking?seat.color:(heard?teal:orange);
         if (seat.z) caption(status,{p.x+78,p.y},12,color);
         else caption(status,{x,y-10},12,color);
@@ -110,6 +111,7 @@ struct Plan {
     InteractionMoment *_moment;
     InteractionMap *_map;
     NSPopUpButton *_logs,*_listener,*_noise;
+    NSPopUpButton *_mara,*_bea,*_ivo,*_nico;
     NSSegmentedControl *_timeline,*_inspector,*_camera,*_policy;
     NSButton *_divider,*_preview,*_edit,*_trolley,*_copyLog;
     NSSlider *_height;
@@ -119,14 +121,14 @@ struct Plan {
     NSUInteger _preferred;
 }
 - (instancetype)init {
-    constexpr double w=1080,h=676,right=650;
+    constexpr double w=1080,h=718,right=650;
     auto window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,w,h)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     if (!(self=[super initWithWindow:window])) return nil;
     window.title=@"Interaction Lab";
     window.releasedWhenClosed=NO;
-    window.contentMinSize=NSMakeSize(1040,626);
+    window.contentMinSize=NSMakeSize(1040,668);
     window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     window.backgroundColor=ink(0x19232e);
     [window center];
@@ -207,8 +209,26 @@ struct Plan {
     _preview.bezelColor=ink(0x157467);
     _preview.toolTip=@"Freeze this turn and render a 640 × 360 preview with two CPU workers.";
     _edit.toolTip=@"Open a separate editable copy in Studio. You can save any current edits first.";
-    _status=label(@"",22,638,w-50,12,grey,bottom|NSViewWidthSizable);
-    _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Event log"],@selector(inspect:));
+    auto timing=[&](NSString *name,double x,bool early) {
+        auto popup=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        for (int ms=0;ms<=(early?1000:3000);ms+=50) {
+            [popup addItemWithTitle:[NSString stringWithFormat:@"%@ %@   %d ms",name,early?@"early":@"delay",ms]];
+            popup.lastItem.tag=ms;
+        }
+        popup.target=self; popup.action=@selector(timingChanged:);
+        popup.toolTip=early?@"Start speaking earlier and keep the same ending.":
+                           @"Wait after the previous voice finishes at this seat.";
+        add(popup,x,638,182,30,bottom);
+        return popup;
+    };
+    _mara=timing(@"Mara",18,false); _bea=timing(@"Bea",202,false);
+    _ivo=timing(@"Ivo",386,true); _nico=timing(@"Nico",570,true);
+    [self setTiming:MeetingTiming{}];
+    button(@"Reset timing",@selector(resetTiming:),756,637,122,bottom);
+    button(@"Try overlap",@selector(tryOverlap:),884,637,128,bottom).toolTip=
+        @"Use a 142 cm divider, masked report, 600 ms response and 500 ms early interruption. Follow Bea on turn 5.";
+    _status=label(@"",22,680,w-50,12,grey,bottom|NSViewWidthSizable);
+    _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing"],@selector(inspect:));
     add(_inspector,right,101,w-right-21,30,side|top);
     auto scroll=[NSScrollView new];
     scroll.hasVerticalScroller=YES;
@@ -292,6 +312,28 @@ struct Plan {
     [self refresh:nil];
 }
 - (void)listen:(id)sender { [self selectSeat:_listener.selectedItem.tag]; }
+- (void)setTiming:(MeetingTiming)t {
+    [_mara selectItemWithTag:t.maraMs]; [_bea selectItemWithTag:t.beaMs];
+    [_ivo selectItemWithTag:t.ivoEarlyMs]; [_nico selectItemWithTag:t.nicoEarlyMs];
+}
+- (void)timingChanged:(id)sender {
+    _inspector.selectedSegment=4;
+    [self refresh:nil];
+}
+- (void)resetTiming:(id)sender {
+    [self setTiming:MeetingTiming{}];
+    [self timingChanged:nil];
+}
+- (void)tryOverlap:(id)sender {
+    [_noise selectItemAtIndex:0];
+    _policy.selectedSegment=0;
+    _trolley.state=_divider.state=NSControlStateValueOn;
+    _height.intValue=142;
+    _timeline.selectedSegment=4;
+    _preferred=2;
+    [self setTiming:MeetingTiming{600,250,500,0}];
+    [self timingChanged:nil];
+}
 - (void)jump:(NSButton *)sender {
     if (!_trace) return;
     _timeline.selectedSegment=sender.tag-1;
@@ -301,7 +343,8 @@ struct Plan {
     if (!_trace) return;
     try {
         InteractionSettings settings{_divider.state==NSControlStateValueOn?_height.intValue:0,
-            (int)_noise.indexOfSelectedItem,_policy.selectedSegment==0,_trolley.state==NSControlStateValueOn};
+            (int)_noise.indexOfSelectedItem,_policy.selectedSegment==0,_trolley.state==NSControlStateValueOn,
+            {(int)_mara.selectedTag,(int)_bea.selectedTag,(int)_ivo.selectedTag,(int)_nico.selectedTag}};
         if (_comparison.trace!=_trace || !(_comparison.settings==settings)) {
             auto next=[[InteractionComparison alloc] initWithTrace:_trace settings:settings];
             _logPath=[next saveLogIn:ns((root()/"images/editor/interactions/logs").string())];
@@ -332,16 +375,20 @@ struct Plan {
     _map.needsDisplay=YES;
     _heightValue.stringValue=[NSString stringWithFormat:@"%d cm",_height.intValue];
     _heightValue.textColor=ink(m.stage.dividerCm?white:grey);
-    _heading.stringValue=[NSString stringWithFormat:@"Turn %lu    %@   →   %@",m.index+1,m.turn[@"speaker"],m.name];
+    _heading.stringValue=[NSString stringWithFormat:@"T%lu    %@  →  %@     %.3f s",m.index+1,m.turn[@"speaker"],
+                          m.name,SimulationClock::seconds(SimulationClock::ticks(m.stageTick))];
     const auto &s=m.sight;
     const auto &ray=s.centre();
     NSDictionary *input=m.event[@"listeners"][m.name];
     bool heard=[input[@"heard"] boolValue];
-    _signal.stringValue=[NSString stringWithFormat:@"Head visible  %.1f%%      ·      %@  %+.2f dB SNR      ·      Rule  %@",
-        100.*s.visible/s.samples,heard?@"Heard":@"Missed",[input[@"snrDb"] doubleValue],m.after[@"recommendation"]];
+    bool interrupted=[input[@"reception"] isEqual:@"interrupted"];
+    _signal.stringValue=m.stage.silent?@"No speech. The next speaker took the floor before this response.":
+        [NSString stringWithFormat:@"Head visible  %.1f%%      ·      %@  %+.2f dB SNR      ·      Rule  %@",
+        100.*s.visible/s.samples,heard?@"Heard":interrupted?@"Interrupted":@"Missed",
+        [input[@"snrDb"] doubleValue],m.after[@"recommendation"]];
     _distance.stringValue=[NSString stringWithFormat:@"%d of %d rays reach the head. Centre ray hits %@ at %.3f m.",
         s.visible,s.samples,ray.hit==SightRay::divider?@"the divider":_trace.names[ray.hit],ray.distance];
-    _status.stringValue=@"Offline simulation    ·    Both means heard and seen. Sight can prompt a request. Only hearing transfers evidence.";
+    _status.stringValue=@"120 Hz    ·    Synthetic speech timing    ·    Both means heard and seen. Masked means overlap prevented reception.";
     _status.toolTip=nil;
     [self inspect:nil];
 }
@@ -358,7 +405,51 @@ struct Plan {
                          NSParagraphStyleAttributeName:style}]];
     };
     auto title=[&](NSString *s) { line(s,teal,12,true); };
-    if (_inspector.selectedSegment==0) {
+    if (_inspector.selectedSegment==4) {
+        NSDictionary *both=_comparison.report[@"branches"][@"both"];
+        NSDictionary *control=_comparison.report[@"timingControl"][@"both"];
+        title(@"FINAL RULE CHOICES    /    DEFAULT  →  TEST");
+        for (NSString *name in _trace.names) {
+            NSString *a=control[@"turns"][7][@"states"][name][@"recommendation"];
+            NSString *b=both[@"turns"][7][@"states"][name][@"recommendation"];
+            bool changed=![a isEqual:b];
+            line([NSString stringWithFormat:@"%@     %@  →  %@",name,a,b],changed?orange:white,14,changed);
+        }
+        line(@"Same room and relay rule. Default responses take 250 ms and no speaker starts early.",grey,12);
+        title([NSString stringWithFormat:@"TURN %lu    /    %@  →  %@",m.index+1,m.turn[@"speaker"],m.name]);
+        auto seconds=[](NSNumber *t) {return SimulationClock::seconds(t.longLongValue);};
+        NSDictionary *input=m.event[@"listeners"][m.name];
+        if (m.stage.silent) {
+            line([NSString stringWithFormat:@"Ready at %.3f s. Lost the floor at %.3f s.",
+                seconds(m.event[@"ready"]),seconds(m.event[@"deadline"])],orange);
+        } else {
+            line([NSString stringWithFormat:@"Speech     %.3f – %.3f s      ·      Stage tick %d",
+                seconds(m.event[@"start"]),seconds(m.event[@"end"]),m.stageTick]);
+            line([NSString stringWithFormat:@"At %@’s seat     %.4f – %.4f s",m.name,
+                seconds(input[@"arrival"]),seconds(input[@"lastSound"])]);
+            double duration=seconds(m.event[@"end"])-seconds(m.event[@"start"]);
+            line([NSString stringWithFormat:@"Clear   %.1f%%      ·      Processed at %.4f s",
+                100*seconds(input[@"clear"])/duration,seconds(input[@"perception"])],
+                [input[@"heard"] boolValue]?teal:orange);
+        }
+        title(@"REQUEST AND RELAY    /    TEST");
+        for (int i:{4,6}) {
+            NSDictionary *event=both[@"turns"][i];
+            NSString *target=i==4?@"Bea":@"Mara";
+            NSDictionary *ear=event[@"listeners"][target];
+            bool sent=[both[i==4?@"requested":@"relayed"] boolValue];
+            NSString *state=!sent?([event[@"spoken"] boolValue]?@"not sent":@"lost the floor"):
+                [ear[@"heard"] boolValue]?@"heard":[ear[@"reception"] isEqual:@"interrupted"]?@"interrupted":@"too quiet";
+            line([NSString stringWithFormat:@"%@  →  %@      %@",event[@"speaker"],target,state],
+                 sent && [ear[@"heard"] boolValue]?teal:orange,13,true);
+            if (sent && [ear[@"overlap"] longLongValue]) {
+                int other=[ear[@"overlapTurn"] intValue]-1;
+                line([NSString stringWithFormat:@"%.1f ms of overlap with %@ at %@’s seat",
+                    1000*seconds(ear[@"overlap"]),both[@"turns"][other][@"speaker"],target],grey,12);
+            }
+        }
+        line(@"Synthetic speech windows. Each message requires at least 80% clear time.",grey,12);
+    } else if (_inspector.selectedSegment==0) {
         NSDictionary *baseline=[_comparison turnAt:m.index branch:@"open"];
         NSDictionary *a=baseline[@"listeners"][m.name], *b=m.event[@"listeners"][m.name];
         title([NSString stringWithFormat:@"TURN %lu    /    OPEN  →  TEST    /    %@",m.index+1,m.name.uppercaseString]);
@@ -366,7 +457,7 @@ struct Plan {
             m.after[@"recommendation"]],white,17,true);
         auto fraction=[](NSDictionary *p){return 100.*[p[@"visible"] doubleValue]/[p[@"samples"] intValue];};
         line([NSString stringWithFormat:@"Head     %.1f%%  →  %.1f%%     ·     cue at 50%%",fraction(a),fraction(b)]);
-        line([NSString stringWithFormat:@"Speech     %+.2f  →  %+.2f dB     ·     cutoff %.1f dB",
+        line(m.stage.silent?@"No speech in this slot.":[NSString stringWithFormat:@"Solo SNR     %+.2f  →  %+.2f dB     ·     cutoff %.1f dB",
             [a[@"snrDb"] doubleValue],[b[@"snrDb"] doubleValue],[_trace.start[@"hearing_threshold_db"] doubleValue]]);
         NSString *route=@{@"direct":@"Direct path",@"side":@"Around the side",@"top":@"Over the top"}[b[@"path"]];
         line([NSString stringWithFormat:@"%@    ·    %.2f dB loss    ·    %.2f ms",
@@ -395,7 +486,8 @@ struct Plan {
         line([report isEqual:@"heardReport"]?@"4    Mara hears Nico directly.":
              [report isEqual:@"noticedMiss"]?@"4    Mara sees Nico speak and misses his words.":
              @"4    Mara misses both the speech and the visual cue.");
-        line([branch[@"requested"] boolValue]?([branch[@"requestReceived"] boolValue]?
+        line(![branch[@"turns"][4][@"spoken"] boolValue]?@"5    Ivo starts before Mara can respond.":
+             [branch[@"requested"] boolValue]?([branch[@"requestReceived"] boolValue]?
              @"5    Mara asks for a repeat. Bea hears her.":@"5    Mara asks, but Bea misses her request."):
              @"5    Mara makes no request.");
         NSString *response=[_comparison turnAt:6 branch:@"both"][@"action"];
@@ -404,7 +496,8 @@ struct Plan {
             NSString *outcome=@{@"added":@"Mara learns about drilling.",@"duplicate":@"Mara already knows.",
                                 @"missed":@"Mara misses it."}[receipt[@"evidence"]];
             line([NSString stringWithFormat:@"7    Bea relays the notice. %@",outcome]);
-        } else line([response isEqual:@"noSource"]?@"7    Bea has no notice to share.":
+        } else line([response isEqual:@"floorLost"]?@"7    Nico starts before Bea can respond.":
+                    [response isEqual:@"noSource"]?@"7    Bea has no notice to share.":
                     @"7    No request reached Bea. She keeps the notice.");
         line(@"Only the indicated channels use the divider. All trials share the same background noise and relay rule.",grey,12);
     } else if (_inspector.selectedSegment==2) {

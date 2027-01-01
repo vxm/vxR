@@ -87,6 +87,16 @@ static void checkRecording(NSString *path) {
     CHECK([final(timed({250,250,0,1000},false),@"both",@"Mara") isEqual:@"Garden"]);
     CHECK([final(timed({0,0}),@"both",@"Mara") isEqual:@"Atrium"]);
     CHECK([timed({600,250,500}).report isEqual:together.report]);
+    // Replay out of order at exact world ticks. Hearing the first part
+    // of a line cannot leak the notice before the last sound is processed.
+    int commit=SimulationClock::tick([[normal turnAt:6 branch:@"both"][@"listeners"][@"Mara"][@"perception"] longLongValue]);
+    auto choice=[&](int tick) -> NSString * {
+        return [normal sampleAtTick:tick branch:@"both"][@"states"][@"Mara"][@"recommendation"];
+    };
+    CHECK([choice(commit) isEqual:@"Atrium"] && [choice(commit-1) isEqual:@"Garden"]);
+    CHECK([choice(commit+1) isEqual:@"Atrium"] && [choice(0) isEqual:@"Garden"]);
+    CHECK([[together sampleAtTick:11*simulationHz branch:@"both"][@"speakers"] count]==2);
+    CHECK([[late sampleAtTick:11*simulationHz branch:@"both"][@"speakers"] count]==0);
     for (InteractionComparison *run in @[normal,together,late,interrupt,timed({3000,3000,1000,1000})]) {
         long long last=-1;
         NSDictionary *leg=run.report[@"branches"][@"both"];
@@ -101,6 +111,7 @@ static void checkRecording(NSString *path) {
                 CHECK(at<=[t[@"snapshot"] longLongValue]);
             }
         }
+        CHECK([[run sampleAtTick:19*simulationHz branch:@"both"][@"states"] isEqual:leg[@"turns"][7][@"states"]]);
     }
     CHECK(![quiet.report[@"branches"][@"open"][@"requested"] boolValue]);
     CHECK([quiet.report[@"branches"][@"soundOnly"][@"requested"] boolValue]);

@@ -162,9 +162,9 @@ struct StageWriter {
         }
     }
 
-    void figure(const StageSeat &seat, const StageSeat *speaker) {
+    void figure(const StageSeat &seat, const StageSeat *speaker, const StageSeat *other) {
         const auto first = count;
-        const bool talking = &seat == speaker;
+        const bool talking = &seat == speaker || &seat == other;
         const std::string id = seat.name + "_";
         const Vec p{seat.x,0,seat.z};
         const Vec front = (speaker && !talking ? head(*speaker) - head(seat) : p * -1).unit({0,0,1});
@@ -218,8 +218,9 @@ std::string interactionScene(const InteractionStage &stage) {
             throw std::invalid_argument("Divider must finish above the table and at most 178 cm from the floor.");
         set.divider(stage.dividerTop());
     }
+    const auto other=find(stage.concurrent);
     for (const auto &seat : stage.seats)
-        if (&seat != observer) set.figure(seat, speaker);
+        if (&seat != observer) set.figure(seat, stage.silent?other:speaker, other);
 
     auto doc = Document::parse(set.out.str());
     for (const auto &group : set.groups) doc.createGroup(group.first, group.second);

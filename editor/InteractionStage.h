@@ -15,6 +15,8 @@ struct InteractionStage {
     std::vector<StageSeat> seats;
     int speaker = -1, observer = -1;
     int dividerCm = 0; // Top above the floor, in whole grid cells. Zero removes it.
+    int concurrent = -1; // Other voice at the selected instant, if any.
+    bool silent = false; // The selected seat lost its slot to that voice.
     double dividerTop() const { return dividerCm/100.0; }
 };
 

@@ -167,9 +167,28 @@ The room uses the recorded seat positions. **Raytrace Turn** renders the overvie
 
 **Model limits.** The plan traces 3,228 double-precision rays per projected head against the head spheres and the divider. At least half visible counts as noticing a speaker. This is an explicit behaviour assumption. Sight alone supplies no facts. The plan shows the horizontal centre line separately. The simulation uses geometric visibility and does not read rendered pixels.
 
-Speech starts at the recorded open-table signal-to-noise ratio. Both trials share any added noise. For blocked mouth-to-ear segments the sound estimate uses the shorter of a route over the top and one around the sides. For excess distance Δ in metres, the single-band approximation uses `N = 2 Δ × 2000 / 343` and subtracts `-10 log10(0.01 + 0.99 / (1 + 20 N))` dB. These parameters are assumptions. The model omits phase, reflections, frequency-dependent materials and speech recognition. Each branch logs the chosen path length and travel time at 343 m/s. Decisions advance by turn. Travel time and the original inference durations do not schedule actions.
+Speech starts at the recorded open-table signal-to-noise ratio. All branches share any added noise. For blocked mouth-to-ear segments the sound estimate uses the shorter of a route over the top and one around the sides. For excess distance Δ in metres, the single-band approximation uses `N = 2 Δ × 2000 / 343` and subtracts `-10 log10(0.01 + 0.99 / (1 + 20 N))` dB. These parameters are assumptions. The model omits phase, reflections, frequency-dependent materials and speech recognition. Each branch logs the chosen path length and travel time at 343 m/s.
 
-Each changed setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the same comparison. The log holds the inputs, assumptions, four timelines, signals, source custody, probabilities and missing requirements behind each recommendation. **Event log** shows the selected moment. Exporting or previewing a stage keeps `interaction.json` and the complete `comparison.json` beside its scene.
+#### Reaction times and interruptions
+
+**Try overlap** sets the divider to 142 cm, restores the trolley and on-request policy, and selects Bea listening to Mara on turn 5. **Timing** compares the final recommendations against a control in the same room with both response delays at 250 ms and no early starts. **Reset timing** restores just those four values. **Compare** isolates the divider effects under the selected timing.
+
+| Mara delay | Ivo early | Overlap at Bea | Mara's final rule choice |
+|---:|---:|---:|---|
+| 250 ms | 0 ms | 0 ms | Atrium |
+| 600 ms | 0 ms | 0 ms | Atrium |
+| 250 ms | 500 ms | 0 ms | Atrium |
+| 600 ms | 500 ms | 306.88 ms | Garden |
+
+At 600 / 500 ms, Bea misses Mara's request. Selecting **Scheduled** restores the relay. Try a different failure with **Reset timing** and **Nico early** at 1000 ms. Bea sends the notice, but 455.72 ms of her relay overlap Nico at Mara's seat. Even the scheduled relay fails to change Mara's mind.
+
+The recordings contain no speech timestamps. [MeetingTimeline.cpp](MeetingTimeline.cpp) uses a synthetic 18.3 s script, independent of the words and inference durations. The first four reports last 2 s each with 0.5 s gaps. Mara starts after processing Nico's last sound plus her delay, and speaks for 1.2 s. Ivo takes the floor at 11.5 s and stops at 13 s. Bea waits for Ivo's last sound plus her delay and speaks for 2 s. Nico starts at 15.8 s and stops at 18.3 s. Advancing Ivo or Nico changes only the onset. They take priority in a tie. A response that has started continues during an interruption. A response that has yet to start when the next speaker begins loses its slot.
+
+For each seat, intersect the half-open speech intervals after propagation. During overlap, the other voice's received power adds to background noise. Speaking masks the listener's own hearing. The listener must meet the recorded SNR cutoff for at least 80% of the message. This is an experimental rule, so a small timing change near the cutoff can change a decision. Only complete, understood messages deliver evidence. A relay still requires custody of the original source.
+
+[SimulationClock.h](SimulationClock.h) defines 120 ticks/s for meetings, crowds and particles, with 3,000,000 integer time units/s. Acoustic arrivals round up to a sub-tick unit. Perceptions commit on the first tick at or after the last sound. Reactions round up to a tick after this delay. The logs distinguish simulation time from host time. `sampleAtTick:branch:` returns just the active speakers and private records at that tick, including after a rewind. The three labs share time coordinates and run independently.
+
+Each new setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the comparison. The version 2 log holds the inputs, control, four ordered event streams, listener intervals, evidence and rule decisions. Times and durations use the shared integer units unless explicitly labelled in ticks or milliseconds. **Log** shows the selected moment. Scene exports and previews include `interaction.json` and `comparison.json`. A stage shows the middle of simultaneous speech where available, otherwise the middle of the speech or the lost slot's deadline. `atStageTick` records knowledge at that instant separately from the turn result.
 
 Run the identical experiment headlessly on macOS from the repository root. Pass a saved `beliefs.jsonl` as a positional argument to replace the bundled example.
 
@@ -180,7 +199,12 @@ editor/build/interaction_compare --divider-cm 142
 editor/build/interaction_compare --no-trolley
 editor/build/interaction_compare --noise-db 9
 editor/build/interaction_compare --scheduled
+editor/build/interaction_compare --divider-cm 142 --mara-ms 600 --ivo-early-ms 500
+editor/build/interaction_compare --divider-cm 142 --bea-ms 250 --nico-early-ms 1000
+editor/build/interaction_compare --divider-cm 142 --timing-study
 ~~~
+
+The study writes 13 comparison logs and a `timing.csv` with one row per setting and branch. Repeat with `--scheduled` or `--no-trolley` to isolate the two controls. Custom reaction delays accept 0–3000 ms and early starts accept 0–1000 ms. The UI offers 50 ms steps.
 
 ### Place a snapshot
 

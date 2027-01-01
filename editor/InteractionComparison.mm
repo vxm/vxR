@@ -251,6 +251,30 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
 - (NSDictionary *)turnAt:(NSUInteger)index branch:(NSString *)branch {
     return _report[@"branches"][branch][@"turns"][index];
 }
+- (NSDictionary *)sampleAtTick:(int)tick branch:(NSString *)branch {
+    NSDictionary *leg=_report[@"branches"][branch];
+    if (!leg || tick<0 || tick>maxSimulationTick)
+        throw std::invalid_argument("Choose a valid meeting branch and simulation tick.");
+    const auto time=Clock::ticks(tick);
+    auto states=[NSMutableDictionary dictionary];
+    for (NSString *name in _trace.names)
+        states[name]=beliefs(_trace.start,_trace.start[@"states"][name][@"sources"]);
+    auto speakers=[NSMutableArray array];
+    for (NSDictionary *turn in leg[@"turns"]) {
+        if ([turn[@"start"] longLongValue]>time) break;
+        if (time<[turn[@"end"] longLongValue]) [speakers addObject:turn[@"speaker"]];
+        // A given seat can receive at most one card per turn. Replay only
+        // that listener's accepted origins, never a future turn snapshot.
+        for (NSString *seat in turn[@"listeners"]) {
+            NSDictionary *input=turn[@"listeners"][seat];
+            if ([input[@"evidence"] isEqual:@"added"] && [input[@"perception"] longLongValue]<=time) {
+                NSArray *known=states[seat][@"sources"];
+                states[seat]=beliefs(_trace.start,[known arrayByAddingObjectsFromArray:turn[@"cards"]]);
+            }
+        }
+    }
+    return @{@"tick":@(tick),@"timeUnits":@(time),@"speakers":[speakers copy],@"states":[states copy]};
+}
 - (NSString *)saveLogIn:(NSString *)parent {
     auto dir=fs::path(str(parent));
     fs::create_directories(dir);
