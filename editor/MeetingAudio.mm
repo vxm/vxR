@@ -154,14 +154,15 @@ void logEvent(NSString *folder,NSString *state,double seconds,NSString *message)
 }
 
 NSString *prepare(InteractionComparison *run,NSString *comparisonLog,NSString *parent,
-                  const Cancel &cancel,Mix &result) {
+                  const Cancel &cancel,Mix &result,const Source &source) {
     const auto dir=std::filesystem::absolute(str(parent))/("voices-"+str(NSUUID.UUID.UUIDString));
     if (!std::filesystem::create_directories(dir)) throw std::runtime_error("Cannot create a fresh voice folder.");
     auto path=ns(dir.string());
     auto comparisonPath=ns(std::filesystem::absolute(str(comparisonLog)).string());
     logEvent(path,@"preparing",0.,comparisonPath);
     try {
-        result=mix(run,localVoices(cancel));
+        if (cancel()) throw std::runtime_error("Voice preparation cancelled.");
+        result=mix(run,source?source:localVoices(cancel));
         if (cancel()) throw std::runtime_error("Voice preparation cancelled.");
         NSMutableDictionary *doc=[result.report mutableCopy];
         doc[@"comparison"]=comparisonPath;

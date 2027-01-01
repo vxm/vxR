@@ -22,6 +22,6 @@ struct Mix {
 Mix mix(InteractionComparison *run,const Source &source);
 Source localVoices(const Cancel &cancel);
 NSString *prepare(InteractionComparison *run,NSString *comparisonLog,NSString *parent,
-                  const Cancel &cancel,Mix &result);
+                  const Cancel &cancel,Mix &result,const Source &source={});
 void logEvent(NSString *folder,NSString *state,double seconds,NSString *message);
 }

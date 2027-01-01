@@ -1,6 +1,7 @@
 #import "InteractionWindow.h"
 #import "InteractionMoment.h"
 #import "InteractionSeries.h"
+#import "MeetingPlayer.h"
 #import "StudioIO.h"
 #include "IntentPolicy.h"
 #import <QuartzCore/QuartzCore.h>
@@ -48,6 +49,9 @@ struct Plan {
 @interface InteractionMap : NSView
 @property(nonatomic,strong) InteractionMoment *moment;
 @property(nonatomic,copy) void (^pick)(NSUInteger seat);
+// Nil displays the inspected snapshot. An empty array is a live quiet gap.
+@property(nonatomic,copy) NSArray<NSString *> *voices;
+@property(nonatomic) BOOL audioPaused;
 @end
 
 @implementation InteractionMap
@@ -78,23 +82,28 @@ struct Plan {
         [ink(0x79a8b0) setFill];
         NSRectFill(NSMakeRect(centre.x-w,centre.y-h,2*w,2*h));
     }
-    auto eye=plan.at(stage.seats[_moment.listener]);
-    for (const auto &ray:sight.equator) {
-        auto line=[NSBezierPath bezierPath];
-        [line moveToPoint:eye]; [line lineToPoint:plan.at(ray.x,ray.z)];
-        bool middle=&ray==&sight.centre();
-        [ink(ray.hit==stage.speaker?teal:orange,middle?1:.21) setStroke];
-        line.lineWidth=middle?2:1;
-        [line stroke];
-    }
-    if (sight.centre().hit==SightRay::divider) {
-        [ink(orange) setFill]; [disk(plan.at(sight.centre().x,sight.centre().z),4) fill];
+    if (_voices) {
+        caption(_audioPaused?@"PAUSED":@"PLAYING",{49,NSMaxY(rect)-19},11,_audioPaused?orange:teal,true);
+    } else {
+        auto eye=plan.at(stage.seats[_moment.listener]);
+        for (const auto &ray:sight.equator) {
+            auto line=[NSBezierPath bezierPath];
+            [line moveToPoint:eye]; [line lineToPoint:plan.at(ray.x,ray.z)];
+            bool middle=&ray==&sight.centre();
+            [ink(ray.hit==stage.speaker?teal:orange,middle?1:.21) setStroke];
+            line.lineWidth=middle?2:1;
+            [line stroke];
+        }
+        if (sight.centre().hit==SightRay::divider) {
+            [ink(orange) setFill]; [disk(plan.at(sight.centre().x,sight.centre().z),4) fill];
+        }
     }
     for (int i=0;i<int(stage.seats.size());++i) {
         const auto &seat=stage.seats[i];
         auto p=plan.at(seat);
         auto name=_moment.trace.names[i];
-        bool speaking=(i==stage.speaker && !stage.silent) || i==stage.concurrent, listening=i==int(_moment.listener);
+        bool speaking=_voices?[_voices containsObject:name]:(i==stage.speaker && !stage.silent) || i==stage.concurrent;
+        bool listening=!_voices && i==int(_moment.listener);
         NSDictionary *input=_moment.event[@"listeners"][name];
         bool heard=[input[@"heard"] boolValue], seen=[input[@"seen"] boolValue];
         if (speaking || listening) {
@@ -106,13 +115,17 @@ struct Plan {
         const double x=p.x+(seat.x>0?66:seat.x<0?-66:0);
         const double y=p.y+(seat.z>0?-39:seat.z<0?39:0);
         caption(name,{x,y+(seat.z?0.:9.)},14,white,true);
-        NSString *status=speaking?@"Speaking":stage.silent?(i==stage.speaker?@"Too late":@"—"):
+        if (_voices && !speaking) continue;
+        NSString *status=speaking?(_audioPaused?@"Paused":@"Speaking"):stage.silent?(i==stage.speaker?@"Too late":@"—"):
             [input[@"reception"] isEqual:@"interrupted"]?@"Masked":heard?(seen?@"Both":@"Heard"):(seen?@"Saw":@"Neither");
         auto color=speaking?seat.color:(heard?teal:orange);
         if (seat.z) caption(status,{p.x+78,p.y},12,color);
         else caption(status,{x,y-10},12,color);
     }
 }
+@end
+
+@interface InteractionWindow () <NSWindowDelegate>
 @end
 
 @implementation InteractionWindow {
@@ -122,6 +135,10 @@ struct Plan {
     NSString *_logPath;
     InteractionMoment *_moment;
     InteractionMap *_map;
+    MeetingPlayer *_player;
+    NSButton *_playMeeting,*_pauseMeeting,*_stopMeeting;
+    NSTextField *_voiceTime,*_voiceNames,*_voiceText;
+    NSString *_voiceState;
     NSPopUpButton *_logs,*_listener,*_noise,*_strategy;
     NSPopUpButton *_mara,*_bea,*_ivo,*_nico,*_requestLength,*_relayLength;
     NSPopUpButton *_ivoIntent,*_nicoIntent;
@@ -141,6 +158,7 @@ struct Plan {
         backing:NSBackingStoreBuffered defer:NO];
     if (!(self=[super initWithWindow:window])) return nil;
     window.title=@"Interaction Lab";
+    window.delegate=self;
     window.releasedWhenClosed=NO;
     window.contentMinSize=NSMakeSize(1040,668);
     window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -173,27 +191,43 @@ struct Plan {
         c.segmentDistribution=NSSegmentDistributionFillEqually;
         return c;
     };
-    label(@"INTERACTION LAB",22,19,180,14,teal,top);
+    label(@"INTERACTION LAB",22,19,160,14,teal,top);
     _logs=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     _logs.autoenablesItems=NO;
     _logs.target=self; _logs.action=@selector(changeLog:);
-    add(_logs,188,13,318,30,top);
-    button(@"Open Log…",@selector(openLog:),510,12,106,top);
+    add(_logs,188,13,308,30,top);
+    button(@"Open Log…",@selector(openLog:),500,12,106,top);
     button(@"Missed report",@selector(jump:),right,12,140,top|side).tag=4;
     button(@"Relay",@selector(jump:),right+145,12,90,top|side).tag=7;
     _copyLog=button(@"Copy Log Path",@selector(copyLog:),right+263,12,144,top|side);
     _copyLog.enabled=NO;
     _timeline=segments(@[@"1  Mara",@"2  Ivo",@"3  Bea",@"4  Nico",@"5  Mara",@"6  Ivo",@"7  Bea",@"8  Nico"],@selector(refresh:));
     add(_timeline,18,56,w-36,32,top|NSViewWidthSizable);
-    _heading=label(@"",22,106,354,17,white,top);
+    _playMeeting=button(@"Play Meeting",@selector(playMeeting:),18,93,134,top);
+    _playMeeting.bezelColor=ink(0x157467);
+    _playMeeting.toolTip=@"Hear all four voices on the simulation clock. Short lines follow the combined trial’s actions. Original shows the archived wording.";
+    _pauseMeeting=button(@"Pause",@selector(pauseMeeting:),156,93,92,top);
+    _pauseMeeting.toolTip=@"Pause or resume the entire mix, including overlapping speakers.";
+    _stopMeeting=button(@"Stop",@selector(stopMeeting:),252,93,72,top);
+    _stopMeeting.toolTip=@"Stop playback and restore the selected turn’s sight lines.";
+    _playMeeting.enabled=_pauseMeeting.enabled=_stopMeeting.enabled=NO;
+    _voiceTime=label(@"00.000 s",338,98,77,13,teal,top);
+    _voiceTime.toolTip=@"Position in the complete meeting. The selected turn below keeps its own snapshot time.";
+    _voiceNames=label(@"Local voices",420,98,154,13,white,top);
+    _voiceText=label(@"",576,98,w-598,12,grey,top|NSViewWidthSizable);
+    _heading=label(@"",22,141,354,17,white,top);
     _listener=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     _listener.target=self; _listener.action=@selector(listen:);
-    add(_listener,435,101,192,30,top|side);
+    add(_listener,435,136,192,30,top|side);
     _map=[InteractionMap new];
-    add(_map,20,139,605,322,NSViewWidthSizable|NSViewHeightSizable);
+    add(_map,20,174,605,287,NSViewWidthSizable|NSViewHeightSizable);
     _map.toolTip=@"Click a listener. Both means speech was audible and at least half the head was visible.";
     __weak InteractionWindow *weak=self;
     _map.pick=^(NSUInteger seat) { [weak selectSeat:seat]; };
+    _player=[MeetingPlayer new];
+    _player.status=^(NSString *state,NSString *message,double seconds,NSArray<NSString *> *speakers) {
+        [weak audioState:state message:message seconds:seconds speakers:speakers];
+    };
     _signal=label(@"",22,473,598,14,white,bottom|NSViewWidthSizable);
     _signal.toolTip=@"The percentage measures the whole projected head. The plan shows rays at eye height only.";
     _distance=label(@"",22,496,598,12,grey,bottom|NSViewWidthSizable);
@@ -296,13 +330,13 @@ struct Plan {
     _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing",@"Agents",@"Intent"],@selector(inspect:));
     _inspector.font=font(11);
     _inspector.segmentDistribution=NSSegmentDistributionFillProportionally;
-    add(_inspector,right,101,w-right-21,30,side|top);
+    add(_inspector,right,136,w-right-21,30,side|top);
     auto scroll=[NSScrollView new];
     scroll.hasVerticalScroller=YES;
     scroll.autohidesScrollers=YES;
     scroll.borderType=NSNoBorder;
     scroll.backgroundColor=ink(0x101922);
-    add(scroll,right,139,w-right-20,485,side|NSViewHeightSizable);
+    add(scroll,right,174,w-right-20,450,side|NSViewHeightSizable);
     scroll.wantsLayer=YES;
     scroll.layer.cornerRadius=12;
     _detail=[[NSTextView alloc] initWithFrame:NSMakeRect(0,0,scroll.contentSize.width,scroll.contentSize.height)];
@@ -316,6 +350,44 @@ struct Plan {
     [self populateLogs];
     return self;
 }
+- (void)audioState:(NSString *)state message:(NSString *)message seconds:(double)seconds
+          speakers:(NSArray<NSString *> *)speakers {
+    bool paused=[state isEqual:@"paused"], live=paused || [state isEqual:@"playing"];
+    bool preparing=[state isEqual:@"preparing"], failed=[state isEqual:@"error"];
+    NSArray *voices=live?(speakers ?: @[]):nil;
+    NSString *text=message.length?message:(live?@"":@"Short lines follow the simulation. Original shows the recorded wording.");
+    _voiceTime.stringValue=[NSString stringWithFormat:@"%06.3f s",seconds];
+    // Avoid redrawing the map or relaying out controls on every audio tick.
+    bool changed=_map.voices!=voices && ![_map.voices isEqual:voices];
+    if (!changed && [_voiceState isEqual:state] && [_voiceText.toolTip isEqual:text]) return;
+    _voiceState=[state copy];
+    _playMeeting.enabled=_moment && !live && !preparing;
+    _pauseMeeting.enabled=live;
+    _pauseMeeting.title=paused?@"Resume":@"Pause";
+    _stopMeeting.enabled=live || preparing;
+    _voiceNames.stringValue=live?(speakers.count?[speakers componentsJoinedByString:@" + "]:@"Quiet gap"):
+        preparing?@"Preparing voices…":failed?@"Audio unavailable":[state isEqual:@"finished"]?@"Finished":
+        [state isEqual:@"stopped"]?@"Stopped":@"Local voices";
+    _voiceNames.textColor=ink(failed || paused?orange:live?teal:white);
+    _voiceText.toolTip=text;
+    _voiceText.stringValue=[text stringByReplacingOccurrencesOfString:@"\n" withString:@"   /   "];
+    _voiceText.textColor=ink(failed?orange:live?white:grey);
+    // The player owns the clock. Changing the inspected turn or listener
+    // during playback must not seek audio or overwrite the saved snapshot.
+    if (_map.audioPaused!=paused || changed) {
+        _map.voices=voices;
+        _map.audioPaused=paused;
+        _map.toolTip=live?@"Rings follow active voices. The inspector and raytrace controls still refer to the selected turn.":
+            @"Click a listener. Both means speech was audible and at least half the head was visible.";
+        _map.needsDisplay=YES;
+    }
+}
+- (void)playMeeting:(id)sender {
+    if (_moment && _playMeeting.enabled) [_player play:_comparison log:_logPath];
+}
+- (void)pauseMeeting:(id)sender { [_player togglePause]; }
+- (void)stopMeeting:(id)sender { [_player stop]; }
+- (void)windowWillClose:(NSNotification *)note { [_player stop]; }
 - (void)populateLogs {
     auto base=ns((root()/"images/editor/meeting").string());
     auto paths=[[InteractionTrace recentIn:base] arrayByAddingObject:ns((root()/"editor/examples/Meeting.v1.jsonl").string())];
@@ -511,6 +583,8 @@ struct Plan {
             {(int)_mara.selectedTag,(int)_bea.selectedTag,(int)_ivo.selectedTag,(int)_nico.selectedTag},
             mode,{(int)_requestLength.selectedTag,(int)_relayLength.selectedTag,_speechSeed},goals};
         if (_comparison.trace!=_trace || !(_comparison.settings==settings)) {
+            if (_stopMeeting.enabled) [_player stop];
+            [self audioState:@"idle" message:@"" seconds:0 speakers:@[]];
             auto next=[[InteractionComparison alloc] initWithTrace:_trace settings:settings];
             _logPath=[next saveLogIn:ns((root()/"images/editor/interactions/logs").string())];
             _comparison=next;
@@ -518,8 +592,11 @@ struct Plan {
         }
         _moment=[[InteractionMoment alloc] initWithComparison:_comparison
             index:_timeline.selectedSegment listener:_preferred];
+        _playMeeting.enabled=!_stopMeeting.enabled;
         _copyLog.enabled=_preview.enabled=_edit.enabled=YES;
     } catch (const std::exception &e) {
+        if (_stopMeeting.enabled) [_player stop];
+        _playMeeting.enabled=NO;
         _copyLog.enabled=_preview.enabled=_edit.enabled=NO;
         _map.moment=_moment=nil;
         _map.needsDisplay=YES;
