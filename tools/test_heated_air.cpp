@@ -100,6 +100,44 @@ struct Court final : Scene
         std::cout << "Crest at " << nm << " nm, sensor centre, " << transmitted << "/" << samples
                   << " transmitted and hit Venus in both media, 3D hit shift " << minShift
                   << " to " << maxShift << " mm, deflection " << minBend << " to " << maxBend << " mrad\n";
+
+        // Track one point independently of the aperture average and path noise.
+        // Keep the rear-plane sample at the origin while moving the film point.
+        auto fixed = settings;
+        fixed.fullPupil = true;
+        const TripletLens reference(fixed,camera()->focusDistance());
+        const scalar pitch = fixed.sensorWidth/3840;
+        const auto point = [&](scalar column, scalar row, bool warm) {
+            const auto s = reference.trace(-pitch*column,-pitch*row,0,0,nm);
+            check(s.weight > 0,"Central pupil sample was blocked");
+            const Ray ray(placement.transformPoint(orient(s.origin)/reference.mmPerUnit()),
+                          placement.transformVector(orient(s.direction)),VisionType::kAll);
+            Collision hit;
+            if (warm) traceAir(ray,hit);
+            else throwStraight(ray,hit);
+            check(hit.isValid() && hit.m_geo == venus.get(),"Lost reference point on Venus");
+            return hit.position();
+        };
+        // Solve in pixels for a heated ray that hits the same 3D point.
+        const auto target = point(0,0,false);
+        scalar x = 0, y = 0;
+        constexpr scalar h = .001;
+        for (unsigned i = 0; i < 6; ++i)
+        {
+            const auto residual = target-point(x,y,true);
+            if (residual.length() < 1e-9) break;
+            const auto dx = (point(x+h,y,true)-point(x-h,y,true))/(2*h);
+            const auto dy = (point(x,y+h,true)-point(x,y-h,true))/(2*h);
+            const auto a = dx.dot(dx), b = dx.dot(dy), c = dy.dot(dy), det = a*c-b*b;
+            check(det > 1e-10*a*c,"Degenerate projection on Venus");
+            x += (c*dx.dot(residual)-b*dy.dot(residual))/det;
+            y += (a*dy.dot(residual)-b*dx.dot(residual))/det;
+        }
+        const auto error = target.distance(point(x,y,true));
+        const auto shiftPixels = std::hypot(x,y);
+        check(error < 1e-8 && std::abs(shiftPixels-.694) < .01,"Unexpected crest reprojection");
+        std::cout << "Fixed rear pupil at UHD: shift " << shiftPixels
+                  << " px, 3D residual " << error << " m\n";
     }
 
     void configuration()

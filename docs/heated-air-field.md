@@ -78,9 +78,23 @@ All proposals for dome illumination are densities in the solid angle **at launch
 
 Keep MIS enabled. The existing sun proposal is centred on the far-field disk and can become inefficient for a strongly displaced sun. Local lights, emissive meshes and volumes are rejected for a nonuniform field. Supporting them will need finite endpoint connections with a solid-angle Jacobian or integration of extinction and scattering along the arc. The camera and texture filters still approximate differentials using straight rays.
 
+## First 4K comparison
+
+The [two elevated views](../scenes/brutalist/compare.html#heat) use a single HDR dome, the same camera, ten bounces, seed 271828 and two path samples per pixel in RGB. The air uses 550 nm. The control and warm scenes set the sand boundary to 28 °C and 55 °C respectively. The [comparison script](../tools/compare_sun_court.py) checks scene fingerprints, matching settings, sample counts and finite RGB64 values.
+
+| Region | Uniform air mean Y | Heated air mean Y | Mean absolute change in Y | PNG pixels within one level in every channel |
+|---|---:|---:|---:|---:|
+| Full frame | 0.052160 | 0.052171 | 0.001646 | 98.787% |
+| Stairs | 0.027584 | 0.027585 | 0.000040 | 99.998% |
+| Dune and shadow | 0.072187 | 0.072196 | 0.002912 | 98.374% |
+
+Y is computed on raw linear samples. The 8-bit PNGs include denoising and the display transform. The dune shows larger differences than the stairs. No clear mirage is visible. At this sample count a deflected ray can change which later surfaces are sampled, so a large pixel difference alone says little about optical displacement. Ray tracing took 176.8 and 980.6 seconds respectively on two workers, excluding image processing. These were development builds with the same compiler settings. Traversal optimizations and concurrent work changed between runs, so these timings give only an indication of cost.
+
 ## Grazing view across the dune
 
 Run the [crest test](../README.md#sun-court-with-broken-concrete) with the generated spectral scene. The camera looks across a dune with Venus in focus. This test launches 48 deterministic pupil samples from the sensor center at 550 nm. Of those, 33 pass the Garden 44i lens and reach the sculpture in both the uniform and heated cases. The final directions change by 0.248–0.296 mrad. Corresponding rays land 1.588–1.894 mm apart on the bronze. The distance is measured in three dimensions on the scene mesh. It does not directly predict a displacement in pixels or how visible the effect will be through a finite aperture.
+
+To express one local change in pixels, the test also fixes the sample at the center of the rear pupil plane. It traces the center of the sensor in uniform air, then searches for the sensor coordinates that hit the same point on Venus through warm air. With the 51 mm gate and 3,840 columns the shift is **0.694 pixel**. The solver verifies the final 3D hit to within 10 nm. This is one point at one wavelength and pupil location. Neither the blur across the aperture nor a change in illumination is included. The elevated camera's central ray misses the warm layer entirely.
 
 ## Sun Court lens check
 
