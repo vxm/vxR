@@ -1088,9 +1088,17 @@ void Scene::buildFractureClouds()
 	}
 }
 
+const MeshInstance *Scene::sandSupport(const TriangleMesh *bed) const
+{
+	const auto it = m_sandSupports.find(bed);
+	return it == m_sandSupports.end() ? nullptr : it->second;
+}
+
 void Scene::buildGeometries(unsigned workers)
 {
 	m_meshLights = {};
+	m_sandSupports.clear();
+	m_sandAccel.reset();
 	std::unordered_map<std::string, vxTriangleMeshHandle> prototypes;
 	auto material = [&](const vxNodeHandle &node, const std::shared_ptr<Visible> &object) {
 		if (node->attribute("subsurfaceBed") && node->type() != "vxInstance")
@@ -1254,7 +1262,10 @@ void Scene::buildGeometries(unsigned workers)
 				if (!ref || !ref->node() || prototypes.count(name) ||
 					(ref->type() != "vxHeightField" && ref->type() != "vxGeometry"))
 					throw std::invalid_argument(node->name() + ": invalid subsurfaceBed " + name);
-				instance->addSubsurfaceBed(std::static_pointer_cast<TriangleMesh>(ref->node()));
+				const auto bed = std::static_pointer_cast<TriangleMesh>(ref->node());
+				const auto &supports = instance->subsurfaceBeds();
+				if (std::find(supports.begin(), supports.end(), bed) == supports.end())
+					instance->addSubsurfaceBed(bed);
 			} while (names >> name);
 		}
 		if (mapped(shader) && !mesh->uvsCount())
@@ -1264,6 +1275,33 @@ void Scene::buildGeometries(unsigned workers)
 		m_accel->addVisible(instance);
 		m_geometries.emplace_back(instance);
 		node->bind(instance);
+		if (!shader || !shader->ggx() || !shader->ggx()->subsurfaceSandReturn)
+			continue;
+		// A surface path can start anywhere on a bed. Its classification
+		// must not depend on which participating chip happened to bind first.
+		const auto &supports = instance->subsurfaceBeds();
+		for (const auto &bed : supports)
+		{
+			const auto bedShader = bed->shader();
+			if (!bedShader || !bedShader->ggx() || !bedShader->ggx()->sandSurfaceTransport)
+				continue;
+			const auto [entry, added] = m_sandSupports.emplace(bed.get(), instance.get());
+			if (!added)
+			{
+				const auto &known = entry->second->subsurfaceBeds();
+				if (!std::is_permutation(known.begin(), known.end(), supports.begin(), supports.end()))
+					throw std::invalid_argument(node->name() + ": conflicting subsurfaceBed sets on a shared sand surface");
+			}
+		}
+	}
+	if (!m_sandSupports.empty())
+	{
+		// Query only placements during short flights in the bed. Opaque
+		// gravel can block a transfer even when it has no subsurface shader.
+		m_sandAccel = AccelStructure::create("bvh");
+		for (const auto &node : instances)
+			m_sandAccel->addVisible(std::static_pointer_cast<MeshInstance>(node->node()));
+		m_sandAccel->updateCache();
 	}
 	if (!prototypes.empty())
 		std::cout << "Mesh prototypes: " << prototypes.size() << ", instances: " << instances.size() << '\n';
@@ -1311,14 +1349,16 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 			model = value.asString();
 		else if (name == "albedoMap" || name == "roughnessMap")
 			hasParameters = true;
-		else if (name == "roughBoundary" || name == "subsurfaceGuides" || name == "subsurfaceSandReturn")
+		else if (name == "roughBoundary" || name == "subsurfaceGuides" ||
+				 name == "subsurfaceSandReturn" || name == "sandSurfaceTransport")
 		{
 			if (value.valueType != ValueType::kInt || (value.asInt() != 0 && value.asInt() != 1))
 				throw std::invalid_argument(name + " must be 0 or 1");
 			const bool enabled = value.asInt() == 1;
 			if (name == "roughBoundary") material.roughBoundary = enabled;
 			else if (name == "subsurfaceGuides") material.subsurfaceGuides = enabled;
-			else material.subsurfaceSandReturn = enabled;
+			else if (name == "subsurfaceSandReturn") material.subsurfaceSandReturn = enabled;
+			else material.sandSurfaceTransport = enabled;
 			hasParameters = true;
 		}
 		else if (name == "microfracture")
@@ -1527,6 +1567,10 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 		throw std::invalid_argument(node.name() + ": sandGrainRadius requires positive sandGrainSize and cannot exceed 70% of it");
 	if (material.sandScatterDistance > 0 && !(material.sandGrainRadius > 0))
 		throw std::invalid_argument(node.name() + ": sandScatterDistance requires positive sandGrainRadius");
+	if (material.sandSurfaceTransport &&
+		(!(material.sandGrainRadius > 0) || material.subsurfaceMeanFreePath > 0 ||
+		 (!model.empty() && model != "ggx" && model != "GGX")))
+		throw std::invalid_argument(node.name() + ": sandSurfaceTransport requires opaque GGX sand with positive sandGrainRadius");
 	if (material.roughBoundary && !(material.subsurfaceMeanFreePath > 0))
 		throw std::invalid_argument(node.name() + ": roughBoundary requires a positive subsurfaceMeanFreePath");
 	if (material.subsurfaceSandReturn && !material.roughBoundary)
@@ -1624,6 +1668,7 @@ void Scene::updateCache()
 	{
 		ScopedPhase accelBuild(Phase::kAccelBuild);
 		m_accel->updateCache();
+		if (m_sandAccel) m_sandAccel->updateCache();
 	}
 
 	std::for_each(m_grids.begin(), m_grids.end(),

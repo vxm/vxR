@@ -1,4 +1,5 @@
 #include "Subsurface.h"
+#include "AccelStructure.h"
 #include "SandPacking.h"
 #include "Shader.h"
 
@@ -33,7 +34,7 @@ Color grainPigment(const MeshInstance &chip, const SandContact &contact, const v
 }
 
 // n points towards the destination. Fresnel is sampled, not applied a
-// second time. All index-squared factors telescope on a quartz-to-quartz walk.
+// second time. Index-squared factors telescope over the whole air-to-air path.
 bool transmit(v3s &dir, const v3s &n, scalar relativeIor)
 {
 	if (relativeIor == 1) return true;
@@ -48,38 +49,74 @@ bool transmit(v3s &dir, const v3s &n, scalar relativeIor)
 	dir = (dir*relativeIor + n*(ct - relativeIor*ci)).unit();
 	return true;
 }
+
+GgxBrdf interfaceFrame(const Visible &object, const GgxMaterial &material, const Collision &hit,
+					   const v3s &normal, const v3s &view)
+{
+	const auto shader = object.shader();
+	std::optional<GgxMaterial> mapped;
+	if (shader && shader->roughnessMap)
+	{
+		mapped.emplace(material);
+		mapped->roughness = shader->roughnessMap->sample(hit.u(), hit.v()).r();
+	}
+	const auto pigment = shader && shader->albedoMap ?
+		hit.color() * shader->albedoMap->sample(hit.u(), hit.v()) : hit.color();
+	const auto mask = material.hasCurvature() ? object.curvatureMask(hit, material.curvatureScale) : 0;
+	return GgxBrdf(mapped ? *mapped : material, pigment, hit.normal(), view, hit.position(),
+				   &object, mask, &normal, GgxBrdf::Lobes::InterfaceOnly);
 }
 
-bool RoughInterface::sampleBed(const MeshInstance &chip, const SandContact &contact,
-							   const GgxBrdf &boundary, v3s &dir, Color &weight, v3s &resume) const
+GgxBrdf bedFrame(const SandContact &contact, const v3s &normal, const v3s &view, bool mineral)
+{
+	if (mineral)
+		return interfaceFrame(*contact.bed, *contact.shader->ggx(), contact.projection, normal, view);
+	// A pore is a continuation through air. No coating, normal map or
+	// diffuse response is present at the artificial cut through the packing.
+	return GgxBrdf({.5, 0, 1}, contact.projection.color(), normal, view,
+				   contact.projection.position(), nullptr, 0, &normal, GgxBrdf::Lobes::InterfaceOnly);
+}
+
+struct ChipExit
+{
+	const RoughInterface &layer;
+	const GgxBrdf &boundary;
+};
+
+// True only when the next event belongs to a chip interior. A support
+// instance also provides the bed geometry for paths starting in open sand.
+bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
+				  std::optional<ChipExit> source, RoughWalk *walk, SandStats *stats,
+				  v3s &dir, Color &weight, v3s &resume)
 {
 	const auto &bed = *contact.bed;
 	const auto &sand = *contact.shader->ggx();
 	const auto spacing = sand.sandGrainSize;
 	const SandPacking::Packing packing{sand.sandGrainRadius/spacing, sand.sandSeed};
-	auto p = hit.position();
+	const auto start = p;
+	const bool connected = walk && sand.sandSurfaceTransport;
+	const auto *placements = connected ? walk->placements : nullptr;
 	auto gridPoint = [&] { return SandPacking::rotate(bed.materialPosition(p)/spacing); };
 	SandPacking::Grain grain;
 	if (packing.radius > 0)
 		grain = packing.at(gridPoint());
-	const auto exit = boundary.sampleExit(grain ? sand.ior : 1);
-	if (!(exit.weight > 0)) return false;
-	if (exit.reflected)
+	if (source)
 	{
+		const auto exit = source->boundary.sampleExit(grain ? sand.ior : 1);
+		if (!(exit.weight > 0)) return false;
+		if (!exit.reflected && !(packing.radius > 0))
+			return source->layer.scatterFromSand(contact, exit, dir, weight);
 		dir = exit.direction;
 		weight *= exit.weight;
-		return true;
+		if (exit.reflected) return true;
+		if (stats)
+		{
+			if (grain) ++stats->direct;
+			else ++stats->pores;
+		}
 	}
-	if (!(packing.radius > 0))
-		return scatterFromSand(contact, exit, dir, weight);
-
-	if (stats)
-	{
-		if (grain) ++stats->direct;
-		else ++stats->pores;
-	}
-	dir = exit.direction;
-	weight *= exit.weight;
+	else if (!connected || !(packing.radius > 0))
+		return false;
 	SandPacking::Grain previous;
 	bool crossed = false;
 	Color pigment;
@@ -110,13 +147,22 @@ bool RoughInterface::sampleBed(const MeshInstance &chip, const SandContact &cont
 				collision = true;
 			}
 		}
-		// The closest of a bulk collision, a grain interface and a quartz
-		// facet wins. MeshInstance normalizes directions in prototype space.
+		// A bounded BVH query may still report a farther triangle. Compare
+		// world distances before clipping again against the true bed surface.
+		if (!(length > 0)) return false;
+		const Ray flight(p, dir, VisionType::kOpaque);
 		Collision reentry;
-		const bool returning = chip.throwRay(Ray(p, dir, VisionType::kOpaque), reentry) &&
-			p.distance(reentry.position())*speed <= length;
-		const auto end = returning ? reentry.position() : p + dir*(length/speed);
-		if (!(length > 0) || !chip.sandSegment(contact, p, end)) return false;
+		const bool found = placements ? placements->throwRayBounded(flight, reentry, length/speed) :
+			chip.throwRay(flight, reentry);
+		const bool returning = found && p.distance(reentry.position())*speed <= length;
+		auto end = returning ? reentry.position() : p + dir*(length/speed);
+		Collision surface;
+		v3s normal;
+		const auto stop = chip.traceSandSegment(contact, p, end, surface, normal);
+		if (stop == SandEnd::Blocked || (stop == SandEnd::Surface && !connected))
+			return false;
+		if (stop == SandEnd::Surface)
+			end = surface.position();
 		if (grain)
 		{
 			if (!previous || *grain != *previous)
@@ -129,19 +175,52 @@ bool RoughInterface::sampleBed(const MeshInstance &chip, const SandContact &cont
 				pigment = grainPigment(chip, contact, *grain);
 				previous = grain;
 			}
-			const scalar distance = returning ? p.distance(end)*speed : length;
+			const scalar distance = returning || stop == SandEnd::Surface ? p.distance(end)*speed : length;
 			weight *= grainTransmission(pigment, distance/(2*packing.radius));
 			if (!(weight.r() + weight.g() + weight.b() > 0)) return false;
 		}
 		p = end;
+		if (stop == SandEnd::Surface)
+		{
+			auto frame = bedFrame({&bed, contact.shader, surface}, normal, dir, bool(grain));
+			if (!frame.valid()) return false;
+			frame.setExit();
+			const auto event = frame.sampleExit();
+			walk->exterior(bed, surface, dir, weight, frame, event);
+			if (!(event.weight > 0)) return false;
+			if (!event.reflected)
+			{
+				if (stats) ++stats->surfaceExits;
+				return false;
+			}
+			if (stats) ++stats->surfaceReflections;
+			dir = event.direction;
+			weight *= event.weight;
+			continue;
+		}
 		if (returning)
 		{
-			const auto face = chip.geometricNormal(reentry);
+			const auto *dest = placements ? dynamic_cast<const MeshInstance *>(reentry.m_geo) : &chip;
+			const bool same = source && dest == &chip;
+			const auto *medium = same ? &source->layer.medium : nullptr;
+			if (!same)
+			{
+				// An opaque pebble or a chip belonging to a different bed
+				// occludes this path. Never skip it in search of a receiver.
+				const auto shader = dest ? dest->shader() : nullptr;
+				SandContact other;
+				if (!shader || !shader->ggx() || !shader->ggx()->subsurfaceSandReturn ||
+					!shader->ggx()->roughBoundary || dest->subsurfaceExposed(p, &other) || other.bed != &bed)
+				{
+					if (stats) ++stats->blocked;
+					return false;
+				}
+				medium = &*shader->ggx();
+			}
+			const auto face = dest->geometricNormal(reentry);
 			const auto n = (face ? *face : reentry.normal()).unit();
 			if (!(n.dot(dir) < 0)) return false;
-			const auto mask = medium.hasCurvature() ? chip.curvatureMask(reentry, medium.curvatureScale) : 0;
-			const RoughInterface dest{chip, medium, reentry, n, mask};
-			const auto frame = dest.facing(dir.inverted());
+			const auto frame = interfaceFrame(*dest, *medium, reentry, n, dir.inverted());
 			if (!frame.valid()) return false;
 			const auto event = frame.enter(GgxBrdf::EntryMode::SampleFresnel, grain ? sand.ior : 1);
 			if (!(event.weight > 0)) return false;
@@ -149,11 +228,14 @@ bool RoughInterface::sampleBed(const MeshInstance &chip, const SandContact &cont
 			dir = event.direction;
 			if (event.reflected) continue;
 			resume = inside(p, n);
+			if (walk) walk->body = {dest, medium, frame.albedo()};
 			if (stats)
 			{
-				++stats->returns;
+				if (!source) ++stats->sandToChip;
+				else if (!same) ++stats->chipTransfers;
+				else ++stats->returns;
 				if (crossed) ++stats->multiGrainReturns;
-				stats->longestReturn = std::max(stats->longestReturn, p.distance(hit.position()));
+				stats->longestReturn = std::max(stats->longestReturn, p.distance(start));
 			}
 			return true;
 		}
@@ -171,6 +253,60 @@ bool RoughInterface::sampleBed(const MeshInstance &chip, const SandContact &cont
 				grain = next.beyond;
 		}
 	}
+}
+}
+
+GgxBrdf sandBoundary(const SandContact &contact, const v3s &normal, const v3s &view)
+{
+	const auto &sand = *contact.shader->ggx();
+	const SandPacking::Packing packing{sand.sandGrainRadius/sand.sandGrainSize, sand.sandSeed};
+	const auto p = contact.bed->materialPosition(contact.projection.position());
+	return bedFrame(contact, normal, view, bool(packing.at(SandPacking::rotate(p/sand.sandGrainSize))));
+}
+
+GgxBrdf RoughInterface::facing(const v3s &view) const
+{
+	// Re-evaluate mapped roughness at this facet, including after a transfer.
+	return interfaceFrame(solid, medium, hit, outward, view);
+}
+
+bool RoughInterface::sampleBed(const MeshInstance &chip, const SandContact &contact,
+							   const GgxBrdf &boundary, v3s &dir, Color &weight, v3s &resume) const
+{
+	return traverseSand(chip, contact, hit.position(), ChipExit{*this, boundary}, walk, stats,
+						dir, weight, resume);
+}
+
+void RoughWalk::exterior(const Visible &solid, const Collision &hit, const v3s &dir, const Color &weight,
+						 const GgxBrdf &frame, const GgxBrdf::BoundarySample &event) const
+{
+	// A reflected path can continue in this very same sand leg. Child
+	// lighting estimates must not reset its dimension or walk index.
+	const auto bounce = PathRng::bounce();
+	PathRng::Scope scope(PathRng::kDirect);
+	estimate(solid, hit, dir, weight, frame, event);
+	if (PathRng::bounce() != bounce)
+		PathRng::setBounce(bounce);
+}
+
+void RoughWalk::follow(v3s p, v3s dir, Color &weight)
+{
+	transport(body, p, dir, weight,
+		[&](const Collision &hit, const v3s &outward, v3s &travel, Color &w, v3s &resume) {
+			const auto &solid = *body.solid;
+			const auto &material = *body.material;
+			const RoughInterface face{solid, material, hit, outward, stats, this};
+			return face.interact(dynamic_cast<const MeshInstance *>(&solid), travel, w, resume,
+				[&](const auto &frame, const auto &event) { exterior(solid, hit, travel, w, frame, event); });
+		});
+}
+
+void RoughWalk::fromSurface(const MeshInstance &support, const SandContact &contact, v3s dir, Color &weight)
+{
+	if (stats) ++stats->surfaceEntries;
+	v3s resume;
+	if (traverseSand(support, contact, contact.projection.position(), std::nullopt, this, stats, dir, weight, resume))
+		follow(resume, dir, weight);
 }
 
 bool RoughInterface::scatterFromSand(const SandContact &contact, const GgxBrdf::BoundarySample &exit,

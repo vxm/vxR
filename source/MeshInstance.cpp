@@ -111,42 +111,90 @@ bool MeshInstance::subsurfaceExposed(const v3s &point, SandContact *sand) const
 
 bool MeshInstance::sandSegment(const SandContact &contact, const v3s &a, const v3s &b) const
 {
+	Collision surface;
+	v3s outward;
+	return traceSandSegment(contact, a, b, surface, outward) == SandEnd::Inside;
+}
+
+SandEnd MeshInstance::traceSandSegment(const SandContact &contact, const v3s &a, const v3s &b,
+									   Collision &surface, v3s &outward) const
+{
+	surface.setValid(false);
 	const auto delta = b - a;
 	const scalar length = delta.length();
 	if (!contact.bed || !std::isfinite(length))
-		return false;
-	SandContact end;
-	if (subsurfaceExposed(b, &end) || end.bed != contact.bed)
-		return false;
+		return SandEnd::Blocked;
 
-	// Ignore only roundoff at the two contacts. In particular a very
-	// short step must not see geometry beyond the sampled free flight.
+	// Skip roundoff at the launch point after reflection or entry. Keep
+	// the far endpoint inclusive so a flight ending on a facet can exit.
 	const scalar scale = std::max({1., std::abs(a.x()), std::abs(a.y()), std::abs(a.z()),
 								 std::abs(b.x()), std::abs(b.y()), std::abs(b.z())});
 	const scalar eps = 64 * std::numeric_limits<scalar>::epsilon() * scale;
 	if (length <= 2 * eps)
-		return true;
+	{
+		SandContact end;
+		return !subsurfaceExposed(b, &end) && end.bed == contact.bed ? SandEnd::Inside : SandEnd::Blocked;
+	}
 	const Ray ray(a + delta * (eps / length), delta, VisionType::kInterior);
 	const RayInv inv(ray);
+	Collision crossing;
+	scalar stop = length;
+	scalar blocker = std::numeric_limits<scalar>::infinity();
 	for (const auto &bed : m_subsurfaceBeds)
 	{
 		// The flight can hit copper or escape through a hollow even if its
 		// endpoints are buried. Treat crossings of overlapping sand meshes
 		// conservatively too, without assuming their optical media match.
 		scalar near, far;
-		if (!bed->bounds().intersect(inv, near, far) || near >= length - 2 * eps)
+		if (!bed->bounds().intersect(inv, near, far) || near > stop + eps)
 			continue;
 		Collision hit;
 		// Reference traversal starts in the first cell inside the mesh box.
 		hit.setPosition(bed->bounds().closestPointInside(ray.origin() + ray.direction() * near, 0));
-		if (bed->throwRay(ray, hit) && a.distance(hit.position()) < length - eps)
-			return false;
+		if (!bed->throwRay(ray, hit))
+			continue;
+		const auto distance = a.distance(hit.position());
+		if (distance > stop + eps)
+			continue;
+		if (bed.get() != contact.bed)
+			blocker = std::min(blocker, distance);
+		else
+		{
+			crossing = hit;
+			stop = std::min(stop, distance);
+		}
+	}
+	if (blocker <= stop + eps)
+		return SandEnd::Blocked;
+
+	const auto &triangles = contact.bed->triangles();
+	std::size_t lastId;
+	v3s normal;
+	if (crossing.isValid())
+	{
+		lastId = crossing.m_primitiveId;
+		if (lastId >= triangles.size())
+			return SandEnd::Blocked;
+		const auto &t = triangles[lastId];
+		normal = (t.p2 - t.p1).cross(t.p3 - t.p1);
+		if (normal.y() < 0) normal.invert();
+		// Only the upper envelope borders air. A second sand layer or
+		// copper above this facet blocks escape, even without a ray hit.
+		if (!(normal.y() > 0 && normal.dot(delta) > 0) ||
+			!subsurfaceExposed(crossing.position() + v3s::constY * eps))
+			return SandEnd::Blocked;
+	}
+	else
+	{
+		SandContact end;
+		if (subsurfaceExposed(b, &end) || end.bed != contact.bed)
+			return SandEnd::Blocked;
+		lastId = end.projection.m_primitiveId;
 	}
 
 	// An open deposit can have holes with no vertical side triangles.
 	// Certify the entire XZ footprint by clipping against the projected
 	// triangle at each probe. Only the uncovered intervals need new probes.
-	const auto &triangles = contact.bed->triangles();
 	auto covered = [&](auto &&self, scalar lo, scalar hi, std::size_t id, unsigned depth) -> bool {
 		if (depth > std::numeric_limits<scalar>::digits || id >= triangles.size())
 			return false;
@@ -180,7 +228,13 @@ bool MeshInstance::sandSegment(const SandContact &contact, const v3s &a, const v
 		};
 		return gap(lo, first) && gap(last, hi);
 	};
-	return covered(covered, 0, 1, end.projection.m_primitiveId, 0);
+	if (!covered(covered, 0, stop / length, lastId, 0))
+		return SandEnd::Blocked;
+	if (!crossing.isValid())
+		return SandEnd::Inside;
+	surface = crossing;
+	outward = normal.unit();
+	return SandEnd::Surface;
 }
 
 v3s MeshInstance::localVector(const v3s &v) const

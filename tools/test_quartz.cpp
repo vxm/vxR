@@ -4,6 +4,7 @@
 #include "Scene.h"
 #include "Subsurface.h"
 #include "SandPacking.h"
+#include "Bvh.h"
 
 #include <array>
 #include <cmath>
@@ -115,6 +116,24 @@ void sandSegmentTest()
     check(!chip.subsurfaceExposed(c, &end) && end.bed == bed.get() &&
           !chip.sandSegment(origin, a, c), "flight crossed an open sand gap");
 
+    Collision surface;
+    v3s outward;
+    const v3s top(.1, .82, .2);
+    for (const auto &target : {top, top + v3s::constY})
+    {
+        check(chip.traceSandSegment(origin, a, target, surface, outward) == SandEnd::Surface &&
+              surface.isValid() && surface.position().distance(top) < 1e-12,
+              "missed the first sand-air boundary or its endpoint");
+        check(outward.distance(v3s(0, 1, -.1).unit()) < 1e-12 && outward.dot(target-a) > 0,
+              "wrong geometric normal at sloped sand exit");
+        const auto reflected = v3s::constY - outward*(2*outward.y());
+        const auto start = surface.position();
+        check(chip.traceSandSegment(origin, start, start + reflected*.2, surface, outward) == SandEnd::Inside &&
+              !surface.isValid(), "reflection immediately hit the launch facet");
+    }
+    check(chip.traceSandSegment(origin, a, {1.62, .9, .2}, surface, outward) == SandEnd::Blocked &&
+          !surface.isValid(), "reported a sand exit beyond an open hole");
+
     auto copper = tetrahedron(.6);
     copper->translate({.4, 0, 0});
     chip.addSubsurfaceBed(copper);
@@ -150,6 +169,10 @@ void bedTest(MeshBackend mode)
               "missed upper sand layer");
         check(!layered.subsurfaceExposed({.25, .4, .25}, &sand) && sand.bed == lower.get() &&
               sand.projection.color().r() == .4, "wrong sand layer or pigment");
+        Collision surface;
+        v3s outward;
+        check(layered.traceSandSegment(sand, {.25, .4, .25}, {.25, .9, .25}, surface, outward) ==
+              SandEnd::Blocked && !surface.isValid(), "hidden lower layer admitted sky light");
         check(!layered.subsurfaceExposed(p, &sand) && !sand.bed, "sand leaked through solid");
         check(layered.subsurfaceExposed({.25, 1.01, .25}, &sand) && !sand.bed, "masked air");
     }
@@ -158,7 +181,7 @@ void bedTest(MeshBackend mode)
 void bedSyntaxTest()
 {
     SceneParser parser("");
-    for (const char *text : {"subsurfaceBed = sand drifts", "subsurfaceSandReturn = true",
+    for (const char *text : {"subsurfaceBed = sand drifts", "subsurfaceSandReturn = true", "sandSurfaceTransport = on",
                              "sandGrainRadius = inf", "sandScatterDistance = missing"})
     {
         bool rejected = false;
@@ -183,7 +206,7 @@ void returnTest()
     GgxMaterial crystal{0, 0, 1};
     crystal.subsurfaceMeanFreePath = .0024;
     crystal.roughBoundary = true;
-    const Subsurface::RoughInterface face{chip, crystal, hit, n, 0};
+    const Subsurface::RoughInterface face{chip, crystal, hit, n};
     v3s dir;
     Color weight(1);
     check(!face.scatterFromSand(sand, exit, dir, weight), "opted-out bed scattered light");
@@ -337,7 +360,7 @@ void halfSpaceTest()
     {
         PathRng::beginSample(5911, 876, i);
         Subsurface::SandStats stats;
-        const Subsurface::RoughInterface face{chip, quartz, hit, n, 0, &stats};
+        const Subsurface::RoughInterface face{chip, quartz, hit, n, &stats};
         Color weight(1);
         auto dir = n, resume = p;
         if (face.sampleBed(chip, contact, face.facing(dir), dir, weight, resume) && stats.scatterings == 1)
@@ -369,6 +392,135 @@ void halfSpaceTest()
           "isotropic medium shows lateral drift");
 }
 
+// The straight-line limit makes it possible to prescribe the exact
+// receiver and exit position without estimating any image pixels.
+void connectedTest()
+{
+    auto bed = std::make_shared<TriangleMesh>();
+    bed->open();
+    for (auto p : {v3s(-1,0,-1), v3s(-1,0,1), v3s(1,0,1), v3s(1,0,-1)})
+        bed->addVertexTransformed(p);
+    bed->addTriangle(0,1,2).computeArea();
+    bed->addTriangle(0,2,3).computeArea();
+    bed->close();
+    bed->updateBoundingBox();
+    auto base = sandBed(1, Color(1))->shader();
+    auto sand = *base->ggx();
+    sand.sandGrainRadius = .0005;
+    sand.sandSurfaceTransport = true;
+    base->setGgx(sand);
+    bed->setShader(base);
+    bed->setColor(Color(.9, .7, .4, 1));
+
+    auto cube = std::make_shared<TriangleMesh>();
+    cube->open();
+    for (int i = 0; i < 8; ++i)
+        cube->addVertexTransformed(v3s(i&1, (i>>1)&1, (i>>2)&1));
+    auto quad = [&](int i, int j, int k, int l) {
+        cube->addTriangle(i,j,k).computeArea();
+        cube->addTriangle(i,k,l).computeArea();
+    };
+    quad(0,4,6,2); quad(1,3,7,5); quad(0,1,5,4);
+    quad(2,6,7,3); quad(0,2,3,1); quad(4,5,7,6);
+    cube->close();
+    cube->updateBoundingBox();
+    auto place = [&](scalar x, scalar width, const Color &color) {
+        const Matrix44 pose{width,0,0,0, 0,.01,0,0, 0,0,.01,0, x,-.005,0,1};
+        auto chip = std::make_shared<MeshInstance>(cube, pose);
+        auto shader = std::make_shared<Lambert>();
+        GgxMaterial clear{.2, 0, 1};
+        clear.roughBoundary = clear.subsurfaceSandReturn = true;
+        clear.subsurfaceMeanFreePath = 1e12;
+        shader->setGgx(clear);
+        chip->setShader(shader);
+        chip->setColor(color);
+        chip->addSubsurfaceBed(bed);
+        return chip;
+    };
+    auto a = place(0, .01, Color(.95));
+    auto b = place(.012, .01, Color(.25, .5, .75, 1));
+    const v3s p(.009, -.00225, .004);
+    const auto d = v3s(1, .25, 0).unit();
+    const v3s air(.018, 0, .004);
+    Bvh index;
+    index.addVisible(a);
+    index.updateCache();
+    Subsurface::SandStats stats;
+    const Visible *receiver = nullptr;
+    v3s point;
+    Color energy;
+    auto observe = [&](const Visible &surface, const Collision &hit, const v3s &travel, const Color &w,
+                       const GgxBrdf &boundary, const GgxBrdf::BoundarySample &event) {
+        check(!receiver && boundary.matchedExit() && !event.reflected && event.weight == 1 &&
+              (event.direction-travel).length() < 1e-12, "invalid or repeated delta exit");
+        receiver = &surface;
+        point = hit.position();
+        energy = w;
+        PathRng::setBounce(9); // Simulate a recursive lighting estimate.
+    };
+    auto launch = [&] {
+        PathRng::beginSample(948, 10, 0);
+        PathRng::Scope branch(PathRng::kWalk);
+        receiver = nullptr;
+        stats = {};
+        Color weight(1);
+        Subsurface::RoughWalk walk{{a.get(), &*a->shader()->ggx(), a->color()}, &index, observe, &stats};
+        walk.follow(p, d, weight);
+        check(PathRng::bounce() == 0, "child lighting changed the walk bounce");
+        PathRng::endSample();
+        return walk.body;
+    };
+    launch();
+    check(receiver == bed.get() && stats.surfaceExits == 1 && point.distance(air) < 1e-11,
+          "chip path missed true sand exit");
+    check(energy.r() <= 1 && energy.b() > 0, "invalid throughput to surface");
+    const auto forward = energy;
+
+    // Follow the reciprocal segment. Absorb at the first collision in A.
+    SandContact reverse;
+    check(!a->subsurfaceExposed(air-v3s::constY*.0001, &reverse) && reverse.bed == bed.get(),
+          "missing sand entrance");
+    auto frame = Subsurface::sandBoundary(reverse, v3s::constY, d);
+    check(frame.indexMatched() && frame.evaluate(v3s::constY).projected.r() == 0,
+          "opaque sand added on top of the walk");
+    auto clear = *a->shader()->ggx();
+    auto black = clear;
+    black.subsurfaceMeanFreePath = 1e-6;
+    a->shader()->setGgx(black);
+    a->setColor(Color(0));
+    receiver = nullptr;
+    stats = {};
+    PathRng::beginSample(21,17,42);
+    Color weight(1);
+    Subsurface::RoughWalk back{{}, &index, observe, &stats};
+    back.fromSurface(*a, reverse, frame.enter().direction, weight);
+    PathRng::endSample();
+    check(stats.sandToChip == 1 && back.body.solid == a.get() && !receiver && weight.r() == 0,
+          "surface launch did not use the receiving medium");
+    a->shader()->setGgx(clear);
+    a->setColor(Color(.95));
+
+    index.addVisible(b);
+    index.updateCache();
+    const auto received = launch();
+    check(stats.chipTransfers == 1 && receiver == b.get() && point.distance({.022,.001,.004}) < 1e-8,
+          "did not leave through the second chip");
+    check(received.material == &*b->shader()->ggx() && received.albedo.r() == .25 &&
+          received.albedo.b() == .75 && energy.r() >= forward.r()-1e-10,
+          "incorrect destination tint, medium or segment attenuation");
+    b->shader()->setGgx(black);
+    b->setColor(Color(0));
+    launch();
+    check(!receiver && stats.chipTransfers == 1, "black receiving crystal leaked light");
+    auto gravel = place(.0105, .0005, Color(.5));
+    gravel->setShader(std::make_shared<Lambert>());
+    index.addVisible(gravel);
+    index.updateCache();
+    launch();
+    check(!receiver && stats.chipTransfers == 0 && stats.blocked == 1,
+          "light jumped through opaque gravel");
+}
+
 // Follow a unit-weight probe from an exposed facet until absorption or
 // escape. The same boundary code drives the integrator, without lighting.
 Color escapedWeight(const MeshInstance &chip, const v3s &p, const v3s &n,
@@ -384,7 +536,7 @@ Color escapedWeight(const MeshInstance &chip, const v3s &p, const v3s &n,
     if (initial.weight > 0)
         Subsurface::transport(chip, Subsurface::inside(p, n), initial.direction, medium, entry.albedo(), weight,
             [&](const Collision &hit, const v3s &outward, v3s &dir, Color &throughput, v3s &resume) {
-                const Subsurface::RoughInterface face{chip, medium, hit, outward, 0, stats};
+                const Subsurface::RoughInterface face{chip, medium, hit, outward, stats};
                 const auto old = resume;
                 const bool continuing = face.interact(&chip, dir, throughput, resume, [&](const auto &, const auto &event) {
                     check(chip.subsurfaceExposed(hit.position()), "buried exit sampled the exterior");
@@ -409,6 +561,86 @@ Color escapedWeight(const MeshInstance &chip, const v3s &p, const v3s &n,
     return result;
 }
 
+// Real inter-instance and surface walks use the exact placement index.
+// Observe outgoing directions and weights only, without sampling lights.
+struct ConnectedProbes
+{
+    Subsurface::SandStats crystals, surface;
+    unsigned paths = 0, terrain = 0, firstPores = 0, firstMinerals = 0;
+
+    void run(const MeshInstance &chip, const v3s &p, const v3s &n, const Scene &scene)
+    {
+        const auto *accel = scene.sandAccel();
+        check(accel && accel->visibles().size() == 9939, "missing placements in sand BVH");
+        const auto &medium = *chip.shader()->ggx();
+        const GgxBrdf entry(medium, chip.color(), n, n, p, &chip, 0, &n);
+        auto inspect = [&](const Visible &object, const Collision &hit, const v3s &dir, const Color &weight,
+                           const GgxBrdf &boundary, const GgxBrdf::BoundarySample &event) {
+            for (scalar c : {weight.r(), weight.g(), weight.b()})
+                check(c >= 0 && std::isfinite(c), "invalid exit throughput");
+            if (auto *bed = dynamic_cast<const TriangleMesh *>(&object))
+            {
+                const auto *support = scene.sandSupport(bed);
+                check(support && support->subsurfaceExposed(hit.position()+v3s::constY*1e-9) &&
+                      boundary.surfaceNormal().dot(dir) > 0, "invalid air boundary");
+                if (boundary.matchedExit())
+                    check(!event.reflected && event.weight == 1 && (event.direction-dir).length() < 1e-10,
+                          "a pore bent the sampled direction");
+            }
+            else check(dynamic_cast<const MeshInstance &>(object).subsurfaceExposed(hit.position()),
+                       "buried chip saw external light");
+            if (!event.reflected && event.weight > 0 && !boundary.matchedExit())
+            {
+                const auto e = boundary.evaluate(event.direction);
+                check(e.pdf > 0 && std::abs(e.projected.r()/e.pdf - event.weight) < 1e-7,
+                      "wrong rough exit density");
+            }
+        };
+        for (unsigned i = 0; i < 64; ++i, ++paths)
+        {
+            PathRng::beginSample(128, 43, paths);
+            PathRng::Scope branch(PathRng::kWalk);
+            const auto initial = entry.enter();
+            Color weight(initial.weight);
+            Subsurface::RoughWalk walk{{&chip, &medium, entry.albedo()}, accel, inspect, &crystals};
+            if (initial.weight > 0)
+                walk.follow(Subsurface::inside(p, n), initial.direction, weight);
+            PathRng::endSample();
+        }
+        // Launch at the ground immediately outside the positive X edge.
+        const auto &box = chip.bounds();
+        SandContact contact;
+        if (chip.subsurfaceExposed({box.maxX()+.0001, box.minY()-.05, (box.minZ()+box.maxZ())*.5}, &contact)
+            || !contact.bed) return;
+        // The two dune fields can overlap. Resolve the exposed one.
+        for (const auto &candidate : chip.subsurfaceBeds())
+        {
+            const auto x = contact.projection.position();
+            Collision above;
+            const Ray down({x.x(), candidate->bounds().maxY()+.01, x.z()}, v3s::constMinusY, VisionType::kInterior);
+            if (candidate->throwRay(down, above) && above.position().y() > x.y())
+                contact = {candidate.get(), candidate->shader().get(), above};
+        }
+        const auto *support = scene.sandSupport(contact.bed);
+        check(support, "no shared surface support");
+        const auto &tri = contact.bed->triangles().at(contact.projection.m_primitiveId);
+        const auto normal = (tri.p2-tri.p1).cross(tri.p3-tri.p1).unit();
+        const auto frame = Subsurface::sandBoundary(contact, normal, normal);
+        if (frame.indexMatched()) ++firstPores;
+        else ++firstMinerals;
+        for (unsigned i = 0; i < 16; ++i, ++terrain)
+        {
+            PathRng::beginSample(128, 77, terrain);
+            PathRng::Scope branch(PathRng::kWalk);
+            const auto initial = frame.enter();
+            Color weight(initial.weight);
+            Subsurface::RoughWalk walk{{}, accel, inspect, &surface};
+            if (initial.weight > 0) walk.fromSurface(*support, contact, initial.direction, weight);
+            PathRng::endSample();
+        }
+    }
+};
+
 struct ProbeCounts
 {
     unsigned pairs = 0, recovered = 0;
@@ -416,7 +648,7 @@ struct ProbeCounts
     Subsurface::SandStats stats;
     unsigned escapedAfterTransfer = 0;
 
-    void probe(const MeshInstance &chip, bool packed)
+    void probe(const MeshInstance &chip, bool packed, ConnectedProbes &connected, const Scene &scene)
     {
         const auto pose = chip.transform();
         v3s top, n;
@@ -442,6 +674,7 @@ struct ProbeCounts
             if (found) break;
         }
         check(found, "no exposed facet for floor probe");
+        if (packed) connected.run(chip, top, n, scene);
         for (unsigned i = 0; i < 16; ++i, ++pairs)
         {
             if (packed)
@@ -473,6 +706,58 @@ struct ProbeCounts
 class MaterialScene : public Scene
 {
 public:
+    // A deliberately conditioned probe of two nearby real chips. This is
+    // a connectivity check, not a frequency estimate for the whole scene.
+    void closePair()
+    {
+        const auto a = std::static_pointer_cast<MeshInstance>(m_nodeDB->getNodeByName("stone1869")->node());
+        const auto b = std::static_pointer_cast<MeshInstance>(m_nodeDB->getNodeByName("stone1942")->node());
+        struct Site { v3s p, n; const TriangleMesh *bed; };
+        auto sites = [](const MeshInstance &chip) {
+            std::vector<Site> points;
+            for (const auto &t : chip.source().triangles())
+                for (auto v : {t.p1,t.p2,t.p3})
+                {
+                    const auto p = chip.transform().transformPoint(v*.85 + (t.p1+t.p2+t.p3)*.05);
+                    SandContact contact;
+                    if (!chip.subsurfaceExposed(p, &contact) && contact.bed)
+                        points.push_back({p, chip.worldNormal(t.normal()).unit(), contact.bed});
+                }
+            return points;
+        };
+        const auto destinations = sites(*b);
+        std::vector<std::pair<Site, v3s>> probes;
+        for (auto s : sites(*a))
+            for (auto t : destinations)
+            {
+                const auto d = (t.p-s.p).unit();
+                if (s.bed == t.bed && s.n.dot(d) > .3 && t.n.dot(d) < -.3 && s.p.distance(t.p) < .009)
+                    probes.emplace_back(s,d);
+            }
+        check(!probes.empty(), "missing facing facets on the close pair");
+        unsigned reached = 0, escaped = 0;
+        constexpr unsigned count = 8192;
+        for (unsigned i = 0; i < count; ++i)
+        {
+            const auto &[s, d] = probes[i % probes.size()];
+            PathRng::beginSample(817, 9, i);
+            PathRng::Scope branch(PathRng::kWalk);
+            Color weight(1);
+            Subsurface::SandStats stats;
+            auto inspect = [&](const Visible &object, const Collision &, const v3s &, const Color &w,
+                               const GgxBrdf &, const GgxBrdf::BoundarySample &event) {
+                if (&object == b.get() && event.weight > 0 && !event.reflected && w.r() > 0) ++escaped;
+            };
+            Subsurface::RoughWalk path{{a.get(), &*a->shader()->ggx(), a->color()}, sandAccel(), inspect, &stats};
+            path.follow(Subsurface::inside(s.p,s.n), d, weight);
+            if (stats.chipTransfers && path.body.solid == b.get()) ++reached;
+            PathRng::endSample();
+        }
+        std::cout << "Close pair: " << count << " targeted probes, " << reached
+                  << " ended in chip B, " << escaped << " transmitted through its exposed facets\n";
+        check(reached && escaped, "no path between the actual buried chips");
+    }
+
     MaterialScene() : Scene(nullptr, "bvh")
     {
         std::string path = std::string(VXR_SOURCE_DIR) + "/scenes/brutalist/fallen-quartz.vx";
@@ -483,6 +768,7 @@ public:
         const auto bed = m_nodeDB->getNodeByName("quartz");
         const auto original = bed->attributes();
         for (const char *invalid : {"sandGrainRadius = -1", "sandGrainRadius = 0.00071",
+                                    "sandSurfaceTransport = 1", "sandSurfaceTransport = 2",
                                     "sandScatterDistance = 0.002"})
         {
             bed->setAttributes({m_nodeDB->parseAttribute("sandGrainSize = 0.001"),
@@ -504,9 +790,11 @@ public:
     {
         unsigned floor = 0, rim = 0, sandRim = 0, solidRim = 0;
         ProbeCounts probes, packed;
+        ConnectedProbes connected;
         const auto bed = std::static_pointer_cast<Shader>(m_nodeDB->getNodeByName("quartz")->node());
         const auto original = *bed->ggx();
-        check(original.sandGrainRadius == .00084 && original.sandScatterDistance == .003, "missing packing");
+        check(original.sandGrainRadius == .00084 && original.sandScatterDistance == .003 &&
+              original.sandSurfaceTransport, "missing packing");
         auto local = original;
         local.sandGrainRadius = local.sandScatterDistance = 0;
         for (const auto &node : m_nodeDB->getNodesByType("vxInstance"))
@@ -533,9 +821,9 @@ public:
             {
                 check(sandy && !blocked && exposed, "floor chip needs exposed and sand-covered vertices");
                 bed->setGgx(local);
-                probes.probe(*chip, false);
+                probes.probe(*chip, false, connected, *this);
                 bed->setGgx(original);
-                packed.probe(*chip, true);
+                packed.probe(*chip, true, connected, *this);
                 ++floor;
             }
             else
@@ -548,6 +836,16 @@ public:
         }
         std::cout << "Checked " << floor << " floor chips and " << rim << " rim chips\n";
         check(floor == 321 && rim == 1493, "missing quartz instances");
+        const auto &c = connected.crystals;
+        const auto &sfc = connected.surface;
+        std::cout << "Connected: " << connected.paths << " chip probes, " << c.chipTransfers
+                  << " transfers, " << c.surfaceExits << " surface exits, " << c.surfaceReflections
+                  << " reflections, " << c.blocked << " blocked\n";
+        std::cout << "Surface: " << connected.terrain << " probes at " << connected.firstMinerals
+                  << " mineral and " << connected.firstPores << " pore sites, " << sfc.sandToChip
+                  << " chip entries, " << sfc.surfaceExits << " sand exits\n";
+        check(c.surfaceExits && c.surfaceReflections && connected.firstMinerals && connected.firstPores &&
+              sfc.surfaceExits && sfc.sandToChip, "missing connected surface transport");
         std::cout << "Bed contacts on Venus (vertices): " << sandRim << " chips touch sand, "
                   << solidRim << " touch copper\n";
         check(solidRim && sandRim, "lost copper or deposit contacts");
@@ -630,8 +928,10 @@ int main()
         packingTest();
         mineralTest();
         halfSpaceTest();
+        connectedTest();
         MaterialScene scene;
         boundaryTest(scene.checkChips());
+        scene.closePair();
         std::cout << "Quartz transport checks passed\n";
     }
     catch (const std::exception &error)

@@ -976,8 +976,21 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 	const scalar curvature = material.hasCurvature() && col.m_geo
 		? col.m_geo->curvatureMask(col, material.curvatureScale) : 0;
 	const auto face = col.m_geo ? col.m_geo->geometricNormal(col) : std::nullopt;
-	const GgxBrdf brdf(material, pigment, col.normal(), ray.direction().inverted(),
-					   col.position(), col.m_geo, curvature, face ? &*face : nullptr);
+	const auto *bed = material.sandSurfaceTransport ? dynamic_cast<const TriangleMesh *>(col.m_geo) : nullptr;
+	const auto *support = bed ? m_scene->sandSupport(bed) : nullptr;
+	auto normal = face ? *face : col.normal();
+	// Match traceSandSegment's upper surface even on reversed mesh windings.
+	if (support && normal.y() < 0)
+		normal.invert();
+	// Use the resolved grain boundary only where the upper envelope meets
+	// air. It replaces the opaque diffuse response of the sand.
+	if (support && (normal.y() <= 0 || normal.dot(ray.direction()) >= 0 ||
+		!support->subsurfaceExposed(Subsurface::inside(col.position(), v3s::constMinusY))))
+		support = nullptr;
+	const auto brdf = support ?
+		Subsurface::sandBoundary({bed, &shader, col}, normal, ray.direction().inverted()) :
+		GgxBrdf(material, pigment, col.normal(), ray.direction().inverted(),
+				col.position(), col.m_geo, curvature, face ? &*face : nullptr);
 	if (shadingAlbedo)
 		*shadingAlbedo = brdf.albedo();
 	if (!brdf.valid())
@@ -985,16 +998,17 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 	if (shadingNormal && (material.hasBump() || material.hasSand() || face))
 		*shadingNormal = brdf.normal();
 
-	const auto surface = integrateGgx(ray, col, shader, bounces, brdf, nullptr, paths);
-	if (!(material.subsurfaceMeanFreePath > 0) || !col.m_geo)
+	const auto surface = support && brdf.indexMatched() ? Color::zero :
+		integrateGgx(ray, col, shader, bounces, brdf, nullptr, paths);
+	if (!support && (!(material.subsurfaceMeanFreePath > 0) || !col.m_geo))
 		return surface;
 
-	const bool guide = material.subsurfaceGuides && shadingAlbedo;
+	const bool guide = !support && material.subsurfaceGuides && shadingAlbedo;
 	if (guide)
 		*shadingAlbedo = Subsurface::guide(material, brdf.albedo(), col.m_geo->materialPosition(col.position()));
 
 	PathRng::Scope walk(PathRng::kWalk);
-	if (material.roughBoundary)
+	if (material.roughBoundary || support)
 	{
 		// A noisy exit estimate complements the smooth local proxy. The
 		// normal remains the first visible normal to preserve silhouettes.
@@ -1010,34 +1024,30 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 		Color throughput(entry.weight);
 		RadianceSum sum;
 		sum.add(surface);
-		const auto &solid = *col.m_geo;
-		const auto *instance = dynamic_cast<const MeshInstance *>(&solid);
-		Subsurface::transport(solid, Subsurface::inside(col.position(), brdf.surfaceNormal()),
-			entry.direction, material, brdf.albedo(), throughput,
-			[&](const Collision &hit, const v3s &outward, v3s &dir, Color &weight, v3s &resume) {
-				// Mirror the inside view into an outward-facing frame so the
-				// light loop, offsets and dome MIS all use exterior directions.
-				const scalar mask = material.hasCurvature() ?
-					solid.curvatureMask(hit, material.curvatureScale) : 0;
-				const Subsurface::RoughInterface layer{solid, material, hit, outward, mask};
-				return layer.interact(instance, dir, weight, resume, [&](const auto &boundary, const auto &event)
-				{
-					const bool escapes = !event.reflected && event.weight > 0;
-					const auto transmitted = escapes ? event.direction : v3s::zero;
-					const Ray incident(hit.position(), dir.inverted(), VisionType::kOpaque);
-					const auto bodyLight = weight * integrateGgx(incident, hit, shader, bounces, boundary, &transmitted);
-					sum.add(bodyLight);
-					if (paths) paths->add(LightPath::Subsurface, bodyLight);
-					if (guide && escapes)
-					{
-						// Include the sampled transport footprint without inserting
-						// any illumination into the albedo guide.
-						const auto body = weight * event.weight;
-						*shadingAlbedo += Color(std::min(1.0, body.r()), std::min(1.0, body.g()),
-											   std::min(1.0, body.b()), 0) * 0.25;
-					}
-				});
-			});
+		auto estimate = [&](const Visible &object, const Collision &hit, const v3s &dir,
+							const Color &weight, const GgxBrdf &boundary, const GgxBrdf::BoundarySample &event) {
+			const bool escapes = !event.reflected && event.weight > 0;
+			const auto transmitted = escapes ? event.direction : v3s::zero;
+			const Ray incident(hit.position(), dir.inverted(), VisionType::kOpaque);
+			// The exit estimator already includes the transmitted event's
+			// masking ratio. Only the pre-event throughput belongs here.
+			const auto *exitShader = &object == col.m_geo ? &shader : object.shader().get();
+			const auto bodyLight = weight * integrateGgx(incident, hit, *exitShader, bounces,
+														 boundary, &transmitted);
+			sum.add(bodyLight);
+			if (paths) paths->add(LightPath::Subsurface, bodyLight);
+			if (guide && escapes)
+			{
+				const auto body = weight * event.weight;
+				*shadingAlbedo += Color(std::min(1.0, body.r()), std::min(1.0, body.g()),
+									   std::min(1.0, body.b()), 0) * 0.25;
+			}
+		};
+		Subsurface::RoughWalk path{{col.m_geo, &material, brdf.albedo()}, m_scene->sandAccel(), std::ref(estimate)};
+		if (support)
+			path.fromSurface(*support, {bed, &shader, col}, entry.direction, throughput);
+		else
+			path.follow(Subsurface::inside(col.position(), brdf.surfaceNormal()), entry.direction, throughput);
 		return sum.value();
 	}
 
@@ -1067,13 +1077,18 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 	{
 		const Ray next(brdf.rayOrigin(col.position()), *transmitted, VisionType::kOpaque);
 		Collision hit;
-		if (m_rayDepth >= bounces)
-			PathRng::setBounce(m_rayDepth - bounces + 1);
 		if (m_scene->throwRay(next, hit))
 		{
+			if (m_rayDepth >= bounces)
+				PathRng::setBounce(m_rayDepth - bounces + 1);
 			if (PathTrace::enabled())
 				PathTrace::hit(*m_scene, hit);
-			auto energy = bounces ? shadeHit(next, hit, bounces - 1) : Color::zero;
+			// Delta transmission has no competing area-light proposal.
+			Color energy;
+			if (const auto *area = dynamic_cast<const AreaLight *>(hit.m_geo))
+				energy = area->radiance();
+			else
+				energy = bounces ? shadeHit(next, hit, bounces - 1) : Color::zero;
 			if (m_rayDepth >= bounces)
 				PathRng::setBounce(m_rayDepth - bounces);
 			if (!lights.empty())

@@ -9,11 +9,14 @@
 #include "PathTrace.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <optional>
 
 namespace vxCore
 {
+class AccelStructure;
+
 namespace Subsurface
 {
 // Optional counters for numerical probes. Kept local to one path.
@@ -21,8 +24,37 @@ struct SandStats
 {
 	unsigned direct = 0, pores = 0, neighbours = 0, scatterings = 0;
 	unsigned returns = 0, multiGrainReturns = 0;
+	unsigned chipTransfers = 0, surfaceEntries = 0, surfaceExits = 0, surfaceReflections = 0;
+	unsigned sandToChip = 0, blocked = 0;
 	scalar longestReturn = 0;
 };
+
+// A transfer changes all three values together. Keep the same walk depth,
+// throughput and RNG stream across chips, even when their shaders differ.
+struct Interior
+{
+	const Visible *solid = nullptr;
+	const GgxMaterial *material = nullptr;
+	Color albedo;
+};
+
+struct RoughWalk
+{
+	using Estimate = std::function<void(const Visible &, const Collision &, const v3s &,
+									   const Color &, const GgxBrdf &, const GgxBrdf::BoundarySample &)>;
+	Interior body;
+	const AccelStructure *placements;
+	Estimate estimate;
+	SandStats *stats = nullptr;
+
+	void follow(v3s p, v3s dir, Color &weight);
+	void fromSurface(const MeshInstance &support, const SandContact &contact, v3s dir, Color &weight);
+	void exterior(const Visible &solid, const Collision &hit, const v3s &dir, const Color &weight,
+				  const GgxBrdf &frame, const GgxBrdf::BoundarySample &event) const;
+};
+
+// The same grain/pore classification and interface are used in both directions.
+GgxBrdf sandBoundary(const SandContact &contact, const v3s &normal, const v3s &view);
 
 // Rebuild the shading frame for each view at the same quartz facet.
 struct RoughInterface
@@ -31,14 +63,10 @@ struct RoughInterface
 	const GgxMaterial &medium;
 	const Collision &hit;
 	v3s outward;
-	scalar curvature;
 	SandStats *stats = nullptr;
+	RoughWalk *walk = nullptr;
 
-	GgxBrdf facing(const v3s &view) const
-	{
-		return GgxBrdf(medium, hit.color(), hit.normal(), view, hit.position(),
-					   &solid, curvature, &outward);
-	}
+	GgxBrdf facing(const v3s &view) const;
 
 	// Called only for a transmission into an unresolved air pore. A
 	// successful return supplies a new interior direction and throughput.
@@ -162,8 +190,7 @@ inline v3s inside(const v3s &p, const v3s &outward)
 // An internal reflection resumes just inside this facet. A path through
 // neighbouring grains can replace the resume point with a different facet.
 template<class Boundary>
-inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &medium,
-					  const Color &albedo, Color &weight, Boundary boundary)
+inline void transport(const Interior &body, v3s p, v3s dir, Color &weight, Boundary boundary)
 {
 	for (unsigned step = 0; ; ++step)
 	{
@@ -183,6 +210,8 @@ inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &m
 				return;
 			weight = weight / survival;
 		}
+		const auto &solid = *body.solid;
+		const auto &medium = *body.material;
 		Collision hit;
 		hit.setPosition(p); // Reference mesh traversal starts in the origin cell.
 		if (!solid.throwRay(Ray(p, dir, VisionType::kInterior), hit) || !hit.isValid())
@@ -192,7 +221,7 @@ inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &m
 		{
 			if (vxCompute::PathTrace::enabled())
 				vxCompute::PathTrace::sss(step, true);
-			const auto pigment = veinAlbedo(medium, albedo, field);
+			const auto pigment = veinAlbedo(medium, body.albedo, field);
 			if (medium.subsurfaceAbsorptionVariation)
 			{
 				const scalar factor = 1 + medium.subsurfaceAbsorptionVariation * field;
@@ -214,6 +243,13 @@ inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &m
 		if (!boundary(hit, outward, dir, weight, p))
 			return;
 	}
+}
+
+template<class Boundary>
+inline void transport(const Visible &solid, v3s p, v3s dir, const GgxMaterial &medium,
+					  const Color &albedo, Color &weight, Boundary boundary)
+{
+	transport(Interior{&solid, &medium, albedo}, p, dir, weight, boundary);
 }
 
 inline bool walk(const Visible &solid, v3s p, v3s outward, const GgxMaterial &medium,

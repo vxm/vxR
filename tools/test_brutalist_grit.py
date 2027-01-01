@@ -21,7 +21,8 @@ class GritTests(unittest.TestCase):
         for opaque, crystal in zip(a, b):
             if 'name = "quartz"' in opaque:
                 self.assertEqual(grit.packed_bed(opaque), crystal)
-                packing = '    sandGrainRadius = 0.00084\n    sandScatterDistance = 0.003\n'
+                packing = ('    sandGrainRadius = 0.00084\n    sandScatterDistance = 0.003\n'
+                           '    sandSurfaceTransport = 1\n')
                 self.assertEqual(crystal.count(packing), 1)
                 self.assertEqual(crystal.replace(packing, ''), opaque)
                 continue

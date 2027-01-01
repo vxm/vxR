@@ -5,6 +5,7 @@
 #include <future>
 #include <math.h>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "AccelStructure.h"
@@ -30,6 +31,7 @@
 
 namespace vxCore {
 
+class MeshInstance;
 class Shader;
 class Grid;
 class Light;
@@ -73,6 +75,9 @@ protected:
   std::shared_ptr<Camera> m_camera = {nullptr};
 
   MeshLights m_meshLights;
+  // The scene owns placements and beds. The lookup borrows both.
+  std::unordered_map<const TriangleMesh *, const MeshInstance *> m_sandSupports;
+  AccelStructureHandle m_sandAccel;
   std::vector<Volume> m_volumes;
   std::vector<std::shared_ptr<Grid>> m_grids;
 
@@ -104,6 +109,8 @@ public:
   void buildShaders();
 
   const MeshLights &meshLights() const { return m_meshLights; }
+  const MeshInstance *sandSupport(const TriangleMesh *bed) const;
+  const AccelStructure *sandAccel() const { return m_sandAccel.get(); }
   const std::vector<std::shared_ptr<Light>> &lights() const { return m_lights; }
   void setLightMis(bool mis) { m_lightMis = mis; }
   bool lightMis() const { return m_lightMis; }

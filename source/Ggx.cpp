@@ -392,7 +392,7 @@ scalar GgxBrdf::smithRoot(const v3s &w, scalar cosine) const
 
 GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 				 const v3s &normal, const v3s &view, const v3s &position,
-				 const Visible *object, scalar curvatureMask, const v3s *geometricNormal)
+				 const Visible *object, scalar curvatureMask, const v3s *geometricNormal, Lobes lobes)
 {
 	if (!(normal.length() > 0 && view.length() > 0))
 		return;
@@ -482,7 +482,7 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	const scalar r = (ior - 1) / (ior + 1);
 	const scalar dielectric = r * r;
 	m_matched = ior == 1;
-	if (material.roughBoundary || material.hasSand())
+	if (material.roughBoundary || material.hasSand() || lobes == Lobes::InterfaceOnly)
 		m_ior = ior;
 	const bool hasConductor = material.conductor && originalMetal > 0;
 	if (hasConductor)
@@ -504,7 +504,7 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	const scalar grazing = schlickWeight(m_nv);
 	const scalar trans = 1 - dielectric;
 	m_diffuse = m_albedo * (baseArea * trans * trans * (m_matched ? 1 : 1 - grazing));
-	if (material.subsurfaceMeanFreePath > 0)
+	if (material.subsurfaceMeanFreePath > 0 || lobes == Lobes::InterfaceOnly)
 		m_diffuse = Color::zero;
 	else if (material.diffuseSigma > 0 && metal < 1)
 	{
@@ -512,7 +512,7 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 		m_diffuseA = 1 - .5 * variance / (variance + .33);
 		m_diffuseB = .45 * variance / (variance + .09);
 	}
-	if (material.multipleScattering && valid())
+	if (lobes == Lobes::Surface && material.multipleScattering && valid())
 	{
 		const auto &table = escapeTable();
 		const scalar deficit = table.interpolate(table.mean, m_alpha);

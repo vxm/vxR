@@ -180,7 +180,9 @@ def separate(points, radii):
 def packed_bed(scene):
     """Resolve buried minerals only in the translucent variant."""
     source = r'(name = "quartz"\ntype = "vxShader"[^}]*?\n    sandGrainSize = 0\.0015\n)'
-    result, count = re.subn(source, r'\1' + '    sandGrainRadius = 0.00084\n    sandScatterDistance = 0.003\n', scene)
+    packing = ('    sandGrainRadius = 0.00084\n    sandScatterDistance = 0.003\n'
+               '    sandSurfaceTransport = 1\n')
+    result, count = re.subn(source, r'\1' + packing, scene)
     if count != 1:
         raise ValueError("Expected a single 1.5 mm quartz sand shader")
     return result

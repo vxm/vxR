@@ -14,6 +14,8 @@ struct SandContact
 	Collision projection;
 };
 
+enum class SandEnd { Inside, Surface, Blocked };
+
 // An instance is a distinct scene primitive. Its immutable object-space
 // triangles, shading data and acceleration structure belong to the source.
 class MeshInstance final : public Geometry
@@ -30,9 +32,14 @@ public:
 	const TriangleMesh &source() const { return *m_source; }
 	/// Opaque supports are interpreted as upper surfaces in world Y.
 	void addSubsurfaceBed(std::shared_ptr<const TriangleMesh> bed);
+	const auto &subsurfaceBeds() const { return m_subsurfaceBeds; }
 	/// A buried exit can optionally resolve the adjacent dry sand. Any
 	/// enclosing non-sand support blocks the return, regardless of order.
 	bool subsurfaceExposed(const v3s &point, SandContact *sand = nullptr) const;
+	/// Trace from inside a known bed. Only Surface writes a usable hit
+	/// and the outward geometric normal of an actual sand-air crossing.
+	SandEnd traceSandSegment(const SandContact &contact, const v3s &a, const v3s &b,
+							 Collision &surface, v3s &outward) const;
 	/// From a known sand contact, stay within the same bed for the whole
 	/// world-space segment. Crossing into another layer ends this flight.
 	bool sandSegment(const SandContact &contact, const v3s &a, const v3s &b) const;

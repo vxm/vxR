@@ -64,6 +64,7 @@ struct GgxMaterial
 	scalar sandGrainSize = 0;
 	scalar sandGrainRadius = 0;
 	scalar sandScatterDistance = 0;
+	bool sandSurfaceTransport = false;
 	scalar sandQuartzFraction = 0.38;
 	scalar sandRelief = 0.32;
 	std::uint32_t sandSeed = 0;
@@ -105,12 +106,13 @@ public:
 		bool specular = false;
 	};
 
+	enum class Lobes { Surface, InterfaceOnly };
 	/// Position and directions are world space. With no object, as for a
 	/// plane, world coordinates are also used for procedural textures.
 	GgxBrdf(const GgxMaterial &material, const Color &base, const v3s &normal,
 			const v3s &view, const v3s &position = v3s::zero,
 			const Visible *object = nullptr, scalar curvatureMask = 0,
-			const v3s *geometricNormal = nullptr);
+			const v3s *geometricNormal = nullptr, Lobes lobes = Lobes::Surface);
 	// Boundary directions use an exterior-facing frame. At exit the view
 	// is the direction of travel from the medium towards the exterior.
 	static scalar dielectricFresnel(scalar cosine, scalar etaIOverT, scalar &transmittedCosine);
@@ -128,6 +130,7 @@ public:
 	BoundarySample enter(EntryMode mode = EntryMode::Split, scalar outsideIor = 1) const;
 	BoundarySample sampleExit(scalar outsideIor = 1) const;
 	void setExit() { m_exit = true; }
+	bool indexMatched() const { return m_matched; }
 	bool matchedExit() const { return m_exit && m_matched; }
 	static GgxBrdf diffuseExit(const v3s &normal, scalar ior);
 	scalar transmission() const { return 1 - fresnel(m_nv).r(); }

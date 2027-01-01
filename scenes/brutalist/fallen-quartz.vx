@@ -115,6 +115,7 @@ active = "true"
     sandGrainSize = 0.0015
     sandGrainRadius = 0.00084
     sandScatterDistance = 0.003
+    sandSurfaceTransport = 1
     bumpStrength = 0.056
     bumpScale = 0.023
     bumpSeed = 473
