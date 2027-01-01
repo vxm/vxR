@@ -154,11 +154,11 @@ Run `editor/meeting/rocket.sh --beliefs` to give each seat [private, source-back
 
 ### Interaction Lab
 
-Choose **Scene → Interaction Lab** (⇧⌘K) to inspect a recorded meeting without starting a model or opening a second OpenGL view. Studio looks for completed version 1 private-belief logs in `images/editor/meeting`. Use **Open Log…** to choose a `beliefs.jsonl`. The [included example](examples/Meeting.v1.jsonl) keeps the opening state, eight speech requests and their matching turns, and the ballot summary from the default trial. It omits the inference diagnostics and separate control runs.
+Choose **Scene → Interaction Lab** (⇧⌘K) to inspect a recorded meeting without starting a language model or opening a second OpenGL view. Studio looks for completed version 1 private-belief logs in `images/editor/meeting`. Use **Open Log…** to choose a `beliefs.jsonl`. The [included example](examples/Meeting.v1.jsonl) keeps the opening state, eight speech requests and their matching turns, and the ballot summary from the default trial. It omits the inference diagnostics and separate control runs.
 
-**Compare** reruns the eight turns from each person's initial sources. The four rows apply the divider to neither channel, sound alone, sight alone or both. The plan and **Evidence** follow the combined case. **Original** keeps the recorded observation, words and model ballot separate. Those words can contradict the evidence. Only an audible, explicitly shared card adds a source. Repeating it never counts twice. All simulated choices use the private belief rule in [beliefs.py](meeting/beliefs.py), with the confidence threshold from the recording.
+**Compare** reruns the eight turns from each person's initial sources. The four rows apply the divider to neither channel, sound alone, sight alone or both. The plan and **Evidence** follow the combined case. **Original** keeps the recorded observation, words and model ballot separate. Those words can contradict the evidence. Only an audible, explicitly shared card adds a source. Repeating it never counts twice. Final simulated venue recommendations use the private belief rule in [beliefs.py](meeting/beliefs.py), with the confidence threshold from the recording.
 
-1. Select **Missed report** with **On request**, the trolley enabled and no extra noise. Nico speaks on turn 4. At an open table, Mara sees him but misses his words at −7.30 dB, below the 6 dB threshold. On turn 5 she asks for a repeat. Bea can relay the drilling notice on turn 7 if she heard Mara and received the original. Click **Relay** to see Mara's confidence in a quiet Garden drop from 80% to 7.5%.
+1. Select **Missed report** with **Original rules**, **On request**, the trolley enabled and no extra noise. Nico speaks on turn 4. At an open table, Mara sees him but misses his words at −7.30 dB, below the 6 dB threshold. On turn 5 she asks for a repeat. Bea can relay the drilling notice on turn 7 if she heard Mara and received the original. Click **Relay** to see Mara's confidence in a quiet Garden drop from 80% to 7.5%.
 2. Try **Eye level** (142 cm), then raise the divider to 178 cm. At 50% visibility Mara still notices the missed turn. At 0% she makes no request, Bea holds the notice and Mara stays with the Garden. **Scheduled** restores the original relay rule, even without a request. Bea still has to hold the notice and listeners must hear her.
 3. Turn off the trolley to remove 22 dB of masking on turn 4 only. With sound occlusion alone, the visible speaker prompts a request. With sight occlusion alone Mara hears Nico. Only the combination prevents both routes.
 4. With the trolley on, set **Noise** to +9 dB. Pick Ivo on turn 3. Bea's sound check reaches him at 7.15 dB at the open table and 5.57 dB around the divider's narrow side. He later learns about drilling but lacks enough evidence for a quiet Atrium, so the rule returns Wait.
@@ -180,7 +180,7 @@ Speech starts at the recorded open-table signal-to-noise ratio. All branches sha
 | 250 ms | 500 ms | 0 ms | Atrium |
 | 600 ms | 500 ms | 306.88 ms | Garden |
 
-At 600 / 500 ms, Bea misses Mara's request. Selecting **Scheduled** restores the relay. Try a different failure with **Reset timing** and **Nico early** at 1000 ms. Bea sends the notice, but 455.72 ms of her relay overlap Nico at Mara's seat. Even the scheduled relay fails to change Mara's mind.
+Under the original rules at 600 / 500 ms, Bea misses Mara's request. Selecting **Scheduled** restores the relay. Try a different failure with **Reset timing** and **Nico early** at 1000 ms. Bea sends the notice, but 455.72 ms of her relay overlap Nico at Mara's seat. Even the scheduled relay fails to change Mara's mind.
 
 The recordings contain no speech timestamps. [MeetingTimeline.cpp](MeetingTimeline.cpp) uses a synthetic 18.3 s script, independent of the words and inference durations. The first four reports last 2 s each with 0.5 s gaps. Mara starts after processing Nico's last sound plus her delay, and speaks for 1.2 s. Ivo takes the floor at 11.5 s and stops at 13 s. Bea waits for Ivo's last sound plus her delay and speaks for 2 s. Nico starts at 15.8 s and stops at 18.3 s. Advancing Ivo or Nico changes only the onset. They take priority in a tie. A response that has started continues during an interruption. A response that has yet to start when the next speaker begins loses its slot.
 
@@ -188,7 +188,7 @@ For each seat, intersect the half-open speech intervals after propagation. Durin
 
 [SimulationClock.h](SimulationClock.h) defines 120 ticks/s for meetings, crowds and particles, with 3,000,000 integer time units/s. Acoustic arrivals round up to a sub-tick unit. Perceptions commit on the first tick at or after the last sound. Reactions round up to a tick after this delay. The logs distinguish simulation time from host time. `sampleAtTick:branch:` returns just the active speakers and private records at that tick, including after a rewind. The three labs share time coordinates and run independently.
 
-Each new setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the comparison. The version 2 log holds the inputs, control, four ordered event streams, listener intervals, evidence and rule decisions. Times and durations use the shared integer units unless explicitly labelled in ticks or milliseconds. **Log** shows the selected moment. Scene exports and previews include `interaction.json` and `comparison.json`. A stage shows the middle of simultaneous speech where available, otherwise the middle of the speech or the lost slot's deadline. `atStageTick` records knowledge at that instant separately from the turn result.
+Each new setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the comparison. The version 3 log holds the inputs, controls, four ordered event streams, listener intervals, evidence and rule decisions. Times and durations use the shared integer units unless explicitly labelled in ticks or milliseconds. **Log** shows the selected moment. Scene exports and previews include `interaction.json` and `comparison.json`. A stage shows the middle of simultaneous speech where available, otherwise the middle of the speech or the lost slot's deadline. `atStageTick` records knowledge at that instant separately from the turn result.
 
 Run the identical experiment headlessly on macOS from the repository root. Pass a saved `beliefs.jsonl` as a positional argument to replace the bundled example.
 
@@ -205,6 +205,49 @@ editor/build/interaction_compare --divider-cm 142 --timing-study
 ~~~
 
 The study writes 13 comparison logs and a `timing.csv` with one row per setting and branch. Repeat with `--scheduled` or `--no-trolley` to isolate the two controls. Custom reaction delays accept 0–3000 ms and early starts accept 0–1000 ms. The UI offers 50 ms steps.
+
+#### Learning when to yield or ask again
+
+Choose **Try overlap** and switch from **Original rules** to **Both learned**. In **Agents**, compare the same room, starting evidence and planned interruptions. On turn 5 Ivo waits 325 ms. Bea now hears Mara ask for a repeat, so on turn 7 she passes along the drilling notice. Mara changes her recommendation from Garden to Atrium. **Timing** answers a different question by keeping the chosen policy fixed and changing the delays.
+
+| Studio | CLI policy | Who can act |
+|---|---|---|
+| Original rules | `rules` | Mara requests a repeat after a visible miss. Ivo and Nico start as scheduled. |
+| Learned yielding | `yield` | Ivo and Nico decide whether to wait. Mara keeps the original rule. |
+| Learned requests | `repeat` | Mara decides whether to ask. Ivo and Nico start as scheduled. |
+| Both learned | `learned` | Both decisions use the [trained networks](ConversationTraining.md). |
+| Always respond | `reactive` | Wait on any current cue and ask after any detectable miss, subject to the same deadlines. |
+
+Mara can detect a voice at 0 dB even when it falls below the 6 dB comprehension threshold in these recordings. Seeing at least half a head during speech also counts as a cue. The request network uses the cues and her own recent comprehension. A missed slot, direct understanding, no cue or a **Scheduled** relay suppresses a request. Only hearing the actual source can add evidence.
+
+At their planned start, Ivo and Nico check local activity, elapsed time and an expected duration. A speaker who yields samples the cues each tick until quiet, then leaves one tick of space. Later slots move by the wait. Here the duration estimates match the scripted 1.2 and 2 s exactly. Even when Mara makes no request or Bea shares no evidence, their regular turns still contain speech unless they lose the floor. A delay can therefore protect an ordinary line without changing the final recommendation.
+
+The models run locally with frozen weights trained on synthetic examples. The recording provides the starting evidence and signals. It never supplies training labels. Version 3 branch logs include `decisions` with local cues, history or elapsed time, controller, score when evaluated, action and wait. An event's `decisionIndex` points to its entry. `policyControl` reruns the original rules with the selected timings and both channels. `timingControl.both` uses the selected policy with default timing. The simulated interventions leave the recorded words and ballots intact.
+
+~~~sh
+cmake --build editor/build -j 2 --target interaction_compare train_conversation
+editor/build/train_conversation --verify
+editor/build/interaction_compare --policy learned --divider-cm 178 --no-trolley \
+  --mara-ms 600 --ivo-early-ms 500 --nico-early-ms 1000
+editor/build/interaction_compare --policy-study --divider-cm 142
+editor/build/interaction_compare --policy-study --divider-cm 178 --no-trolley
+~~~
+
+Each policy study runs five policies over the same 13 timing cases. It writes 65 JSON logs, all four branches in `policies.csv` and combined-channel totals in `policy-summary.csv`. To inspect a single policy across timings, use `--timing-study --policy learned`.
+
+**How often did Mara receive the drilling notice?** Each cell counts cases out of 13 with both channels affected. The default and likely-first recordings agreed case by case. They share inputs, so these are repeated checks of the same scenario.
+
+| Divider and background | Rules | Yield only | Request only | Both learned | Always respond |
+|---|---:|---:|---:|---:|---:|
+| 142 cm, trolley | 6 | 12 | 6 | 12 | 12 |
+| 178 cm, no trolley | 0 | 0 | 9 | 12 | 12 |
+| 178 cm, trolley | 0 | 0 | 0 | 0 | 0 |
+| 142 cm, no trolley | 13 | 13 | 13 | 13 | 13 |
+| 142 cm, trolley and +13 dB | 0 | 0 | 0 | 0 | 0 |
+
+At 178 cm without the trolley, Mara detects Nico at +1.06 dB with no view of him. In the custom run above, she asks, Ivo waits 325 ms and Nico waits 475 ms. Those 800 ms let the question and reply get through. At a 2,250 ms reaction delay she loses her slot before anyone can detect a response.
+
+Always responding matched the learned notice counts. Both added 2.875 s across the 13 trials in each condition, even when Mara already knew the fact. Under +13 dB extra noise the learned policy skipped 12 requests that would have gone unheard. In a separate 142 cm trolley trial with only `--mara-ms 850`, it accepted 56.88 ms of harmless overlap and saved 75 ms. The [synthetic tests](ConversationTraining.md) also show a cost to selectivity. The request model missed some recoverable lines.
 
 ### Place a snapshot
 
