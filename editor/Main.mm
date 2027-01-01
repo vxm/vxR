@@ -6,6 +6,7 @@
 #import "SweepWindow.h"
 #import "NodeWindow.h"
 #import "ParticleWindow.h"
+#import "InteractionWindow.h"
 #include "InstanceBake.h"
 #include "NodeGraph.h"
 #import "LiveRenderView.h"
@@ -174,6 +175,7 @@ NSString *symbol(const std::string &type) {
     SweepWindow *_sheet;
     NodeWindow *_graph;
     ParticleWindow *_particles,*_crowds;
+    InteractionWindow *_interactions;
     std::vector<size_t> _rows;
     NSInteger _selection;
     NSIndexSet *_group;
@@ -247,6 +249,7 @@ NSString *symbol(const std::string &type) {
     [scene addItemWithTitle:@"Node Editor…" action:@selector(showNodes:) keyEquivalent:@"n"].target=self;
     [scene addItemWithTitle:@"Particle Lab…" action:@selector(showParticles:) keyEquivalent:@"p"].target=self;
     [scene addItemWithTitle:@"Crowd Lab…" action:@selector(showCrowd:) keyEquivalent:@"P"].target=self;
+    [scene addItemWithTitle:@"Interaction Lab…" action:@selector(showInteractions:) keyEquivalent:@"K"].target=self;
     NSApp.mainMenu=main;
 }
 
@@ -1151,6 +1154,7 @@ NSString *symbol(const std::string &type) {
     if (note.object==_window) {
         _closed=true; [_workspace stop]; [_workspace close]; [_resultPanel close];
         [_graph close]; [_particles close]; [_crowds close]; [_sheet close];
+        [_interactions close];
     }
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
@@ -1242,6 +1246,23 @@ NSString *symbol(const std::string &type) {
 }
 - (void)showParticles:(id)sender { [self showSimulation:NO]; }
 - (void)showCrowd:(id)sender { [self showSimulation:YES]; }
+- (void)showInteractions:(id)sender {
+    if (!_interactions) {
+        _interactions=[InteractionWindow new];
+        __weak Studio *weak=self;
+        _interactions.renderStage=^(NSString *file) {
+            [weak startPreview:nil interaction:file];
+        };
+        _interactions.openStage=^(NSString *file) {
+            Studio *studio=weak;
+            if (![studio mayClose]) return;
+            if (studio->_path.empty()) [studio loadInitialScene:file];
+            else [studio openPath:file];
+            [studio->_window makeKeyAndOrderFront:nil];
+        };
+    }
+    [_interactions showWindow:nil];
+}
 - (void)showSimulation:(BOOL)crowd {
     if (![_window makeFirstResponder:_viewport]) return;
     auto panel=crowd?_crowds:_particles;
@@ -1520,6 +1541,9 @@ NSString *symbol(const std::string &type) {
     [self startPreview:nil];
 }
 - (void)startPreview:(NSString *)paused {
+    [self startPreview:paused interaction:nil];
+}
+- (void)startPreview:(NSString *)paused interaction:(NSString *)interaction {
     if (_wrangler.running) { [_wrangler showWindow:nil]; return; }
     if (_workspace.running) { [_workspace showWindow:nil]; return; }
     if (_task) { [_resultPanel makeKeyAndOrderFront:nil]; return; }
@@ -1528,9 +1552,15 @@ NSString *symbol(const std::string &type) {
         if (!fs::is_regular_file(renderer)) throw std::runtime_error("Build the vxR renderer at build/vxR first.");
         auto dir=paused?fs::path(str(paused)):root()/"images/editor"/str(NSUUID.UUID.UUIDString);
         if (!paused) {
-            validatePreview(_doc);
+            // Interaction previews never replace the working document or touch its undo stack.
+            std::optional<Document> staged;
+            if (interaction) staged=Document::parse(readFile(str(interaction)));
+            const Document &source=staged?*staged:_doc;
+            auto base=interaction?fs::path(str(interaction)).parent_path():_path.parent_path();
+            validatePreview(source);
             if (!fs::create_directories(dir)) throw std::runtime_error("The preview folder already exists.");
-            writeFile(dir/"preview.vx",copyInDirectory(_doc,_path.parent_path(),dir));
+            writeFile(dir/"preview.vx",copyInDirectory(source,base,dir));
+            if (interaction) writeFile(dir/"interaction.json",readFile(base/"interaction.json"));
         }
         if (!fs::is_directory(fs::symlink_status(dir))) throw std::runtime_error("Missing preview folder.");
         // Keep the lease through publication, including the gap after the
@@ -1557,7 +1587,7 @@ NSString *symbol(const std::string &type) {
                 throw std::runtime_error("The saved preview checkpoint is missing or truncated.");
             previous=[folder stringByAppendingPathComponent:state[@"live"]];
         }
-        NSString *name=paused?state[@"name"]:ns(_path.filename().string());
+        NSString *name=paused?state[@"name"]:(interaction.lastPathComponent ?: ns(_path.filename().string()));
         auto stem=paused?"resume-"+str(NSUUID.UUID.UUIDString):std::string("preview");
         NSString *output=ns((dir/(stem+".png")).string());
         NSString *live=ns((dir/(stem+".vxlive")).string());
@@ -1641,6 +1671,8 @@ NSString *symbol(const std::string &type) {
         if (![task launchAndReturnError:&error]) throw std::runtime_error(str(error.localizedDescription));
         _task=task; _renderItem.title=_render.title=@"Stop Render"; _feedback.stringValue=@"vxR  •  640 × 360  /  16 spp  /  2 threads";
         [self watchPreview:output previous:previous];
+        _resultPanel.title=name.length?[@"vxR    /    Render Preview    /    " stringByAppendingString:name]:
+                                      @"vxR    /    Render Preview";
     } catch(const std::exception &e) { alert(ns(e.what())); }
 }
 - (BOOL)runSmoke {

@@ -152,6 +152,20 @@ The [free-form discussion](meeting/README.md#free-form-discussion) gives all fou
 
 Run `editor/meeting/rocket.sh --beliefs` to give each seat [private, source-backed beliefs](meeting/README.md#private-beliefs). Select **Missed report** and **Relay** in the replay to follow one notice from Nico to Bea to Mara. The replay separates recommendations calculated from the records from the model's private ballots. Add `--likely-first` to repeat the meeting with the more probable description of each fact.
 
+### Interaction Lab
+
+Choose **Scene → Interaction Lab** (⇧⌘K) to inspect a recorded meeting without starting a model or opening a second OpenGL view. Studio looks for completed version 1 private-belief logs in `images/editor/meeting`. Use **Open Log…** to choose a `beliefs.jsonl`. The [included example](examples/Meeting.v1.jsonl) keeps the opening state, eight speech requests and their matching turns, and the ballot summary from the default trial. It omits the inference diagnostics and separate control runs.
+
+1. Click **Missed report**. On turn 4, Nico has a drilling notice. His generated sentence actually says the Garden will be quiet. **Evidence** shows the card separately because the simulator updates beliefs from received cards. **Speaker input** shows the observation used to generate the sentence. Click a listener in the plan to compare who got the notice. When a listener becomes the speaker, the next seat is selected for that turn.
+2. Select **Mara’s view** and **Raytrace Turn**. Mara can see Nico across the table. Her recorded signal-to-noise ratio of −7.30 dB falls below the 6 dB cutoff, so she misses the notice. Select **Eye level** for a divider reaching 142 cm, or drag its top between 90 and 178 cm. Turn **Divider** off to compare with the open table.
+3. Leave the divider up and select **Relay**. On turn 7 Bea is visible beside it. Mara receives the same notice at +18.38 dB. Her confidence in a quiet Garden drops from 80% to 7.5% and the rule switches to the Atrium. The displayed model ballot is the latest one recorded at that point (initial, after round one or final). Both option orders matter when evaluating it.
+
+The room is a staged reconstruction using the recorded seat positions. The camera aims at the current speaker from 1.42 m above the floor. The listener's own figure is omitted in that view. Head visibility estimates the fraction of a projected sphere reached by 3,228 direct rays against head spheres and the divider. The diagram separately traces the horizontal centre line. This measures occlusion only. The divider never changes recorded hearing, beliefs or votes. Nobody in the recording saw these renders.
+
+**Raytrace Turn** uses the existing two-worker preview with pause and recovery. The working scene stays open. **Edit Stage…** opens an editable snapshot with named groups for the table and figures, after the usual unsaved-edit check. The OpenGL grid proxy shows the divider's bounding cube. The raytracer applies its exact cuts. Changes to the copy do not feed back into the replay.
+
+Each export writes a fresh `.vx` and `interaction.json` under `images/editor/interactions/<id>/`. **Event log** shows the same audit data, including the speaker observation, listener state, ballot, camera and sight test. The preview folder keeps a copy alongside its render log and images.
+
 ### Place a snapshot
 
 Open **Copper Court** and select `venus_proto` or one of its instances. Choose a small count and click **Bake instances** in Particle Lab or **Bake A** or **Bake B** in Crowd Lab. Each agent or particle becomes a static `vxInstance` of that prototype, uniformly scaled and translated so the lowest vertex follows the proxy's bottom. The new placements are selected together. Use **Undo** to remove the batch or **Save a Copy** to keep it. The labs use their own flat floor and test wall. They ignore the scene's sand and architecture. Baking keeps the original mesh orientation and prototype material. It omits the test wall, emitter, motion, simulation controls and any selected placement's local material override.
