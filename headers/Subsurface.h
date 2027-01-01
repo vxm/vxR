@@ -2,10 +2,12 @@
 
 #include "visible.h"
 #include "MeshInstance.h"
+#include "CompensatedSum.h"
 #include "Ggx.h"
 #include "Mis.h"
 #include "MathUtils.h"
 #include "MineralOptics.h"
+#include "SandStain.h"
 #include "PathRng.h"
 #include "PathTrace.h"
 #include <algorithm>
@@ -28,6 +30,7 @@ struct SandStats
 	unsigned chipTransfers = 0, surfaceEntries = 0, surfaceExits = 0, surfaceReflections = 0;
 	unsigned sandToChip = 0, blocked = 0;
 	scalar longestReturn = 0;
+	CompensatedSum shellMetres;
 };
 
 // A transfer changes all three values together. Keep the same walk depth,
@@ -47,6 +50,8 @@ struct RoughWalk
 	const AccelStructure *placements;
 	Estimate estimate;
 	SandStats *stats = nullptr;
+	// Carry optical thickness through all re-entries and chip transfers.
+	CompensatedSum pigmentMetres;
 
 	void follow(v3s p, v3s dir, Color &weight);
 	void fromSurface(const MeshInstance &support, const SandContact &contact, v3s dir, Color &weight);

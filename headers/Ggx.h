@@ -12,6 +12,7 @@ class Visible;
 class Conductor;
 struct PatinaReflectance;
 struct MineralOptics;
+struct SandStain;
 struct ProjectedLobes;
 
 struct GgxMaterial
@@ -68,6 +69,7 @@ struct GgxMaterial
 	scalar sandGrainRadius = 0;
 	scalar sandScatterDistance = 0;
 	const MineralOptics *sandOptics = nullptr;
+	const SandStain *sandStain = nullptr;
 	bool sandSurfaceTransport = false;
 	scalar sandQuartzFraction = 0.38;
 	scalar sandRelief = 0.32;

@@ -1381,6 +1381,13 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 				throw std::invalid_argument(node.name() + ".conductor must be copper, bronze or gold");
 			hasParameters = true;
 		}
+		else if (name == "sandStain")
+		{
+			if (value.valueType != ValueType::kString || value.asString() != "limonite")
+				throw std::invalid_argument(node.name() + ": sandStain expects limonite");
+			material.sandStain = &SandStain::limonite();
+			hasParameters = true;
+		}
 		else if (name == "subsurfaceOptics" || name == "sandOptics")
 		{
 			const bool chip = name == "subsurfaceOptics";
@@ -1548,6 +1555,8 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 						  << ", ignoring the pigment\n";
 		}
 	}
+	if (material.sandStain && !material.sandOptics)
+		throw std::invalid_argument(node.name() + ": sandStain requires sandOptics");
 	if (material.subsurfaceOptics || material.sandOptics)
 	{
 		if ((!model.empty() && model != "ggx" && model != "GGX") ||

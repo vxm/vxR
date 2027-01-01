@@ -30,6 +30,27 @@ We apply the 550 nm result equally to RGB. The model does not infer a yellow abs
 
 An independent bulk benchmark has different conditions. [Kühl and Jørgensen (1994), table 2](https://www.mbl.ku.dk/MKuhl/pages/PDF/Kuhl%26Jorgensen1994.pdf) report an asymptotic attenuation of 2.33 mm⁻¹ and derived absorption of 0.86 ± 0.10 mm⁻¹ for a **bed** of dry 125–250 µm grains at 650 nm. These values include the effects of the granular medium. A future comparison should reproduce their experiment before comparing bulk observables. Neither number is an input to the solid-grain walk.
 
+### Iron-stained sand
+
+The optional `sandStain = "limonite"` combines three independent observations. No single specimen supplied the spectrum, grain counts and bed reflectance.
+
+* **Mineral absorption.** [Waterloo NPSG](https://www.npsg.uwaterloo.ca/data/sand.php) describes limonite as hydrous ferric oxides dominated by goethite. [limonite.inc](limonite.inc) retains the 12 points bracketing the visible range in [B. Kimmel's tabulation](https://www.npsg.uwaterloo.ca/data/sand/limonite/limonite_k.m) of Egan and Hilgeman (1979), table V-16, p. 107. These values describe the pigment. No direct absorption spectrum of an entire stained grain is assumed.
+* **Occurrence.** [Sullivan and Koppi (1998), table 1](https://www.academia.edu/111941372/Iron_staining_of_quartz_beach_sand_in_southeastern_Australia) report 40.4% stained quartz and 55.8% unstained quartz in Valla Beach sand (2.5Y 7/4). Within the quartz population that gives 40.4 / 96.2 ≈ 42%. The stains in their samples were iron-rich clay, often patchy or in crevices, with goethite the main iron oxide.
+* **Colour constraint.** [Bullard and White (2002), §§6–8 and 14](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2001JB000454) give a field spectral redness range of 0.404–0.446 for six pale Simpson–Strzelecki dune sands (10YR 7/4–8/4). We fit to its pale endpoint, 0.404. The metric is red reflectance divided by the sum of the three band reflectances. We follow §6 for the bands, 600–700 nm red, 500–600 nm green and 400–500 nm blue. The wavelength labels for red and blue are reversed in §8.
+
+**Geometry and transport.** Each seeded lattice site has a repeatable chance of carrying a uniform absorbing shell. We borrow the thickness-to-diameter ratio of 5 µm per 1.2 mm from [Kimmel and Baranoski (2007), table 2](https://www.npsg.uwaterloo.ca/resources/docs/opex2007.pdf#page=9). This assumption gives a 1.29 µm shell at 310 µm diameter. The [walk](../../source/Subsurface.cpp) counts only the part outside the spherical core, clipped at contacts, collisions, chips and the sand surface. The QS550 substrate still acts throughout the grain. The stain adds absorption only. We leave scattering, refraction and reflection at mineral boundaries unchanged.
+
+The [filter](../../source/SandStain.cpp) interpolates log₁₀(k) linearly in wavelength. At wavelength λ in metres, the absorption coefficient is 4πk/λ in m⁻¹. Beer–Lambert transmission is exp(−4πkL/λ), where L sums each shell distance in metres times its fitted loading. Summing first avoids repeated conversion to RGB. Each exterior estimate integrates transmission against D65 and the CIE 1931 observer at 1 nm intervals from 380 to 780 nm, converts to linear sRGB and divides by the corresponding unfiltered white per channel. Out-of-gamut results are bounded to [0,1]. An equivalent 1 µm pigment path transmits (0.98228, 0.82947, 0.45222). This daylight approximation shares RGB ray directions. It cannot predict spectral changes under arbitrary illumination.
+
+**Calibration.** The [numerical probe](../../tools/sand_stain_fit.h) uses a flat packed bed and the Fallen Quartz grain settings. It approximates the paper's laboratory geometry by reciprocity, launching along the normal and averaging a 40–50° outgoing annulus around the 45° direction. It includes surface reflection and transmitted paths, divides by a unit Lambertian reference and approximates the instrument bands with rectangular 1 nm midpoint sums. Field illumination and the actual radiometer response differ.
+
+| Probe | Launches | Red | Green | Blue | Red fraction |
+|---|---:|---:|---:|---:|---:|
+| Fit | 80,000 | 0.4132 | 0.3535 | 0.2561 | 0.4040 |
+| Independent seed | 20,000 | 0.4172 | 0.3539 | 0.2552 | 0.4065 |
+
+The first crossing gives an effective loading of about 0.306. Extra digits in the code reproduce the numerical fit. The loading absorbs uncertainty in shell geometry, mineral mixtures and the neutral substrate. It cannot be read as a measured mass or volume fraction. The second run checks sampling repeatability. Matching one ratio leaves the absolute reflectance, angular dependence and detailed spectrum of a particular dune unverified.
+
 ## Copper and gold
 
 [Johnson and Christy, *Optical Constants of the Noble Metals* (1972)](https://doi.org/10.1103/PhysRevB.6.4370) measured these metals at room temperature. The [copper](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/Cu/nk/Johnson.yml) and [gold](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/Au/nk/Johnson.yml) tabulations come from the RefractiveIndex.INFO database under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).

@@ -22,6 +22,7 @@ class GritTests(unittest.TestCase):
             if 'name = "quartz"' in opaque:
                 self.assertEqual(grit.packed_bed(opaque), crystal)
                 packing = ('    sandGrainRadius = 0.000155\n    sandOptics = "quartzQS550"\n'
+                           '    sandStain = "limonite"\n'
                            '    sandSurfaceTransport = 1\n')
                 self.assertEqual(crystal.count(packing), 1)
                 self.assertEqual(crystal.replace(packing, ''), opaque.replace('ior = 1.54', 'ior = 1.542')

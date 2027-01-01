@@ -182,6 +182,7 @@ def packed_bed(scene):
     source = (r'(name = "quartz"\ntype = "vxShader"[^}]*?\n    ior = )1\.54'
               r'(\n[^}]*?\n    sandGrainSize = )0\.0015\n')
     packing = ('0.00031\n    sandGrainRadius = 0.000155\n    sandOptics = "quartzQS550"\n'
+               '    sandStain = "limonite"\n'
                '    sandSurfaceTransport = 1\n')
     result, count = re.subn(source, r'\g<1>1.542\g<2>' + packing, scene)
     if count != 1:

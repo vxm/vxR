@@ -109,7 +109,7 @@ Attribute SceneParser::parseAttribute(const std::string &txt)
 			field == "emissionMeanFreePath" || field == "interiorEmission" || field == "emissionLayer" ||
 			field == "emissionCurvatureScale" || field == "meshLightSamples" || field == "subsurfaceBed" ||
 			field == "subsurfaceSandReturn" || field == "sandSurfaceTransport" ||
-			field == "subsurfaceOptics" || field == "sandOptics" ||
+			field == "subsurfaceOptics" || field == "sandOptics" || field == "sandStain" ||
 			field == "sandGrainRadius" || field == "sandScatterDistance" ||
 			field == "blockVariation" || field == "circleStrength" || field == "circlePattern" ||
 			field == "interiorPalette" || field == "roll")

@@ -492,14 +492,15 @@ Both profiles use one world unit per metre and set IOR to 1.542. If you specify 
 
 - On the chip shader, `subsurfaceOptics = "veinQuartz"` requires `roughBoundary = 1`. The profile uses three bands of crystalline-quartz optical data and calculates scattering from a measured fraction and size of fluid inclusions. The angular distribution comes from a spherical water-inclusion model. Omit the legacy mean free path, anisotropy, density and absorption variations and vein colour. Instance tints no longer set the survival probability of this walk.
 - On the supporting dry sand shader, `sandOptics = "quartzQS550"` requires `sandSurfaceTransport = 1`, a positive grain radius and a chip referencing the bed with `subsurfaceSandReturn = 1`. Omit `sandScatterDistance`. The profile replaces both the pigment-based absorption and internal scattering rate. Its single-wavelength fit applies equally to RGB, so the old ochre pigment no longer colours transmission. The nominal grain diameter and spacing are both 0.31 mm.
+- Fallen Quartz also sets `sandStain = "limonite"` on the supporting sand. It requires `sandOptics = "quartzQS550"`. Remove just the `sandStain` line for the neutral quartz control. Other scenes keep their original behaviour.
 
-The measured inputs come from different specimens. The two profiles model cloudy vein quartz and a nearly pure quartz sand. They do not establish the colour or scattering of an iron-stained dune.
+The [iron stain](data/spectra/README.md#iron-stained-sand) absorbs light along the path through thin coatings on about 42% of quartz grains. The walk accumulates the distance through the coatings across scattering, internal reflections and chip transfers. Clear cores and air gaps add no stain absorption. At an exit the renderer integrates the filter from 380 to 780 nm under D65 and applies it to linear RGB. The mineral spectrum, stained grain count and sand reflectance come from separate samples. This is a model for pale yellow sand. Absolute colour under an arbitrary light source remains uncertain.
 
 For partially buried `vxInstance` objects using `roughBoundary = 1`, `subsurfaceBed = "sand drifts"` names one or more opaque supports separated by spaces. Use active `vxHeightField` or non-prototype `vxGeometry` nodes. The rim grains use `"venus deposits"` for the copper and settled sand. Beneath a support's upper surface along world Y, a quartz face cannot sample direct light or the environment. Internal reflections can continue.
 
 Fallen Quartz enables `subsurfaceSandReturn = 1` on the `milkyQuartz` shader. Set it to `0` (the default) to reproduce the absorbing contact with the same translucent chips. The switch requires `roughBoundary = 1`. Only a listed support with a dry GGX sand shader (`sandGrainSize > 0`, no subsurface medium) can return light. When several sand layers cover the same point, the nearest surface above it supplies the material. A point inside the copper or another non-sand support remains absorbing even if sand covers it.
 
-For the earlier [contact controls](source/Subsurface.cpp), remove both optical profiles, restore IOR 1.54 on both shaders and use `sandGrainSize = 0.0015`. On the chips restore `subsurfaceMeanFreePath = 0.0024`, `subsurfaceAnisotropy = 0.35`, `subsurfaceDensityVariation = 0.38`, `subsurfaceAbsorptionVariation = 0.18`, `subsurfaceScale = 0.28` and `subsurfaceSeed = 407`. In the table the first column belongs to the chip shader. The next three belong to the supporting sand shader. The two lengths use its material coordinates.
+For the earlier [contact controls](source/Subsurface.cpp), remove `sandStain` and both optical profiles, restore IOR 1.54 on both shaders and use `sandGrainSize = 0.0015`. On the chips restore `subsurfaceMeanFreePath = 0.0024`, `subsurfaceAnisotropy = 0.35`, `subsurfaceDensityVariation = 0.38`, `subsurfaceAbsorptionVariation = 0.18`, `subsurfaceScale = 0.28` and `subsurfaceSeed = 407`. In the table the first column belongs to the chip shader. The next three belong to the supporting sand shader. The two lengths use its material coordinates.
 
 | `subsurfaceSandReturn` | `sandSurfaceTransport` | `sandGrainRadius` | `sandScatterDistance` | Buried transmission |
 |---|---|---|---|---|
@@ -518,13 +519,14 @@ At the exposed sand surface, paths can enter or leave through actual mesh triang
 
 The bed follows the upper surface along world Y. Copper, opaque gravel, open gaps and crossings into other beds terminate the buried path. The model does not resolve cavities under overhangs or light escaping through open side walls.
 
-The [standalone test](tools/test_quartz.cpp) checks RGB transmission, first-scatter probabilities, angular moments, whole-grain albedo and porosity. It checks all 321 floor chips, both directions across the surface, a 50 µm gap between two chips, the earlier contact controls, an analytic half-space and obstruction by copper, gravel and holes. It creates no images. The optional last command repeats the fit without editing the source.
+The [standalone test](tools/test_quartz.cpp) checks RGB transmission, first-scatter probabilities, angular moments, whole-grain albedo and porosity. It checks all 321 floor chips, both directions across the surface, a 50 µm gap between two chips, the earlier contact controls, an analytic half-space and obstruction by copper, gravel and holes. It checks coating thickness and spectral response, then compares identical launches with and without the stain. It creates no images. The last two commands optionally repeat the neutral grain and stain fits without editing the source.
 
 ```sh
 cmake -S . -B build/quartz-check -DCMAKE_BUILD_TYPE=Release
 cmake --build build/quartz-check --target vxr_quartz_test -j 3
 ./build/quartz-check/vxr_quartz_test
 ./build/quartz-check/vxr_quartz_test --fit-sand
+./build/quartz-check/vxr_quartz_test --fit-stain
 ```
 
 In path sampling, walk index zero now belongs to the entry direction. Interior steps start at one so the first free flight uses fresh random draws. This changes seeded subsurface results. Use the same updated build for both sides of future comparisons. The [slider](scenes/brutalist/compare.html#quartz) expects `fallen-grit-4k` and `fallen-quartz-4k` files.

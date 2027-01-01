@@ -22,6 +22,7 @@ set(VXR_SOURCES
 	source/MineralOptics.cpp
 	source/QuartzPhase.cpp
 	source/SandPacking.cpp
+	source/SandStain.cpp
 	source/Conductor.cpp
 	source/Mis.cpp
 	source/MisUnitTest.cpp

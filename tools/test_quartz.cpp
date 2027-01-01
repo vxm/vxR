@@ -25,6 +25,7 @@ void check(bool ok, const char *message)
 }
 
 #include "quartz_optics_test.h"
+#include "sand_stain_fit.h"
 
 void sandFitTest()
 {
@@ -198,7 +199,7 @@ void bedSyntaxTest()
 {
     SceneParser parser("");
     for (const char *text : {"subsurfaceBed = sand drifts", "subsurfaceSandReturn = true", "sandSurfaceTransport = on",
-                             "sandGrainRadius = inf", "sandScatterDistance = missing"})
+                             "sandGrainRadius = inf", "sandScatterDistance = missing", "sandStain = limonite"})
     {
         bool rejected = false;
         try { parser.parseAttribute(text); }
@@ -625,9 +626,10 @@ Color escapedWeight(const MeshInstance &chip, const v3s &p, const v3s &n,
 struct ConnectedProbes
 {
     Subsurface::SandStats crystals, surface;
+    RadianceSum bedPower;
     unsigned paths = 0, terrain = 0, firstPores = 0, firstMinerals = 0;
 
-    void run(const MeshInstance &chip, const v3s &p, const v3s &n, const Scene &scene)
+    void run(const MeshInstance &chip, const v3s &p, const v3s &n, const Scene &scene, bool surfaceOnly = false)
     {
         const auto *accel = scene.sandAccel();
         check(accel && accel->visibles().size() == 9939, "missing placements in sand BVH");
@@ -655,7 +657,7 @@ struct ConnectedProbes
                       "wrong rough exit density");
             }
         };
-        for (unsigned i = 0; i < 64; ++i, ++paths)
+        for (unsigned i = 0; !surfaceOnly && i < 64; ++i, ++paths)
         {
             PathRng::beginSample(128, 43, paths);
             PathRng::Scope branch(PathRng::kWalk);
@@ -687,13 +689,19 @@ struct ConnectedProbes
         const auto frame = Subsurface::sandBoundary(contact, normal, normal);
         if (frame.indexMatched()) ++firstPores;
         else ++firstMinerals;
+        auto inspectSurface = [&](const Visible &object, const Collision &hit, const v3s &dir, const Color &weight,
+                                  const GgxBrdf &boundary, const GgxBrdf::BoundarySample &event) {
+            inspect(object, hit, dir, weight, boundary, event);
+            if (!event.reflected && event.weight > 0)
+                bedPower.add(weight*event.weight);
+        };
         for (unsigned i = 0; i < 16; ++i, ++terrain)
         {
             PathRng::beginSample(128, 77, terrain);
             PathRng::Scope branch(PathRng::kWalk);
             const auto initial = frame.enter();
             Color weight(initial.weight);
-            Subsurface::RoughWalk walk{{}, accel, inspect, &surface};
+            Subsurface::RoughWalk walk{{}, accel, inspectSurface, &surface};
             if (initial.weight > 0) walk.fromSurface(*support, contact, initial.direction, weight);
             PathRng::endSample();
         }
@@ -861,6 +869,10 @@ public:
                 {"subsurfaceOptics = \"veinQuartz\"", "roughBoundary = 1", "subsurfaceAnisotropy = 0.35"},
                 {"subsurfaceOptics = \"veinQuartz\"", "roughBoundary = 1", "ior = 1.4"},
                 {"sandOptics = \"quartzQS550\"", "sandGrainSize = 0.001", "sandGrainRadius = 0.0005"},
+                {"sandStain = \"limonite\"", "sandGrainSize = 0.001", "sandGrainRadius = 0.0005",
+                 "sandSurfaceTransport = 1"},
+                {"sandStain = \"unknown\"", "sandOptics = \"quartzQS550\"", "sandGrainSize = 0.001",
+                 "sandGrainRadius = 0.0005", "sandSurfaceTransport = 1"},
                 {"sandOptics = \"quartzQS550\"", "sandGrainSize = 0.001", "sandGrainRadius = 0.0005",
                  "sandSurfaceTransport = 1", "sandScatterDistance = 0.001"}})
         {
@@ -883,6 +895,7 @@ public:
         const auto quartz = std::static_pointer_cast<Shader>(m_nodeDB->getNodeByName("milkyQuartz")->node());
         auto bed = *sand->ggx(), chip = *quartz->ggx();
         check(bed.sandOptics == &MineralOptics::quartzQS550() && bed.sandSurfaceTransport &&
+              bed.sandStain == &SandStain::limonite() &&
               bed.sandGrainSize == .00031 && bed.sandGrainRadius == .000155 && bed.ior == 1.542 &&
               bed.sandScatterDistance == 0, "missing QS profile");
         check(chip.subsurfaceOptics == &MineralOptics::veinQuartz() && chip.hasSubsurface() &&
@@ -900,20 +913,36 @@ public:
         PathRng::endSample();
         check(std::abs(pores/100000. - .5) < .01, "QS packing porosity");
 
-        ConnectedProbes probe;
-        for (const auto &node : m_nodeDB->getNodesByType("vxInstance"))
-        {
-            if (!node->attribute("subsurfaceBed") || node->name().find("stone") != 0) continue;
-            const auto instance = std::static_pointer_cast<MeshInstance>(node->node());
-            const auto [p,n] = ProbeCounts::exposedFacet(*instance);
-            probe.run(*instance, p, n, *this);
-        }
+        auto measure = [&](bool surfaceOnly) {
+            ConnectedProbes probe;
+            for (const auto &node : m_nodeDB->getNodesByType("vxInstance"))
+            {
+                if (!node->attribute("subsurfaceBed") || node->name().find("stone") != 0) continue;
+                const auto instance = std::static_pointer_cast<MeshInstance>(node->node());
+                const auto [p,n] = ProbeCounts::exposedFacet(*instance);
+                probe.run(*instance, p, n, *this, surfaceOnly);
+            }
+            return probe;
+        };
+        const auto probe = measure(false);
         std::cout << "Calibrated: porosity " << pores/100000. << ", " << probe.paths << " chip probes, "
                   << probe.crystals.surfaceExits << " sand exits, " << probe.terrain << " bed probes, "
                   << probe.surface.sandToChip << " chip entries\n";
         check(probe.paths == 321*64 && probe.crystals.surfaceExits && probe.surface.sandToChip &&
               probe.surface.scatterings && probe.surface.surfaceExits, "incomplete mineral transport");
         closePair(false);
+
+        // Same sites and random draws. Only the outgoing spectrum changes.
+        bed.sandStain = nullptr;
+        sand->setGgx(bed);
+        const auto control = measure(true);
+        check(control.terrain == probe.terrain && control.surface.surfaceExits == probe.surface.surfaceExits &&
+              control.surface.sandToChip == probe.surface.sandToChip &&
+              control.surface.scatterings == probe.surface.scatterings, "staining changed the trajectories");
+        const auto coated = probe.bedPower.value(), base = control.bedPower.value();
+        const auto r = coated.r()/base.r(), g = coated.g()/base.g(), b = coated.b()/base.b();
+        check(1 > r && r > g && g > b && b > 0, "missing selective absorption at bed exits");
+        std::cout << "Stain relative exit weights on Fallen Quartz: " << r << ' ' << g << ' ' << b << '\n';
 
         // Re-run the original contact, neighbourhood and close-pair controls
         // on the very same mesh instances with the previous optical settings.
@@ -1070,6 +1099,12 @@ int main(int argc, char **argv)
     {
         GeoGrid::setBackend(MeshBackend::kBvh);
         PathRng::setEnabled(true);
+        if (argc == 2 && std::string(argv[1]) == "--fit-stain")
+        {
+            std::cout << std::setprecision(13);
+            sandStainTest(true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--fit-sand")
         {
             const auto fit = QuartzSandFit::fit();
@@ -1079,6 +1114,8 @@ int main(int argc, char **argv)
         }
         opticsTest();
         sandFitTest();
+        stainOpticsTest();
+        sandStainTest(false);
         flightTest(.002);
         flightTest(.004);
         bedSyntaxTest();

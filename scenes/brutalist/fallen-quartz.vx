@@ -115,6 +115,7 @@ active = "true"
     sandGrainSize = 0.00031
     sandGrainRadius = 0.000155
     sandOptics = "quartzQS550"
+    sandStain = "limonite"
     sandSurfaceTransport = 1
     bumpStrength = 0.056
     bumpScale = 0.023

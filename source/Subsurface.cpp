@@ -119,6 +119,9 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		return false;
 	SandPacking::Grain previous;
 	bool crossed = false;
+	bool stained = false;
+	CompensatedSum localPigment;
+	auto &pigmentMetres = walk ? walk->pigmentMetres : localPigment;
 	Color pigment;
 	for (unsigned leg = 0; ; ++leg)
 	{
@@ -176,12 +179,20 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 					if (stats) ++stats->neighbours;
 				}
 				if (!sand.sandOptics) pigment = grainPigment(chip, contact, *grain);
+				stained = sand.sandStain && sand.sandStain->coated(*grain, sand.sandSeed);
 				previous = grain;
 			}
 			const bool clipped = returning || stop == SandEnd::Surface;
+			const auto distance = clipped ? p.distance(end) : length/speed;
+			if (stained)
+			{
+				const auto shell = sand.sandStain->shellLength(
+					origin-*grain, velocity/speed, distance*speed, packing.radius)/speed;
+				pigmentMetres.add(shell*sand.sandStain->loading);
+				if (stats) stats->shellMetres.add(shell);
+			}
 			if (sand.sandOptics)
-				sand.sandOptics->apply(clipped ? p.distance(end) : length/speed,
-									   collision && !clipped, dir, weight);
+				sand.sandOptics->apply(distance, collision && !clipped, dir, weight);
 			else
 				weight *= grainTransmission(pigment, (clipped ? p.distance(end)*speed : length)/(2*packing.radius));
 			if (!(weight.r() + weight.g() + weight.b() > 0)) return false;
@@ -234,6 +245,8 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 			weight *= event.weight;
 			dir = event.direction;
 			if (event.reflected) continue;
+			if (!walk && localPigment.value() > 0) // isolated closed-bed probes
+				weight *= SandStain::transmission(localPigment.value());
 			resume = inside(p, n);
 			if (walk) walk->body = {dest, medium, frame.albedo()};
 			if (stats)
@@ -291,7 +304,12 @@ void RoughWalk::exterior(const Visible &solid, const Collision &hit, const v3s &
 	// lighting estimates must not reset its dimension or walk index.
 	const auto bounce = PathRng::bounce();
 	PathRng::Scope scope(PathRng::kDirect);
-	estimate(solid, hit, dir, weight, frame, event);
+	// Sum optical depth before reducing the spectrum to RGB. Preserve
+	// the original weight for paths reflected back into this same walk.
+	if (pigmentMetres.value() > 0)
+		estimate(solid, hit, dir, weight * SandStain::transmission(pigmentMetres.value()), frame, event);
+	else
+		estimate(solid, hit, dir, weight, frame, event);
 	if (PathRng::bounce() != bounce)
 		PathRng::setBounce(bounce);
 }
