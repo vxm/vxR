@@ -95,6 +95,7 @@ LabLog::LabLog(const std::filesystem::path &folder,bool crowd) noexcept {
         if (!file_) { path_.clear(); return; }
         write("{\"type\":\"session\",\"version\":1,\"lab\":\""+lab+"\",\"start_ms\":"+
               std::to_string(ms)+",\"hz\":"+std::to_string(simulationHz)+
+              ",\"unitsPerSecond\":"+std::to_string(SimulationClock::perSecond)+
               ",\"precision\":\"binary64\",\"motion_units\":\"displacement_per_tick\"}");
     } catch (...) { close(); }
 }
@@ -143,6 +144,7 @@ void LabLog::crowd(const CrowdSettings &s,CrowdPolicy policy,
             const auto &o=c.selected;
             auto entry=record();
             entry<<"{\"type\":\"choice\",\"revision\":"<<revision_<<",\"tick\":"<<c.tick
+                 <<",\"timeUnits\":"<<SimulationClock::ticks(c.tick)
                  <<",\"considered\":"<<c.considered<<",\"qualified\":"<<c.qualified
                  <<",\"reason\":\""<<(!c.qualified?"no_verified_gain":!o.actor?"plan_declined":
                      policy==CrowdPolicy::Planned?"plan_verified":"ranked_verified")<<'"';
@@ -160,6 +162,7 @@ void LabLog::crowd(const CrowdSettings &s,CrowdPolicy policy,
         }
         auto out=record();
         out<<"{\"type\":\"frame\",\"revision\":"<<revision_<<",\"tick\":"<<aFrame.tick
+           <<",\"timeUnits\":"<<SimulationClock::ticks(aFrame.tick)
            <<",\"event\":"<<quote(event)<<",\"selected\":"<<selected<<",\"a\":";
         trial(out,aFrame,a,CrowdPolicy::Rules,selected);
         out<<",\"b\":";
@@ -183,6 +186,7 @@ void LabLog::particles(const ParticleEmitter &e,const InstanceSnapshot &frame,
         const auto grounded=std::count_if(batch.begin(),batch.end(),[](const auto &p){return p.grounded;});
         auto out=record();
         out<<"{\"type\":\"frame\",\"revision\":"<<revision_<<",\"tick\":"<<frame.tick
+           <<",\"timeUnits\":"<<SimulationClock::ticks(frame.tick)
            <<",\"event\":"<<quote(event)<<",\"emitted\":"<<batch.size()
            <<",\"grounded\":"<<grounded<<",\"in_flight\":"<<batch.size()-grounded<<'}';
         write(out.str());

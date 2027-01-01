@@ -37,6 +37,8 @@ void crowdRun(const fs::path &folder) {
     auto rows=read(log);
     check(rows.size()==5 && has(rows[0],"\"version\":1") && has(rows[0],"\"hz\":120"),
           "Missing header or repeated recipe");
+    check(has(rows[0],"\"unitsPerSecond\":3000000") && has(rows[2],"\"timeUnits\":725000") &&
+          has(rows[3],"\"timeUnits\":0"),"Shared timestamp lost during seek");
     check(has(rows[1],"Bronze \\\"Vénus\\\"\\\\\\u000a") && has(rows[1],"\"seed\":\"271828\""),
           "Missing recipe fields or incorrect escaping");
     check(rows[2]==rows[4] && has(rows[2],"\"reason\":\"yield\"") &&

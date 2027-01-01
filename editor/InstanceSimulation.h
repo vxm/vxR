@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Scene.h"
+#include "SimulationClock.h"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -8,8 +9,6 @@
 
 namespace studio {
 
-inline constexpr int simulationHz=120;
-inline constexpr int maxSimulationTick=3600*simulationHz;
 inline constexpr std::size_t maxParticleCount=100000;
 
 struct ParticleEmitter {
