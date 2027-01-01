@@ -24,9 +24,15 @@ constexpr ConversationMode modes[]={ConversationMode::rules,ConversationMode::yi
 
 static ConversationMode parsePolicy(const std::string &name) {
     for (auto mode:modes) if (name==str(conversationName(mode))) return mode;
-    for (auto mode:{ConversationMode::alwaysYield,ConversationMode::elapsed,ConversationMode::anticipate})
+    for (auto mode:{ConversationMode::alwaysYield,ConversationMode::elapsed,ConversationMode::anticipate,ConversationMode::repair})
         if (name==str(conversationName(mode))) return mode;
-    throw std::invalid_argument("Expected rules, yield, repeat, learned, reactive, always-yield, elapsed or anticipate.");
+    throw std::invalid_argument("Expected rules, yield, repeat, learned, reactive, always-yield, elapsed, anticipate or repair.");
+}
+
+static FloorIntent parseIntent(const std::string &name) {
+    for (auto goal:{FloorIntent::neutral,FloorIntent::protect,FloorIntent::press})
+        if (name==str(intentName(goal))) return goal;
+    throw std::invalid_argument("Expected neutral, protect or press.");
 }
 
 static void study(InteractionTrace *trace,InteractionSettings settings,std::filesystem::path out,bool policies) {
@@ -105,7 +111,7 @@ int main(int argc,const char **argv) {
         try {
             InteractionSettings s;
             bool sweep=false, custom=false, policies=false, selected=false;
-            bool lengths=false, fixedLengths=false;
+            bool lengths=false, fixedLengths=false, goals=false;
             auto out=root()/"images/editor/interactions/logs";
             std::filesystem::path path;
             for (int i=1;i<argc;++i) {
@@ -114,6 +120,8 @@ int main(int argc,const char **argv) {
                 else if (flag=="--timing-study") sweep=true;
                 else if (flag=="--policy-study") policies=true;
                 else if (flag=="--length-study") lengths=true;
+                else if (flag=="--ivo-intent" && i+1<argc) { s.intentions.ivo=parseIntent(argv[++i]); goals=true; }
+                else if (flag=="--nico-intent" && i+1<argc) { s.intentions.nico=parseIntent(argv[++i]); goals=true; }
                 else if (flag=="--request-ms" && i+1<argc) { s.speech.requestMs=integer(argv[++i]); fixedLengths=true; }
                 else if (flag=="--relay-ms" && i+1<argc) { s.speech.relayMs=integer(argv[++i]); fixedLengths=true; }
                 else if (flag=="--speech-seed" && i+1<argc) s.speech.seed=integer(argv[++i]);
@@ -130,7 +138,8 @@ int main(int argc,const char **argv) {
                 else {
                     std::cerr<<"Usage: interaction_compare [beliefs.jsonl] [--divider-cm 0|90..178] "
                         "[--noise-db 0..24] [--scheduled] [--no-trolley] [--out directory]\n"
-                        "  [--policy rules|yield|repeat|learned|reactive|always-yield|elapsed|anticipate]\n"
+                        "  [--policy rules|yield|repeat|learned|reactive|always-yield|elapsed|anticipate|repair]\n"
+                        "  [--ivo-intent neutral|protect|press] [--nico-intent neutral|protect|press] (repair only)\n"
                         "  [--request-ms 700..2100] [--relay-ms 1100..3000] [--speech-seed 0..1000000000]\n"
                         "  [--timing-study | --policy-study | --length-study]\n"
                         "  Custom timing: [--mara-ms 0..3000] [--bea-ms 0..3000] "
@@ -139,6 +148,8 @@ int main(int argc,const char **argv) {
                 }
             }
             if (path.empty()) path=root()/"editor/examples/Meeting.v1.jsonl";
+            if (goals && s.policy!=ConversationMode::repair)
+                throw std::invalid_argument("Private floor intentions apply only to --policy repair.");
             NSError *error=nil;
             auto trace=[InteractionTrace read:ns(std::filesystem::absolute(path).string()) error:&error];
             if (!trace) throw std::runtime_error(str(error.localizedDescription));
@@ -163,6 +174,19 @@ int main(int argc,const char **argv) {
                 std::cout<<'\n';
             }
             NSDictionary *both=run.report[@"branches"][@"both"];
+            if (s.policy==ConversationMode::repair) {
+                NSDictionary *control=run.report[@"anticipationControl"];
+                std::cout<<"Mara before and after repair  "
+                         <<str(control[@"turns"][7][@"states"][@"Mara"][@"recommendation"])<<" -> "
+                         <<str(both[@"turns"][7][@"states"][@"Mara"][@"recommendation"])<<'\n';
+                for (NSDictionary *r in both[@"repairs"]) {
+                    NSString *name=r[@"seat"];
+                    std::cout<<str(name)<<" ("<<str(run.report[@"settings"][@"intentions"][name])<<") "<<str(r[@"reason"]);
+                    if ([r[@"returned"] boolValue])
+                        std::cout<<"  pause "<<([r[@"resumedAt"] doubleValue]-[r[@"stoppedAt"] doubleValue])/SimulationClock::perMs<<" ms";
+                    std::cout<<'\n';
+                }
+            }
             if (run.report[@"yieldControl"]!=NSNull.null) {
                 NSDictionary *reference=run.report[@"yieldControl"];
                 auto end=[](NSDictionary *branch) {

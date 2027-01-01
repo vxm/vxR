@@ -18,8 +18,17 @@ NSString *studio::conversationName(ConversationMode mode) {
     case ConversationMode::alwaysYield: return @"always-yield";
     case ConversationMode::elapsed: return @"elapsed";
     case ConversationMode::anticipate: return @"anticipate";
+    case ConversationMode::repair: return @"repair";
     }
     throw std::invalid_argument("Unknown conversation policy.");
+}
+NSString *studio::intentName(FloorIntent intent) {
+    switch (intent) {
+    case FloorIntent::neutral: return @"neutral";
+    case FloorIntent::protect: return @"protect";
+    case FloorIntent::press: return @"press";
+    }
+    throw std::invalid_argument("Unknown private floor intention.");
 }
 namespace {
 
@@ -85,15 +94,31 @@ FloorChoice reactiveFloor(const FloorObservation &x) { return {x.audible || x.vi
 
 bool lengthPolicy(ConversationMode mode) {
     return mode==ConversationMode::alwaysYield || mode==ConversationMode::elapsed ||
-           mode==ConversationMode::anticipate;
+           mode==ConversationMode::anticipate || mode==ConversationMode::repair;
+}
+
+// Research log only. The agent sees its own local scores and preference,
+// never the other seat's intention or the eventual delivery outcome.
+NSDictionary *repairLog(NSString *speaker,int turn,const FloorDecision &d,const SpeechWindow &w) {
+    auto checks=[NSMutableArray array];
+    for (const auto &c:d.repairs) {
+        [checks addObject:@{@"timeUnits":@(c.at),@"audible":@(c.audible),@"visible":@(c.visible),
+            @"pitchDrop":@(c.pitchDrop),@"slowing":@(c.slowing),@"mouthClosing":@(c.mouthClosing),
+            @"score":@(c.score),@"strong":@(c.score>=repairThreshold),@"return":@(c.returned)}];
+    }
+    NSString *why=!d.anticipated()?@"noEarlyStart":checks.count==0?@"noLocalCue":
+        !d.detectedAt?@"unconfirmed":w.pause()?@"returned":@"continued";
+    return @{@"seat":speaker,@"turn":@(turn),@"checks":[checks copy],@"reason":why,
+             @"detected":@(d.detectedAt!=0),@"detectedAt":d.detectedAt?@(d.detectedAt):NSNull.null,
+             @"returned":@(w.pause()!=0),@"stoppedAt":w.pause()?@(w.pauseStart):NSNull.null,
+             @"resumedAt":w.pause()?@(w.resume):NSNull.null};
 }
 
 NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,const Paths &paths,
                        bool applySound,bool applySight) {
     auto turns=[NSMutableArray array], history=[NSMutableArray array], choices=[NSMutableArray array];
     const bool learnYield=settings.policy==ConversationMode::learned || settings.policy==ConversationMode::yieldOnly;
-    // These three interventions change only the timing of taking the
-    // floor. They all retain the same trained request policy.
+    // All timing interventions retain the same trained request policy.
     const bool matched=lengthPolicy(settings.policy);
     const bool learnRepeat=matched || settings.policy==ConversationMode::learned || settings.policy==ConversationMode::repeatOnly;
     const bool reactive=settings.policy==ConversationMode::reactive;
@@ -118,10 +143,14 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
                            !applySight || path.visible*2>=path.samples};
         }
     }
-    const auto prediction=settings.policy==ConversationMode::anticipate?EndPrediction::cues:
+    const auto prediction=settings.policy==ConversationMode::repair?EndPrediction::repair:
+                          settings.policy==ConversationMode::anticipate?EndPrediction::cues:
                           settings.policy==ConversationMode::elapsed?EndPrediction::elapsed:EndPrediction::none;
     const auto timeline=scheduleMeeting(settings.timing,signals,threshold,
-        learnYield?learnedFloor:(reactive || matched)?reactiveFloor:nullptr,settings.speech,prediction);
+        learnYield?learnedFloor:(reactive || matched)?reactiveFloor:nullptr,settings.speech,prediction,settings.intentions);
+    auto repairs=[NSMutableArray array];
+    if (prediction==EndPrediction::repair) for (int i:{5,7})
+        [repairs addObject:repairLog(trace.names[i%4],i+1,timeline.floor[i==5?0:1],timeline.windows[i])];
     // These buffers hold speech in flight. A participant only changes
     // state on their own perception event, never at the time of emission.
     struct Pending {
@@ -163,6 +192,11 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
             break;
         }
         case MeetingEvent::endingCheck: kind=@"endingCheck"; break;
+        case MeetingEvent::repairCheck: kind=@"repairCheck"; break;
+        case MeetingEvent::pause: kind=@"floorReturned"; break;
+        case MeetingEvent::resume: kind=@"speechResumed"; break;
+        case MeetingEvent::gapArrive: kind=@"gapArrival"; break;
+        case MeetingEvent::resumeArrive: kind=@"resumeArrival"; break;
         case MeetingEvent::begin: {
             kind=w.spoken()?@"speechStart":@"floorLost";
             if (i==request) {
@@ -260,6 +294,8 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
             [turns addObject:@{@"turn":row[@"turn"],@"speaker":speaker,@"listeners":[listeners copy],
                 @"action":turn.action,@"cards":turn.cards,@"states":[states copy],
                 @"spoken":@(w.spoken()),@"start":@(w.start),@"end":@(w.end),@"ready":@(w.ready),
+                @"spokenUnits":@(w.duration()),@"pauseStart":w.pause()?@(w.pauseStart):NSNull.null,
+                @"resume":w.pause()?@(w.resume):NSNull.null,
                 @"deadline":w.deadline?@(w.deadline):NSNull.null,@"snapshot":@(e.time)}];
             break;
         }
@@ -276,11 +312,16 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
             entry[@"floorIndex"]=@(choices.count-1);
             entry[@"checkIndex"]=@(e.checkIndex);
         }
+        if (e.kind==MeetingEvent::repairCheck) {
+            entry[@"repairIndex"]=@(i==5?0:1);
+            entry[@"checkIndex"]=@(e.checkIndex);
+        }
         [history addObject:[entry copy]];
     }
     return @{@"applySound":@(applySound),@"applySight":@(applySight),@"turns":[turns copy],
              @"policy":conversationName(settings.policy),@"decisions":[choices copy],
              @"waited":@(timeline.floor[0].waited+timeline.floor[1].waited),
+             @"repairs":[repairs copy],@"paused":@(timeline.windows[5].pause()+timeline.windows[7].pause()),
              @"events":[history copy],@"noticedMiss":@(noticedMiss),@"requested":@(requested),
              @"requestReceived":@(received),@"relayed":@(relayed)};
 }
@@ -320,21 +361,29 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
     patient.policy=ConversationMode::alwaysYield;
     NSDictionary *yieldBaseline=patient==s?branches[@"both"]:lengthPolicy(s.policy)?
         simulate(trace,patient,paths,true,true):nil;
+    InteractionSettings before=s;
+    before.policy=ConversationMode::anticipate;
+    NSDictionary *anticipation=s.policy==ConversationMode::repair?simulate(trace,before,paths,true,true):nil;
     auto schedule=[NSMutableArray array];
     for (NSDictionary *row in trace.turns)
         [schedule addObject:@{@"turn":row[@"turn"],@"speaker":row[@"speaker"],@"levels":row[@"levels"],
                               @"scheduledCards":row[@"cards"]}];
-    _report=@{@"format":@"vxRStudio.InteractionComparison.4",@"recording":trace.path,
+    _report=@{@"format":@"vxRStudio.InteractionComparison.5",@"recording":trace.path,
               @"clock":@{@"hz":@(simulationHz),@"unitsPerSecond":@(Clock::perSecond),
                   @"syntheticTiming":@YES,@"minimumClearFraction":@0.8},
               @"initial":trace.start,@"schedule":[schedule copy],@"branches":branches,
               @"policyControl":policyBaseline,
               @"yieldControl":yieldBaseline ?: NSNull.null,
+              @"anticipationControl":anticipation ?: NSNull.null,
               @"timingControl":@{@"maraMs":@(control.timing.maraMs),@"beaMs":@(control.timing.beaMs),
                   @"ivoEarlyMs":@(control.timing.ivoEarlyMs),@"nicoEarlyMs":@(control.timing.nicoEarlyMs),
                   @"both":baseline},
               @"settings":@{@"dividerCm":@(s.dividerCm),@"noiseDb":@(s.noiseDb),
                   @"policy":conversationName(s.policy),@"voiceDetectionDb":@(voiceDetectionDb),
+                  @"intentions":@{@"Ivo":intentName(s.intentions.ivo),@"Nico":intentName(s.intentions.nico)},
+                  @"confirmationMs":@{@"Ivo":@(confirmationMs(s.intentions.ivo)),@"Nico":@(confirmationMs(s.intentions.nico))},
+                  @"ownVoiceDetectionDb":@(ownVoiceDetectionDb),@"repairThreshold":@(repairThreshold),
+                  @"firstRepairMs":@(firstRepairMs),@"continuationHorizonMs":@150,
                   @"requestMs":@(s.speech.requestMs),@"relayMs":@(s.speech.relayMs),@"speechSeed":@(s.speech.seed),
                   @"syntheticCues":@YES,@"endingHorizonMs":@(horizonMs),@"endingThreshold":@(endingThreshold),
                   @"checkIntervalMs":@(checkIntervalMs),@"minimumSpeechMs":@(minimumSpeechMs),@"requiredHighChecks":@2,
@@ -365,7 +414,9 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
     auto speakers=[NSMutableArray array];
     for (NSDictionary *turn in leg[@"turns"]) {
         if ([turn[@"start"] longLongValue]>time) break;
-        if (time<[turn[@"end"] longLongValue]) [speakers addObject:turn[@"speaker"]];
+        const bool paused=turn[@"pauseStart"]!=NSNull.null && time>=[turn[@"pauseStart"] longLongValue] &&
+                          time<[turn[@"resume"] longLongValue];
+        if (time<[turn[@"end"] longLongValue] && !paused) [speakers addObject:turn[@"speaker"]];
         // A given seat can receive at most one card per turn. Replay only
         // that listener's accepted origins, never a future turn snapshot.
         for (NSString *seat in turn[@"listeners"]) {

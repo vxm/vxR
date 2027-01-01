@@ -5,8 +5,9 @@
 
 namespace studio {
 
-enum class ConversationMode { rules, yieldOnly, repeatOnly, learned, reactive, alwaysYield, elapsed, anticipate };
+enum class ConversationMode { rules, yieldOnly, repeatOnly, learned, reactive, alwaysYield, elapsed, anticipate, repair };
 NSString *conversationName(ConversationMode mode);
+NSString *intentName(FloorIntent intent);
 
 // All four branches start with the same seating, planned speech and background.
 // Local responses to the divider can change the actual schedule.
@@ -18,10 +19,11 @@ struct InteractionSettings {
     MeetingTiming timing{};
     ConversationMode policy=ConversationMode::rules;
     SpeechLengths speech{};
+    FloorIntentions intentions{};
     bool operator==(const InteractionSettings &b) const {
         return dividerCm==b.dividerCm && noiseDb==b.noiseDb &&
                onRequest==b.onRequest && trolley==b.trolley && timing==b.timing && policy==b.policy &&
-               speech==b.speech;
+               speech==b.speech && intentions==b.intentions;
     }
 };
 }

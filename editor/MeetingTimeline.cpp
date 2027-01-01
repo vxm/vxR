@@ -1,5 +1,5 @@
 #include "MeetingTimeline.h"
-#include "EndingPolicy.h"
+#include "RepairPolicy.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -18,7 +18,8 @@ void checkRange(int value,int limit) {
 }
 
 MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals &signals,double threshold,
-                                FloorPolicy policy,SpeechLengths lengths,EndPrediction prediction) {
+                                FloorPolicy policy,SpeechLengths lengths,EndPrediction prediction,
+                                FloorIntentions intentions) {
     checkRange(timing.maraMs,3000);
     checkRange(timing.beaMs,3000);
     checkRange(timing.ivoEarlyMs,1000);
@@ -77,6 +78,13 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
         };
         auto audible=[&](Time now){return signal.snrDb>=voiceDetectionDb && active(now,lag);};
         auto visible=[&](Time now){return signal.visible && active(now,0);};
+        // Only the synthetic sender uses its plan. Neither classifier
+        // receives the duration or any future samples.
+        auto observe=[&](Time now,bool a,bool v) {
+            return ending::observe(int(prior.duration()/Clock::perMs),
+                a?Clock::seconds(now-prior.start-lag):-1.,v?Clock::seconds(now-prior.start):-1.,
+                2u*unsigned(lengths.seed)+(i==7));
+        };
         d.observation.audible=audible(d.at);
         d.observation.visible=visible(d.at);
         if (!d.observation.audible && !d.observation.visible) return;
@@ -99,12 +107,8 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
                 const double elapsed=Clock::seconds(now-first), estimate=nominalMs/1000.;
                 ending::Cues cues{};
                 double score;
-                if (prediction==EndPrediction::cues) {
-                    // Only the simulated speaker produces a signal using
-                    // its own plan. Each modality has its own arrival time.
-                    cues=ending::observe(int((prior.end-prior.start)/Clock::perMs),
-                        a?Clock::seconds(now-prior.start-lag):-1.,v?Clock::seconds(now-prior.start):-1.,
-                        2u*unsigned(lengths.seed)+(i==7));
+                if (prediction==EndPrediction::cues || prediction==EndPrediction::repair) {
+                    cues=observe(now,a,v);
                     score=ending::predict(a,v,elapsed,estimate,cues);
                 } else score=ending::predictElapsed(a,v,elapsed,estimate);
                 const double previous=d.checks.empty()?0.:d.checks.back().score;
@@ -121,11 +125,48 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
             now+=Clock::perTick;
         }
         d.waited=now-d.at+(d.anticipated()?0:Clock::perTick);
-        // Only move the fixed slots. Bea's response follows Ivo's new end.
-        for (int k=i;k<8;k+=2) {
-            speech[k].start+=d.waited;
-            speech[k].end+=d.waited;
-            if (k!=i) speech[k].ready+=d.waited;
+        auto &own=speech[i];
+        own.start+=d.waited;
+        own.end+=d.waited;
+        if (prediction==EndPrediction::repair && d.anticipated()) {
+            // The choice to enter has already happened. Check only cues
+            // still observable over the incoming speaker's own voice.
+            const auto &at=d.checks.back();
+            const ending::Cues entry{at.pitchDrop,at.slowing,at.mouthClosing};
+            const auto hold=ms(confirmationMs(i==5?intentions.ivo:intentions.nico));
+            Time strongSince=0;
+            for (Time t=own.start+ms(firstRepairMs);t<own.end;t+=ms(checkIntervalMs)) {
+                const bool a=signal.snrDb>=ownVoiceDetectionDb && audible(t), v=visible(t);
+                if (!a && !v) break;
+                const auto cues=observe(t,a,v);
+                const double score=repair::predict(a,v,Clock::seconds(t-own.start),entry,cues);
+                if (score<repairThreshold) strongSince=0;
+                else {
+                    if (!strongSince) strongSince=t;
+                    if (!d.detectedAt) d.detectedAt=t;
+                }
+                const bool stop=strongSince && t-strongSince>=hold;
+                timeline.events.push_back({t,MeetingEvent::repairCheck,i,seat,int(d.repairs.size())});
+                d.repairs.push_back({t,a,v,cues.pitchDrop,cues.slowing,cues.mouthClosing,score,stop});
+                if (!stop) continue;
+                own.pauseStart=t;
+                // Once silent the ordinary local voice threshold applies
+                // again. Resume the unfinished line after a quiet tick.
+                Time quiet=t;
+                while (audible(quiet) || visible(quiet)) quiet+=Clock::perTick;
+                own.resume=quiet+Clock::perTick;
+                own.end+=own.pause();
+                timeline.events.push_back({t,MeetingEvent::pause,i,seat});
+                timeline.events.push_back({own.resume,MeetingEvent::resume,i,seat});
+                break;
+            }
+        }
+        if (i==5) {
+            // Bea follows Ivo's actual finish. Move Nico's deadline too.
+            const auto shift=d.waited+own.pause();
+            speech[7].start+=shift;
+            speech[7].end+=shift;
+            speech[7].ready+=shift;
         }
     };
     respond(4,timing.maraMs,lengths.requestMs);
@@ -147,15 +188,23 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
                 r.first=w.start+lag;
                 r.last=w.end+lag;
                 const double snr=signals[i][j].snrDb;
-                const Time duration=w.end-w.start;
+                const Time duration=w.duration();
+                if (w.pause()) {
+                    timeline.events.push_back({w.pauseStart+lag,MeetingEvent::gapArrive,i,j});
+                    timeline.events.push_back({w.resume+lag,MeetingEvent::resumeArrive,i,j});
+                }
                 r.clear=snr>=threshold?duration:0;
                 // Intersect half-open intervals at the listener after
                 // propagation. The schedule only permits
                 // two voices at once. Either can mask the other.
                 for (int k=0;k<8;++k) if (i!=k && speech[k].spoken()) {
                     const auto otherLag=delay(k,j);
-                    const auto overlap=std::min(r.last,speech[k].end+otherLag)-
-                                       std::max(r.first,speech[k].start+otherLag);
+                    Time overlap=0;
+                    w.segments([&](Time a,Time b) {
+                        speech[k].segments([&](Time c,Time d) {
+                            overlap+=std::max<Time>(0,std::min(b+lag,d+otherLag)-std::max(a+lag,c+otherLag));
+                        });
+                    });
                     if (overlap<=0) continue;
                     if (r.other!=-1) throw std::logic_error("Unexpected third voice.");
                     r.other=k;

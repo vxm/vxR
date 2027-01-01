@@ -169,6 +169,36 @@ int main() {
         later.pitchDrop=later.slowing=1;
         CHECK(ending::predict(false,true,.59,1.2,prefix)==ending::predict(false,true,.59,1.2,later));
         CHECK(ending::predict(false,false,.59,1.2,prefix)==0);
+        // Post-onset detection uses only locally available cues. Losing
+        // sight while self-masked cannot magically identify an overlap.
+        for (auto &turn:clear) for (auto &signal:turn) signal={18,.005,true};
+        const SpeechLengths dip{2100,3000,99500073};
+        auto recover=[&](FloorIntent intent) {
+            return scheduleMeeting(early,clear,6,nullptr,dip,EndPrediction::repair,{intent});
+        };
+        const auto ordinary=scheduleMeeting(early,clear,6,nullptr,dip,EndPrediction::cues);
+        const auto repair=recover(FloorIntent::neutral);
+        const auto &line=repair.windows[5];
+        CHECK(line.start==ordinary.windows[5].start && line.pause()>0);
+        CHECK(line.pauseStart==line.start+C::milliseconds(150));
+        CHECK(line.duration()==ordinary.windows[5].duration());
+        CHECK(line.resume>repair.windows[4].end+C::propagation(.005));
+        CHECK(repair.windows[6].start==ordinary.windows[6].start+line.pause());
+        CHECK(repair.windows[7].start==ordinary.windows[7].start+line.pause());
+        CHECK(!ordinary.windows[4].listeners[2].heard && repair.windows[4].listeners[2].heard);
+        CHECK(repair.windows[4].listeners[2].overlap==C::milliseconds(150));
+        CHECK(line.listeners[2].clear==line.duration()-C::milliseconds(150));
+        CHECK(line.listeners[2].last-line.listeners[2].first==line.duration()+line.pause());
+        const auto fast=recover(FloorIntent::protect), slow=recover(FloorIntent::press);
+        CHECK(fast.floor[0].detectedAt==slow.floor[0].detectedAt);
+        CHECK(fast.windows[5].pauseStart==fast.floor[0].detectedAt);
+        CHECK(!slow.windows[5].pause());
+        clear[4][1]={10,.005,false};
+        const auto masked=recover(FloorIntent::protect);
+        const auto unseen=scheduleMeeting(early,clear,6,nullptr,dip,EndPrediction::cues);
+        CHECK(masked.floor[0].anticipated() && masked.windows[4].listeners[1].overlap>=C::milliseconds(firstRepairMs));
+        CHECK(masked.floor[0].repairs.empty() && !masked.windows[5].pause());
+        CHECK(masked.windows[4].listeners[2].clear==unseen.windows[4].listeners[2].clear);
         for (SpeechLengths bad:{SpeechLengths{699},SpeechLengths{2101},SpeechLengths{700,1099},
                                 SpeechLengths{700,3001},SpeechLengths{700,1100,-1}}) {
             bool rejected=false;

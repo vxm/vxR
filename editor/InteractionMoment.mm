@@ -22,14 +22,17 @@ namespace fs=std::filesystem;
     _event=[comparison turnAt:index branch:@"both"];
     _stage=comparison.stage;
     _stage.speaker=(int)[trace.names indexOfObject:_turn[@"speaker"]];
-    // Render the middle of simultaneous emissions when possible. Sound
-    // overlap at an individual listener may differ by a few milliseconds.
+    // The interrupter only resumes after the other voice has finished.
+    // Use the actual overlap before that pause, not its silent middle.
     _stage.silent=![_event[@"spoken"] boolValue];
-    auto start=[_event[@"start"] longLongValue], end=[_event[@"end"] longLongValue];
+    auto firstEnd=[](NSDictionary *turn) {
+        return [(turn[@"pauseStart"]==NSNull.null?turn[@"end"]:turn[@"pauseStart"]) longLongValue];
+    };
+    auto start=[_event[@"start"] longLongValue], end=firstEnd(_event);
     for (NSUInteger i=0;i<trace.turns.count;++i) if (i!=index) {
         auto other=[comparison turnAt:i branch:@"both"];
         auto a=std::max(start,[other[@"start"] longLongValue]);
-        auto b=std::min(end,[other[@"end"] longLongValue]);
+        auto b=std::min(end,firstEnd(other));
         if (a<b || (_stage.silent && [other[@"start"] longLongValue]==start)) {
             start=a;
             end=b;
@@ -55,13 +58,16 @@ namespace fs=std::filesystem;
 - (NSDictionary *)recordFromEyes:(BOOL)eyes {
     const auto &ray=_sight.centre();
     NSString *hit=ray.hit==SightRay::divider?@"divider":_trace.names[ray.hit];
+    // Private preferences belong in the operator's comparison log only.
+    NSMutableDictionary *settings=[_comparison.report[@"settings"] mutableCopy];
+    [settings removeObjectsForKeys:@[@"intentions",@"confirmationMs"]];
     return @{
         @"format":@"vxRStudio.Interaction.3", @"recording":_trace.path,
         @"clock":_comparison.report[@"clock"],@"stageTick":@(_stageTick),
         @"atStageTick":[_comparison sampleAtTick:_stageTick branch:@"both"],
         @"concurrentSpeaker":_stage.concurrent<0?NSNull.null:_trace.names[_stage.concurrent],
         @"participants":_trace.start[@"agents"], @"sourceCards":_trace.start[@"sources"],
-        @"goal":_trace.start[@"goal"], @"settings":_comparison.report[@"settings"],
+        @"goal":_trace.start[@"goal"], @"settings":[settings copy],
         @"hearingThresholdDb":_trace.start[@"hearing_threshold_db"], @"ruleThreshold":_trace.start[@"threshold"],
         @"turn":_event, @"listener":_name, @"before":_before, @"after":_after,
         @"archive":@{@"turn":_turn,@"speakerObservation":_trace.requests[_index][@"observation"],

@@ -30,6 +30,14 @@ int main(int argc, const char **argv) {
             CHECK([deferred.event[@"listeners"][@"Bea"][@"reception"] isEqual:@"heard"]);
             CHECK(!deferred.stage.silent && deferred.stage.concurrent==-1);
             CHECK(interactionScene(deferred.stage).find("Ivo_speaker")==std::string::npos);
+            auto repair=[[InteractionComparison alloc] initWithTrace:trace
+                settings:InteractionSettings{142,0,true,true,{600,250,500,1000},ConversationMode::repair,{2100,3000,99500073}}];
+            auto givingBack=[[InteractionMoment alloc] initWithComparison:repair index:5 listener:2];
+            CHECK(givingBack.stage.concurrent==0 && !givingBack.stage.silent);
+            CHECK(SimulationClock::ticks(givingBack.stageTick)<[givingBack.event[@"pauseStart"] longLongValue]);
+            NSDictionary *snapshot=[givingBack recordFromEyes:YES];
+            CHECK(!snapshot[@"settings"][@"intentions"] && !snapshot[@"settings"][@"confirmationMs"]);
+            CHECK([snapshot[@"atStageTick"][@"speakers"] count]==2);
             CHECK([overlap.event[@"listeners"][@"Bea"][@"reception"] isEqual:@"interrupted"]);
             CHECK(!overlap.stage.silent && overlap.stage.concurrent==1 && overlap.stageTick>=11*simulationHz);
             CHECK(lost.stage.silent && lost.stage.concurrent==1 && lost.stageTick==11*simulationHz);
