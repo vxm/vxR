@@ -15,6 +15,9 @@ NSString *studio::conversationName(ConversationMode mode) {
     case ConversationMode::repeatOnly: return @"repeat";
     case ConversationMode::learned: return @"learned";
     case ConversationMode::reactive: return @"reactive";
+    case ConversationMode::alwaysYield: return @"always-yield";
+    case ConversationMode::elapsed: return @"elapsed";
+    case ConversationMode::anticipate: return @"anticipate";
     }
     throw std::invalid_argument("Unknown conversation policy.");
 }
@@ -80,11 +83,19 @@ FloorChoice learnedFloor(const FloorObservation &x) {
 }
 FloorChoice reactiveFloor(const FloorObservation &x) { return {x.audible || x.visible,0}; }
 
+bool lengthPolicy(ConversationMode mode) {
+    return mode==ConversationMode::alwaysYield || mode==ConversationMode::elapsed ||
+           mode==ConversationMode::anticipate;
+}
+
 NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,const Paths &paths,
                        bool applySound,bool applySight) {
     auto turns=[NSMutableArray array], history=[NSMutableArray array], choices=[NSMutableArray array];
     const bool learnYield=settings.policy==ConversationMode::learned || settings.policy==ConversationMode::yieldOnly;
-    const bool learnRepeat=settings.policy==ConversationMode::learned || settings.policy==ConversationMode::repeatOnly;
+    // These three interventions change only the timing of taking the
+    // floor. They all retain the same trained request policy.
+    const bool matched=lengthPolicy(settings.policy);
+    const bool learnRepeat=matched || settings.policy==ConversationMode::learned || settings.policy==ConversationMode::repeatOnly;
     const bool reactive=settings.policy==ConversationMode::reactive;
     auto states=[NSMutableDictionary dictionary];
     for (NSString *name in trace.names)
@@ -107,8 +118,10 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
                            !applySight || path.visible*2>=path.samples};
         }
     }
+    const auto prediction=settings.policy==ConversationMode::anticipate?EndPrediction::cues:
+                          settings.policy==ConversationMode::elapsed?EndPrediction::elapsed:EndPrediction::none;
     const auto timeline=scheduleMeeting(settings.timing,signals,threshold,
-        learnYield?learnedFloor:reactive?reactiveFloor:nullptr);
+        learnYield?learnedFloor:(reactive || matched)?reactiveFloor:nullptr,settings.speech,prediction);
     // These buffers hold speech in flight. A participant only changes
     // state on their own perception event, never at the time of emission.
     struct Pending {
@@ -132,14 +145,24 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
             kind=@"floorChoice";
             const auto &d=timeline.floor[i==5?0:1];
             const auto &x=d.observation;
+            auto checks=[NSMutableArray array];
+            for (const auto &c:d.checks) {
+                [checks addObject:@{@"timeUnits":@(c.at),@"elapsed":@(c.elapsed),
+                    @"audible":@(c.audible),@"visible":@(c.visible),
+                    @"pitchDrop":@(c.pitchDrop),@"slowing":@(c.slowing),@"mouthClosing":@(c.mouthClosing),
+                    @"score":@(c.score),@"confirmed":@(c.confirmed),
+                    @"endedWithinHorizon":@(c.endedWithinHorizon)}];
+            }
             [choices addObject:@{@"kind":@"floor",@"seat":speaker,@"turn":@(i+1),@"timeUnits":@(e.time),
-                @"controller":learnYield?@"network":reactive?@"reactive":@"rules",
+                @"controller":matched?conversationName(settings.policy):learnYield?@"network":reactive?@"reactive":@"rules",
                 @"audible":@(x.audible),@"visible":@(x.visible),@"elapsed":@(x.elapsed),
                 @"expected":@(x.expected),@"waited":@(d.waited),
                 @"score":learnYield && (x.audible || x.visible)?@(d.choice.score):NSNull.null,
-                @"choice":d.choice.wait?@"yield":@"start"}];
+                @"endingChecks":[checks copy],@"startedAt":@(w.start),
+                @"choice":d.anticipated()?@"anticipate":d.choice.wait?@"yield":@"start"}];
             break;
         }
+        case MeetingEvent::endingCheck: kind=@"endingCheck"; break;
         case MeetingEvent::begin: {
             kind=w.spoken()?@"speechStart":@"floorLost";
             if (i==request) {
@@ -249,6 +272,10 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
         }
         if (e.kind==MeetingEvent::floor || (e.kind==MeetingEvent::begin && i==request))
             entry[@"decisionIndex"]=@(choices.count-1);
+        if (e.kind==MeetingEvent::endingCheck) {
+            entry[@"floorIndex"]=@(choices.count-1);
+            entry[@"checkIndex"]=@(e.checkIndex);
+        }
         [history addObject:[entry copy]];
     }
     return @{@"applySound":@(applySound),@"applySight":@(applySight),@"turns":[turns copy],
@@ -289,20 +316,28 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
     InteractionSettings rules=s;
     rules.policy=ConversationMode::rules;
     NSDictionary *policyBaseline=rules==s?branches[@"both"]:simulate(trace,rules,paths,true,true);
+    InteractionSettings patient=s;
+    patient.policy=ConversationMode::alwaysYield;
+    NSDictionary *yieldBaseline=patient==s?branches[@"both"]:lengthPolicy(s.policy)?
+        simulate(trace,patient,paths,true,true):nil;
     auto schedule=[NSMutableArray array];
     for (NSDictionary *row in trace.turns)
         [schedule addObject:@{@"turn":row[@"turn"],@"speaker":row[@"speaker"],@"levels":row[@"levels"],
                               @"scheduledCards":row[@"cards"]}];
-    _report=@{@"format":@"vxRStudio.InteractionComparison.3",@"recording":trace.path,
+    _report=@{@"format":@"vxRStudio.InteractionComparison.4",@"recording":trace.path,
               @"clock":@{@"hz":@(simulationHz),@"unitsPerSecond":@(Clock::perSecond),
                   @"syntheticTiming":@YES,@"minimumClearFraction":@0.8},
               @"initial":trace.start,@"schedule":[schedule copy],@"branches":branches,
               @"policyControl":policyBaseline,
+              @"yieldControl":yieldBaseline ?: NSNull.null,
               @"timingControl":@{@"maraMs":@(control.timing.maraMs),@"beaMs":@(control.timing.beaMs),
                   @"ivoEarlyMs":@(control.timing.ivoEarlyMs),@"nicoEarlyMs":@(control.timing.nicoEarlyMs),
                   @"both":baseline},
               @"settings":@{@"dividerCm":@(s.dividerCm),@"noiseDb":@(s.noiseDb),
                   @"policy":conversationName(s.policy),@"voiceDetectionDb":@(voiceDetectionDb),
+                  @"requestMs":@(s.speech.requestMs),@"relayMs":@(s.speech.relayMs),@"speechSeed":@(s.speech.seed),
+                  @"syntheticCues":@YES,@"endingHorizonMs":@(horizonMs),@"endingThreshold":@(endingThreshold),
+                  @"checkIntervalMs":@(checkIntervalMs),@"minimumSpeechMs":@(minimumSpeechMs),@"requiredHighChecks":@2,
                   @"maraMs":@(s.timing.maraMs),@"beaMs":@(s.timing.beaMs),
                   @"ivoEarlyMs":@(s.timing.ivoEarlyMs),@"nicoEarlyMs":@(s.timing.nicoEarlyMs),
                   @"onRequest":@(s.onRequest),@"trolley":@(s.trolley),@"trolleyDb":@(trolleyDb),

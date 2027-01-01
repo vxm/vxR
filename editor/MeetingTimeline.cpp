@@ -1,4 +1,5 @@
 #include "MeetingTimeline.h"
+#include "EndingPolicy.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -17,7 +18,7 @@ void checkRange(int value,int limit) {
 }
 
 MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals &signals,double threshold,
-                                FloorPolicy policy,SpeechLengths lengths) {
+                                FloorPolicy policy,SpeechLengths lengths,EndPrediction prediction) {
     checkRange(timing.maraMs,3000);
     checkRange(timing.beaMs,3000);
     checkRange(timing.ivoEarlyMs,1000);
@@ -79,15 +80,47 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
         d.observation.audible=audible(d.at);
         d.observation.visible=visible(d.at);
         if (!d.observation.audible && !d.observation.visible) return;
-        d.observation.elapsed=d.at-prior.start-(d.observation.visible?0:lag);
-        if (!policy) return;
-        d.choice=policy(d.observation);
-        if (!d.choice.wait) return;
-        // Bound the search by the maximum utterance plus indoor sound lag.
+        const Time first=prior.start+(signal.visible?0:lag);
+        d.observation.elapsed=d.at-first;
+        if (prediction==EndPrediction::none) {
+            if (!policy) return;
+            d.choice=policy(d.observation);
+            if (!d.choice.wait) return;
+        } else d.choice.wait=true;
+        // Check for silence every tick as in the always-yield control.
+        // A forecast can release the floor earlier only after two high
+        // readings, spaced 50 ms apart, and enough speech has elapsed.
+        static_assert(ms(checkIntervalMs)%Clock::perTick==0);
         Time now=d.at;
-        do { now+=Clock::perTick; }
-        while (now-d.at<ms(3100) && (audible(now) || visible(now)));
-        d.waited=now+Clock::perTick-d.at;
+        bool previousHigh=false;
+        while (audible(now) || visible(now)) {
+            if (prediction!=EndPrediction::none && (now-d.at)%ms(checkIntervalMs)==0) {
+                const bool a=audible(now), v=visible(now);
+                const double elapsed=Clock::seconds(now-first), estimate=nominalMs/1000.;
+                ending::Cues cues{};
+                double score;
+                if (prediction==EndPrediction::cues) {
+                    // Only the simulated speaker produces a signal using
+                    // its own plan. Each modality has its own arrival time.
+                    cues=ending::observe(int((prior.end-prior.start)/Clock::perMs),
+                        a?Clock::seconds(now-prior.start-lag):-1.,v?Clock::seconds(now-prior.start):-1.,
+                        2u*unsigned(lengths.seed)+(i==7));
+                    score=ending::predict(a,v,elapsed,estimate,cues);
+                } else score=ending::predictElapsed(a,v,elapsed,estimate);
+                const bool high=score>=endingThreshold;
+                const bool take=high && previousHigh && now-first>=ms(minimumSpeechMs);
+                previousHigh=high;
+                // Score against the first currently available modality,
+                // as in training. This label never enters the prediction.
+                const Time endAtSeat=prior.end+(v?0:lag);
+                timeline.events.push_back({now,MeetingEvent::endingCheck,i,seat,int(d.checks.size())});
+                d.checks.push_back({now,now-first,a,v,cues.pitchDrop,cues.slowing,cues.mouthClosing,
+                                    score,take,endAtSeat-now<=ms(horizonMs)});
+                if (take) break;
+            }
+            now+=Clock::perTick;
+        }
+        d.waited=now-d.at+(d.anticipated()?0:Clock::perTick);
         // Only move the fixed slots. Bea's response follows Ivo's new end.
         for (int k=i;k<8;k+=2) {
             speech[k].start+=d.waited;

@@ -188,7 +188,7 @@ For each seat, intersect the half-open speech intervals after propagation. Durin
 
 [SimulationClock.h](SimulationClock.h) defines 120 ticks/s for meetings, crowds and particles, with 3,000,000 integer time units/s. Acoustic arrivals round up to a sub-tick unit. Perceptions commit on the first tick at or after the last sound. Reactions round up to a tick after this delay. The logs distinguish simulation time from host time. `sampleAtTick:branch:` returns just the active speakers and private records at that tick, including after a rewind. The three labs share time coordinates and run independently.
 
-Each new setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the comparison. The version 3 log holds the inputs, controls, four ordered event streams, listener intervals, evidence and rule decisions. Times and durations use the shared integer units unless explicitly labelled in ticks or milliseconds. **Log** shows the selected moment. Scene exports and previews include `interaction.json` and `comparison.json`. A stage shows the middle of simultaneous speech where available, otherwise the middle of the speech or the lost slot's deadline. `atStageTick` records knowledge at that instant separately from the turn result.
+Each new setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the comparison. The version 4 log holds the inputs, controls, four ordered event streams, listener intervals, evidence and rule decisions. Times and durations use the shared integer units unless explicitly labelled in ticks or milliseconds. **Log** shows the selected moment. Scene exports and previews include `interaction.json` and `comparison.json`. A stage shows the middle of simultaneous speech where available, otherwise the middle of the speech or the lost slot's deadline. `atStageTick` records knowledge at that instant separately from the turn result.
 
 Run the identical experiment headlessly on macOS from the repository root. Pass a saved `beliefs.jsonl` as a positional argument to replace the bundled example.
 
@@ -220,9 +220,9 @@ Choose **Try overlap** and switch from **Original rules** to **Both learned**. I
 
 Mara can detect a voice at 0 dB even when it falls below the 6 dB comprehension threshold in these recordings. Seeing at least half a head during speech also counts as a cue. The request network uses the cues and her own recent comprehension. A missed slot, direct understanding, no cue or a **Scheduled** relay suppresses a request. Only hearing the actual source can add evidence.
 
-At their planned start, Ivo and Nico check local activity, elapsed time and an expected duration. A speaker who yields samples the cues each tick until quiet, then leaves one tick of space. Later slots move by the wait. Here the duration estimates match the scripted 1.2 and 2 s exactly. Even when Mara makes no request or Bea shares no evidence, their regular turns still contain speech unless they lose the floor. A delay can therefore protect an ordinary line without changing the final recommendation.
+At their planned start, Ivo and Nico check local activity, elapsed time and an expected duration. A speaker who yields samples the cues each tick until quiet, then leaves one tick of space. Later slots move by the wait. At the default lengths the duration estimates match the scripted 1.2 and 2 s exactly. Even when Mara makes no request or Bea shares no evidence, their regular turns still contain speech unless they lose the floor. A delay can therefore protect an ordinary line without changing the final recommendation.
 
-The models run locally with frozen weights trained on synthetic examples. The recording provides the starting evidence and signals. It never supplies training labels. Version 3 branch logs include `decisions` with local cues, history or elapsed time, controller, score when evaluated, action and wait. An event's `decisionIndex` points to its entry. `policyControl` reruns the original rules with the selected timings and both channels. `timingControl.both` uses the selected policy with default timing. The simulated interventions leave the recorded words and ballots intact.
+The models run locally with frozen weights trained on synthetic examples. The recording provides the starting evidence and signals. It never supplies training labels. Branch logs include `decisions` with local cues, history or elapsed time, controller, score when evaluated, action and wait. An event's `decisionIndex` points to its entry. `policyControl` reruns the original rules with the selected timings and both channels. `timingControl.both` uses the selected policy with default timing. The simulated interventions leave the recorded words and ballots intact.
 
 ~~~sh
 cmake --build editor/build -j 2 --target interaction_compare train_conversation
@@ -248,6 +248,33 @@ Each policy study runs five policies over the same 13 timing cases. It writes 65
 At 178 cm without the trolley, Mara detects Nico at +1.06 dB with no view of him. In the custom run above, she asks, Ivo waits 325 ms and Nico waits 475 ms. Those 800 ms let the question and reply get through. At a 2,250 ms reaction delay she loses her slot before anyone can detect a response.
 
 Always responding matched the learned notice counts. Both added 2.875 s across the 13 trials in each condition, even when Mara already knew the fact. Under +13 dB extra noise the learned policy skipped 12 requests that would have gone unheard. In a separate 142 cm trolley trial with only `--mara-ms 850`, it accepted 56.88 ms of harmless overlap and saved 75 ms. The [synthetic tests](ConversationTraining.md) also show a cost to selectivity. The request model missed some recoverable lines.
+
+#### Predicting the end of a turn
+
+Select **Try overlap** in Interaction Lab, set **Nico early** to 1000 ms and choose **Predict endings**. Change **Mara speaks** and **Bea speaks** independently. The **Agents** panel shows the same meeting under **Always yield**, the time difference, forecast scores, overlap at the relevant seats and whether Mara received the notice.
+
+Mara's request and Bea's reply can now last 700–2100 ms and 1100–3000 ms respectively. The duration estimates stay at 1200 and 2000 ms. When a question outlasts an interruption, Bea waits for both voices before responding. Snapshots cover completed turns in script order. Perceptions retain their individual arrival times.
+
+All three policies use the same learned repeat requests and eligibility checks.
+
+* **Always yield** waits for both local cues to stop, then adds one tick of quiet.
+* **Elapsed only** estimates whether the speaker will finish within 200 ms from channel availability, elapsed speech and the fixed duration estimate.
+* **Predict endings** adds simulated pitch change, speaking rate and mouth movement. Only cues that have reached the incoming speaker are available. These are [synthetic observations](EndingTraining.md). The recordings contain neither measured prosody nor video.
+
+The two predictors check every 50 ms while a local cue remains active. An early start requires two consecutive scores of at least 0.80 and at least 900 ms of observed speech. Otherwise the incoming speaker waits for quiet. These timing thresholds are experimental choices. The simulator knows the planned duration to produce speech, but the predictors receive neither that duration nor the true end time.
+
+~~~sh
+cmake --build editor/build -j 2 --target train_ending interaction_compare
+editor/build/train_ending --verify
+editor/build/interaction_compare --divider-cm 142 --mara-ms 600 --ivo-early-ms 500 \
+  --nico-early-ms 1000 --length-study
+editor/build/interaction_compare --divider-cm 142 --mara-ms 600 --ivo-early-ms 500 \
+  --nico-early-ms 1000 --policy anticipate --request-ms 1550 --relay-ms 2350 --speech-seed 47000000
+~~~
+
+The study crosses five lengths for each of the two turns and three performances per pair. The 75 cases share the room, timings and initial evidence. Each case runs all three policies with a matched seed. The CLI writes 225 comparison logs, `length.csv` and `length-summary.csv`. The CSVs cover both channels together. Time saved measures the last speech end against the matched always-yield run. A false early start means the current speaker was still active more than 200 ms later. An interrupted reception counts a listener who lost a line to overlap. These measures differ because the listener may still have heard enough to understand.
+
+Version 4 comparison logs store the `speechSeed`, durations, `yieldControl` for these policies and each floor decision's `endingChecks`. The event stream links the forecast to its simulation time. Each check records inputs, score and action separately from the later `endedWithinHorizon` evaluation.
 
 ### Place a snapshot
 

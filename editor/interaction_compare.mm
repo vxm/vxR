@@ -1,4 +1,5 @@
 #import "InteractionComparison.h"
+#import "LengthStudy.h"
 #import "StudioIO.h"
 #include <charconv>
 #include <iostream>
@@ -22,7 +23,9 @@ constexpr ConversationMode modes[]={ConversationMode::rules,ConversationMode::yi
 
 static ConversationMode parsePolicy(const std::string &name) {
     for (auto mode:modes) if (name==str(conversationName(mode))) return mode;
-    throw std::invalid_argument("Expected rules, yield, repeat, learned or reactive.");
+    for (auto mode:{ConversationMode::alwaysYield,ConversationMode::elapsed,ConversationMode::anticipate})
+        if (name==str(conversationName(mode))) return mode;
+    throw std::invalid_argument("Expected rules, yield, repeat, learned, reactive, always-yield, elapsed or anticipate.");
 }
 
 static void study(InteractionTrace *trace,InteractionSettings settings,std::filesystem::path out,bool policies) {
@@ -40,8 +43,8 @@ static void study(InteractionTrace *trace,InteractionSettings settings,std::file
         SimulationClock::Time waited=0;
     };
     Counts totals[std::size(modes)]{};
-    for (const auto &t:tests) for (auto mode:modes) @autoreleasepool {
-        if (!policies && mode!=settings.policy) continue;
+    for (const auto &t:tests) for (size_t m=0;m<(policies?std::size(modes):1);++m) @autoreleasepool {
+        auto mode=policies?modes[m]:settings.policy;
         settings.policy=mode;
         settings.timing=t;
         auto run=[[InteractionComparison alloc] initWithTrace:trace settings:settings];
@@ -101,6 +104,7 @@ int main(int argc,const char **argv) {
         try {
             InteractionSettings s;
             bool sweep=false, custom=false, policies=false, selected=false;
+            bool lengths=false, fixedLengths=false;
             auto out=root()/"images/editor/interactions/logs";
             std::filesystem::path path;
             for (int i=1;i<argc;++i) {
@@ -108,6 +112,10 @@ int main(int argc,const char **argv) {
                 if (flag=="--scheduled") s.onRequest=false;
                 else if (flag=="--timing-study") sweep=true;
                 else if (flag=="--policy-study") policies=true;
+                else if (flag=="--length-study") lengths=true;
+                else if (flag=="--request-ms" && i+1<argc) { s.speech.requestMs=integer(argv[++i]); fixedLengths=true; }
+                else if (flag=="--relay-ms" && i+1<argc) { s.speech.relayMs=integer(argv[++i]); fixedLengths=true; }
+                else if (flag=="--speech-seed" && i+1<argc) s.speech.seed=integer(argv[++i]);
                 else if (flag=="--policy" && i+1<argc) { s.policy=parsePolicy(argv[++i]); selected=true; }
                 else if (flag=="--mara-ms" && i+1<argc) { s.timing.maraMs=integer(argv[++i]); custom=true; }
                 else if (flag=="--bea-ms" && i+1<argc) { s.timing.beaMs=integer(argv[++i]); custom=true; }
@@ -121,7 +129,9 @@ int main(int argc,const char **argv) {
                 else {
                     std::cerr<<"Usage: interaction_compare [beliefs.jsonl] [--divider-cm 0|90..178] "
                         "[--noise-db 0..24] [--scheduled] [--no-trolley] [--out directory]\n"
-                        "  [--policy rules|yield|repeat|learned|reactive] [--timing-study] or --policy-study\n"
+                        "  [--policy rules|yield|repeat|learned|reactive|always-yield|elapsed|anticipate]\n"
+                        "  [--request-ms 700..2100] [--relay-ms 1100..3000] [--speech-seed 0..1000000000]\n"
+                        "  [--timing-study | --policy-study | --length-study]\n"
                         "  Custom timing: [--mara-ms 0..3000] [--bea-ms 0..3000] "
                         "[--ivo-early-ms 0..1000] [--nico-early-ms 0..1000]\n";
                     return flag=="--help"?0:2;
@@ -131,6 +141,9 @@ int main(int argc,const char **argv) {
             NSError *error=nil;
             auto trace=[InteractionTrace read:ns(std::filesystem::absolute(path).string()) error:&error];
             if (!trace) throw std::runtime_error(str(error.localizedDescription));
+            if (lengths && (sweep || policies || selected || fixedLengths))
+                throw std::invalid_argument("--length-study sets its own policies and lengths. Custom reaction timings are allowed.");
+            if (lengths) { lengthStudy(trace,s,out); return 0; }
             if (policies && (sweep || selected)) throw std::invalid_argument("--policy-study already sweeps all policies and timings.");
             if ((sweep || policies) && custom) throw std::invalid_argument("Use either a study or custom timings.");
             if (sweep || policies) { study(trace,s,out,policies); return 0; }
@@ -157,6 +170,9 @@ int main(int argc,const char **argv) {
                 std::cout<<str(d[@"seat"])<<" ("<<str(d[@"controller"])<<") "<<str(d[@"choice"]);
                 if ([d[@"waited"] longLongValue]) std::cout<<" "<<[d[@"waited"] doubleValue]/SimulationClock::perMs<<" ms";
                 if (d[@"score"]!=NSNull.null) std::cout<<" score "<<[d[@"score"] doubleValue];
+                NSDictionary *last=[d[@"endingChecks"] lastObject];
+                if (last) std::cout<<" last ending score "<<[last[@"score"] doubleValue]
+                                   <<" after "<<[d[@"endingChecks"] count]<<" checks";
                 std::cout<<'\n';
             }
             std::cout<<"Log "<<str(log)<<'\n';

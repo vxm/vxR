@@ -1,4 +1,5 @@
 #include "MeetingTimeline.h"
+#include "EndingPolicy.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -110,6 +111,63 @@ int main() {
         CHECK(patient.windows[4].listeners[2].heard && patient.windows[6].listeners[0].heard);
         auto shorter=scheduleMeeting({600,250,500,1000},clear,6,defer,{700,1100});
         CHECK(shorter.floor[0].waited==0 && shorter.floor[1].waited==0);
+        // Walk through a range of synthetic performances. Only local
+        // arrivals may produce a prediction, with no peeking past onset.
+        for (auto &turn:clear) for (auto &signal:turn) signal.visible=true;
+        int earlyStarts=0, quietStarts=0;
+        for (int seed=0;seed<32;++seed) {
+            SpeechLengths lengths{1100+seed*30,1300+seed*50,seed};
+            const auto always=scheduleMeeting(early,clear,6,defer,lengths);
+            const auto timed=scheduleMeeting(early,clear,6,nullptr,lengths,EndPrediction::elapsed);
+            const auto forecast=scheduleMeeting(early,clear,6,nullptr,lengths,EndPrediction::cues);
+            for (int i:{0,1}) {
+                const auto &d=forecast.floor[i];
+                CHECK(d.waited<=always.floor[i].waited);
+                CHECK(timed.floor[i].waited<=always.floor[i].waited);
+                for (const auto &c:timed.floor[i].checks)
+                    CHECK(c.pitchDrop==0 && c.slowing==0 && c.mouthClosing==0);
+                auto at=d.at;
+                bool high=false;
+                for (const auto &c:d.checks) {
+                    const auto &prior=forecast.windows[4+2*i];
+                    CHECK(c.at==at && c.at<prior.end && c.audible && c.visible);
+                    CHECK(c.elapsed==at-prior.start && c.score>=0 && c.score<=1);
+                    CHECK(c.endedWithinHorizon==(prior.end-at<=C::milliseconds(horizonMs)));
+                    CHECK(c.confirmed==(high && c.score>=endingThreshold &&
+                                        c.elapsed>=C::milliseconds(minimumSpeechMs)));
+                    if (c.confirmed) CHECK(at==forecast.windows[5+2*i].start);
+                    high=c.score>=endingThreshold;
+                    at+=C::milliseconds(checkIntervalMs);
+                }
+                if (d.anticipated()) ++earlyStarts;
+                else { CHECK(d.waited==always.floor[i].waited); ++quietStarts; }
+            }
+        }
+        CHECK(earlyStarts>0 && quietStarts>0);
+        clear[4][1]={-1,.01,false};
+        auto hidden=scheduleMeeting(early,clear,6,nullptr,longest,EndPrediction::cues);
+        CHECK(hidden.floor[0].checks.empty() && hidden.floor[0].waited==0);
+        clear[4][1].visible=true;
+        auto visual=scheduleMeeting(early,clear,6,nullptr,longest,EndPrediction::cues);
+        for (auto &c:visual.floor[0].checks)
+            CHECK(!c.audible && c.visible && c.pitchDrop==0 && c.slowing==0);
+        clear[4][1]={18,.01,false};
+        auto audio=scheduleMeeting(early,clear,6,nullptr,longest,EndPrediction::cues);
+        for (auto &c:audio.floor[0].checks)
+            CHECK(c.audible && !c.visible && c.mouthClosing==0 &&
+                  c.elapsed==c.at-audio.windows[4].start-C::propagation(.01));
+        // Same performance so far, different plans for its future.
+        // Before either final phrase, no signal can disclose its length.
+        const auto prefix=ending::observe(1550,.58,.59,234);
+        auto later=ending::observe(2100,.58,.59,234);
+        CHECK(prefix.pitchDrop==later.pitchDrop && prefix.slowing==later.slowing &&
+              prefix.mouthClosing==later.mouthClosing);
+        later.mouthClosing=1;
+        CHECK(ending::predict(true,false,.58,1.2,prefix)==ending::predict(true,false,.58,1.2,later));
+        later.mouthClosing=prefix.mouthClosing;
+        later.pitchDrop=later.slowing=1;
+        CHECK(ending::predict(false,true,.59,1.2,prefix)==ending::predict(false,true,.59,1.2,later));
+        CHECK(ending::predict(false,false,.59,1.2,prefix)==0);
         for (SpeechLengths bad:{SpeechLengths{699},SpeechLengths{2101},SpeechLengths{700,1099},
                                 SpeechLengths{700,3001},SpeechLengths{700,1100,-1}}) {
             bool rejected=false;

@@ -147,6 +147,38 @@ static void checkRecording(NSString *path) {
     CHECK([leg(noisy)[@"decisions"][0][@"choice"] isEqual:@"skip"]);
     CHECK([leg(trial(Mode::reactive,{},142,true,13))[@"requested"] boolValue]);
     CHECK(![leg(noisy)[@"relayed"] boolValue]);
+    auto varying=[&](Mode mode,SpeechLengths speech,MeetingTiming timing) {
+        InteractionSettings s{142,0,true,true,timing,mode,speech};
+        return [[InteractionComparison alloc] initWithTrace:trace settings:s];
+    };
+    const SpeechLengths longLines{2100,3000,123};
+    auto patient=varying(Mode::alwaysYield,longLines,collision);
+    auto predicted=varying(Mode::anticipate,longLines,collision);
+    auto elapsed=varying(Mode::elapsed,longLines,collision);
+    CHECK([predicted.report isEqual:varying(Mode::anticipate,longLines,collision).report]);
+    CHECK([predicted.report[@"yieldControl"] isEqual:leg(patient)]);
+    CHECK([elapsed.report[@"yieldControl"] isEqual:leg(patient)]);
+    CHECK([leg(patient)[@"requested"] boolValue] && [leg(patient)[@"requestReceived"] boolValue]);
+    for (InteractionComparison *run in @[elapsed,predicted]) {
+        NSDictionary *b=leg(run);
+        CHECK([b[@"decisions"][0] isEqual:leg(patient)[@"decisions"][0]]);
+        CHECK([b[@"waited"] longLongValue]<=[leg(patient)[@"waited"] longLongValue]);
+        int count=0;
+        for (NSDictionary *e in b[@"events"]) if ([e[@"event"] isEqual:@"endingCheck"]) {
+            NSDictionary *d=b[@"decisions"][[e[@"floorIndex"] intValue]];
+            NSDictionary *c=d[@"endingChecks"][[e[@"checkIndex"] intValue]];
+            CHECK([c[@"timeUnits"] isEqual:e[@"timeUnits"]] && [d[@"turn"] isEqual:e[@"turn"]]);
+            CHECK([e[@"timeUnits"] longLongValue]<=[d[@"startedAt"] longLongValue]);
+            ++count;
+        }
+        CHECK(count>0);
+        CHECK([[run sampleAtTick:25*simulationHz branch:@"both"][@"states"] isEqual:b[@"turns"][7][@"states"]]);
+    }
+    auto reverse=varying(Mode::rules,longLines,{1900,0});
+    CHECK([leg(reverse)[@"turns"][4][@"end"] longLongValue]>[leg(reverse)[@"turns"][5][@"end"] longLongValue]);
+    CHECK([leg(reverse)[@"turns"][4][@"snapshot"] isEqual:leg(reverse)[@"turns"][5][@"snapshot"]]);
+    auto after=varying(Mode::anticipate,longLines,{2250,3000});
+    CHECK(![leg(after)[@"requested"] boolValue] && ![leg(after)[@"waited"] longLongValue]);
     for (InteractionComparison *run in @[normal,together,late,interrupt,learned,brief,
                                          trial(Mode::learned,{3000,3000,1000,1000}),timed({3000,3000,1000,1000})]) {
         long long last=-1;

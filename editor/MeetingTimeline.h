@@ -41,10 +41,21 @@ struct FloorChoice {
     double score=0;
 };
 using FloorPolicy=FloorChoice (*)(const FloorObservation &);
+enum class EndPrediction { none, elapsed, cues };
+inline constexpr double endingThreshold=.8;
+inline constexpr int checkIntervalMs=50, minimumSpeechMs=900, horizonMs=200;
+struct EndingCheck {
+    SimulationClock::Time at, elapsed;
+    bool audible, visible;
+    double pitchDrop, slowing, mouthClosing, score;
+    bool confirmed, endedWithinHorizon;
+};
 struct FloorDecision {
     SimulationClock::Time at=0, waited=0;
     FloorObservation observation;
     FloorChoice choice;
+    std::vector<EndingCheck> checks;
+    bool anticipated() const { return !checks.empty() && checks.back().confirmed; }
 };
 struct SpeechReception {
     using Time=SimulationClock::Time;
@@ -63,10 +74,11 @@ struct SpeechWindow {
 struct MeetingEvent {
     // Ties consume arrivals before deciding whether to speak. 'finish'
     // freezes a turn's state once all its listeners have processed it.
-    enum Kind { stop, perceive, floor, begin, arrive, finish };
+    enum Kind { stop, perceive, floor, endingCheck, begin, arrive, finish };
     SimulationClock::Time time;
     Kind kind;
     int turn, seat;
+    int checkIndex=-1;
 };
 
 struct MeetingTimeline {
@@ -77,5 +89,6 @@ struct MeetingTimeline {
 
 // Speakers in the validated v1 fixture repeat in seat order twice.
 MeetingTimeline scheduleMeeting(const MeetingTiming &,const MeetingSignals &,double hearingThresholdDb,
-                                FloorPolicy policy=nullptr,SpeechLengths lengths={});
+                                FloorPolicy policy=nullptr,SpeechLengths lengths={},
+                                EndPrediction prediction=EndPrediction::none);
 } // namespace studio

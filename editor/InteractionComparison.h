@@ -5,7 +5,7 @@
 
 namespace studio {
 
-enum class ConversationMode { rules, yieldOnly, repeatOnly, learned, reactive };
+enum class ConversationMode { rules, yieldOnly, repeatOnly, learned, reactive, alwaysYield, elapsed, anticipate };
 NSString *conversationName(ConversationMode mode);
 
 // All four branches start with the same seating, planned speech and background.
@@ -17,9 +17,11 @@ struct InteractionSettings {
     bool trolley=true;
     MeetingTiming timing{};
     ConversationMode policy=ConversationMode::rules;
+    SpeechLengths speech{};
     bool operator==(const InteractionSettings &b) const {
         return dividerCm==b.dividerCm && noiseDb==b.noiseDb &&
-               onRequest==b.onRequest && trolley==b.trolley && timing==b.timing && policy==b.policy;
+               onRequest==b.onRequest && trolley==b.trolley && timing==b.timing && policy==b.policy &&
+               speech==b.speech;
     }
 };
 }
