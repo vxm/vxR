@@ -65,6 +65,7 @@ namespace fs=std::filesystem;
         @"format":@"vxRStudio.Interaction.3", @"recording":_trace.path,
         @"clock":_comparison.report[@"clock"],@"stageTick":@(_stageTick),
         @"atStageTick":[_comparison sampleAtTick:_stageTick branch:@"both"],
+        @"observerEstimates":[_comparison inferencesAtTick:_stageTick observer:_name branch:@"both"],
         @"concurrentSpeaker":_stage.concurrent<0?NSNull.null:_trace.names[_stage.concurrent],
         @"participants":_trace.start[@"agents"], @"sourceCards":_trace.start[@"sources"],
         @"goal":_trace.start[@"goal"], @"settings":[settings copy],

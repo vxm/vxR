@@ -188,7 +188,7 @@ For each seat, intersect the half-open speech intervals after propagation. Durin
 
 [SimulationClock.h](SimulationClock.h) defines 120 ticks/s for meetings, crowds and particles, with 3,000,000 integer time units/s. Acoustic arrivals round up to a sub-tick unit. Perceptions commit on the first tick at or after the last sound. Reactions round up to a tick after this delay. The logs distinguish simulation time from host time. `sampleAtTick:branch:` returns just the active speakers and private records at that tick, including after a rewind. The three labs share time coordinates and run independently.
 
-Each new setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the comparison. The version 5 log holds the inputs, controls, four ordered event streams, listener intervals, evidence and rule decisions. Times and durations use the shared integer units unless explicitly labelled in ticks or milliseconds. **Log** shows the selected moment. Scene exports and previews include `interaction.json` and `comparison.json`. A stage shows the middle of simultaneous speech where available, otherwise the middle of the speech or the lost slot's deadline. `atStageTick` records knowledge at that instant separately from the turn result.
+Each new setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the comparison. The version 6 log holds the inputs, controls, four ordered event streams, listener intervals, evidence, rule decisions and observer estimates. Times and durations use the shared integer units unless explicitly labelled in ticks or milliseconds. **Log** shows the selected moment. Scene exports and previews include `interaction.json` and `comparison.json`. A stage shows the middle of simultaneous speech where available, otherwise the middle of the speech or the lost slot's deadline. `atStageTick` records knowledge at that instant separately from the turn result.
 
 Run the identical experiment headlessly on macOS from the repository root. Pass a saved `beliefs.jsonl` as a positional argument to replace the bundled example.
 
@@ -290,7 +290,7 @@ Ivo can interrupt Mara's question. Nico can interrupt Bea's reply. After an anti
 | Neutral | 50 ms | Wait one more check. |
 | Press ahead | 500 ms | Keep speaking unless evidence persists for half a second. |
 
-These priorities are assigned by the experimenter. They do not change the words, source confidence, repeat policy or venue preferences. The log reveals both priorities for analysis. Neither the sampled state nor the eye-level snapshot exposes them. A listener could observe the behaviour, but this experiment does not infer another agent's motives.
+These priorities are assigned by the experimenter. They do not change the words, source confidence, repeat policy or venue preferences. The log reveals both priorities for analysis. Neither the sampled state nor the eye-level snapshot exposes them. Each listener estimates the incoming speaker's priority from locally visible or audible activity.
 
 When an agent stops, the interrupted speaker keeps talking. The agent waits for local silence plus a quiet tick, then finishes the remaining speech. The first overlap still counts at every listener. The pause adds time to the meeting and shifts later slots. Each listener's clarity denominator counts speech only. The same 80% comprehension requirement and source ownership rules still apply.
 
@@ -304,7 +304,17 @@ python3 -B editor/replay_repairs.py --fresh
 
 The first replay uses the four bundled settings. The second checks all 300 original controls against the local validation archive, including speech times, evidence, listener overlap and outcomes. Pass `--archive DIRECTORY` to locate its `paired.csv` and JSON logs. The archive is local and needs the referenced recording. The final run uses 300 separate seeds with the bundled example. Each command writes `replay.csv`, `summary.csv` and a full JSON log per trial in a new directory. Use `--out NEW_DIRECTORY` to choose it.
 
-For a single trial use `interaction_compare --policy repair` with `--ivo-intent` and `--nico-intent`. Each takes `neutral`, `protect` or `press`. In version 5 logs, `anticipationControl` holds the matched result without giving back the floor. Each `repairs` entry records cue checks, scores, detection, action and timing. `floorReturned`, `speechResumed`, `gapArrival` and `resumeArrival` locate the interruption and its propagation. `spokenUnits` excludes the pause.
+For a single trial use `interaction_compare --policy repair` with `--ivo-intent` and `--nico-intent`. Each takes `neutral`, `protect` or `press`. In version 6 logs, `anticipationControl` holds the matched result without giving back the floor. Each `repairs` entry records cue checks, scores, detection, action and timing. `floorReturned`, `speechResumed`, `gapArrival` and `resumeArrival` locate the interruption and its propagation. `spokenUnits` excludes the pause.
+
+#### Inferring private priorities
+
+Choose **Replay missed notice…** to open **Intent**. This panel shows the three observers' estimates after the exchange with the divider affecting both sight and sound. Turns 5–6 concern Ivo and turns 7–8 concern Nico. Change the incoming speaker's goal and compare the probabilities. Open **Agents** to check the assigned priority and the speaker's private detection history.
+
+Each observer measures how long both speakers appeared active and who stopped first. The [model](IntentTraining.md) learned from simulated exchanges with equally likely goals. It reports **Uncertain** below 70% confidence or with fewer than 15 training examples for the observed behaviour. The estimates do not influence this meeting's decisions.
+
+Each branch's `inferences` array records the cues, duration, support and probabilities. An `intentEstimate` event marks when that evidence became available. Eye-level snapshots include only the selected observer's estimates available by that tick. Missing or very brief overlaps produce no event.
+
+Run `python3 -B editor/replay_repairs.py --intent-study` to check the four cases against the local archive. Add `--example` for the bundled settings. Read `observers.csv` for individual views and `confidence.csv` for [results by case](IntentTraining.md#four-missed-notices). Identical observations of one interruption count once.
 
 ### Place a snapshot
 

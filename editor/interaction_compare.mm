@@ -187,6 +187,15 @@ int main(int argc,const char **argv) {
                     std::cout<<'\n';
                 }
             }
+            if (s.policy==ConversationMode::repair) {
+                std::cout<<"Observer -> speaker    inferred goal    P(neutral, protect, press)\n";
+                for (NSDictionary *e in both[@"inferences"]) {
+                    std::cout<<str(e[@"seat"])<<" -> "<<str(e[@"actor"])<<"    "<<str(e[@"choice"]);
+                    for (NSString *key in @[@"neutral",@"protect",@"press"])
+                        std::cout<<"    "<<[e[@"probabilities"][key] doubleValue];
+                    std::cout<<'\n';
+                }
+            }
             if (run.report[@"yieldControl"]!=NSNull.null) {
                 NSDictionary *reference=run.report[@"yieldControl"];
                 auto end=[](NSDictionary *branch) {

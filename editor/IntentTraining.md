@@ -36,6 +36,21 @@ Coverage was **0.45%** of usable observations and **54.8%** of observed stops. T
 
 For example, stopping at 150 ms can reflect early recognition followed by a neutral delay, or later recognition followed by immediate protection. The two paths look the same to a witness. The high confidence at 650 ms comes from just 58 training observations and has only eight holdout checks. These probabilities depend on the synthetic speaker, priority rules, observer visibility and equal prior. Calibration on different populations or actual human conversations remains untested.
 
+## Four missed notices
+
+We replayed the four archived performances under each private priority. The columns show the assigned priority. Each cell gives the observer's decision and the probability of its leading hypothesis. An uncertain result names the leading hypothesis in parentheses.
+
+| Seed | Speaker | Neutral | Protect turn | Press ahead |
+|---|---|---|---|---|
+| 98500064 | Ivo | Uncertain (neutral 63.1%) | Protect 99.6% | Uncertain (press 38.8%) |
+| 99500042 | Nico | Neutral 96.1% | Uncertain (neutral 63.1%) | Press 96.7% |
+| 99500073 | Ivo | Uncertain (neutral 63.1%) | Protect 99.6% | Uncertain (press 40.0%) |
+| 100500057 | Nico | Neutral 96.1% | Uncertain (neutral 63.1%) | Press 96.7% |
+
+With the divider affecting both sight and sound, all three observers had equivalent evidence in each exchange. Six of the 12 exchanges received a prediction and all six matched. The other six stayed uncertain. In particular, Ivo's neutral stop and Nico's protective stop both took 150 ms. Each produced 63.1% neutral, 36.7% protect and 0.1% press. Keeping the floor until the other speaker finished also gave too little evidence to infer that Ivo was pressing ahead.
+
+We checked all 48 branches against the earlier replay, including controls that bypassed the divider's effect on sight, sound or both. Removing the new observer records and events left the same dialogue, timing and decisions. These four cases were selected because an earlier policy missed the notice. Use the separate holdout above to assess how often the model can answer.
+
 ## Reproduction
 
 Run these commands from the repository root with a configured Studio build and fresh log paths.

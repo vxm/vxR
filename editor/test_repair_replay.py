@@ -1,10 +1,49 @@
 """End-to-end check of all four bundled failures without a local archive."""
 import csv
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+
+def check_observers(out, trials):
+    with (out / "observers.csv").open() as stream:
+        predictions = list(csv.DictReader(stream))
+    with (out / "confidence.csv").open() as stream:
+        scores = list(csv.DictReader(stream))
+    assert len(predictions) == 36 and len(scores) == 12
+    assert {r["log"] for r in scores} == {r["log"] for r in trials}
+    forecasts = {}
+    for trial in trials:
+        rows = [r for r in predictions if r["log"] == trial["log"]]
+        score, = (r for r in scores if r["log"] == trial["log"])
+        actor, goal = trial["original_interrupter"], trial["intent"]
+        assert len(rows) == 3 and {r["observer"] for r in rows} == {"Mara", "Ivo", "Bea", "Nico"} - {actor}
+        assert all((r["actor"], r["assigned"], r["seed"]) == (actor, goal, trial["seed"])
+                   for r in [*rows, score])
+        views = {}
+        for row in rows:
+            p = {k: float(row["p_" + k]) for k in ("neutral", "protect", "press")}
+            assert all(0 <= v <= 1 for v in p.values()) and math.isclose(sum(p.values()), 1.)
+            assert math.isclose(max(p.values()), float(row["confidence"]))
+            chosen = row["choice"]
+            if chosen == "uncertain":
+                assert row["correct"] == ""
+            else:
+                assert p[chosen] == max(p.values()) and int(row["correct"]) == (chosen == goal)
+            # Identical behavior gets the same posterior even if the
+            # experimenter assigned a different private goal.
+            key = row["behavior"], row["bin"]
+            assert forecasts.setdefault(key, (p, chosen)) == (p, chosen)
+            views[key] = chosen
+        assert int(score["distinct_views"]) == len(views)
+        assert int(score["correct"]) == list(views.values()).count(goal)
+        unknown = list(views.values()).count("uncertain")
+        assert int(score["uncertain"]) == unknown
+        assert math.isclose(float(score["coverage"]), (len(views) - unknown) / len(views))
+        assert int(score["wrong"]) == len(views) - unknown - int(score["correct"])
 
 
 def check_replay(executable, out):
@@ -14,6 +53,7 @@ def check_replay(executable, out):
     with (out / "replay.csv").open() as stream:
         trials = list(csv.DictReader(stream))
     assert len(trials) == 12
+    check_observers(out, trials)
     for seed in {r["seed"] for r in trials}:
         rows = {r["intent"]: r for r in trials if r["seed"] == seed}
         assert set(rows) == {"neutral", "protect", "press"}

@@ -212,6 +212,20 @@ static void checkRecording(NSString *path) {
     auto speaking=[&](int tick) -> NSArray * { return [back sampleAtTick:tick branch:@"both"][@"speakers"]; };
     CHECK([speaking(stopped-1) count]==2 && [speaking(stopped) isEqual:@[@"Mara"]]);
     CHECK([speaking(resumed) isEqual:@[@"Ivo"]] && ![speaking(resumed-1) containsObject:@"Ivo"]);
+    // The estimate about Ivo belongs to Bea, never to Ivo. A rewind
+    // must remove it before the cue arrived at Bea's seat.
+    auto opinions=[&](int tick,NSString *seat) {
+        return [back inferencesAtTick:tick observer:seat branch:@"both"];
+    };
+    CHECK([opinions(stopped-1,@"Bea") count]==0);
+    CHECK([opinions(stopped,@"Bea") count]==1 && [opinions(stopped,@"Ivo") count]==0);
+    NSDictionary *observed=opinions(stopped,@"Bea")[0];
+    CHECK([observed[@"seat"] isEqual:@"Bea"] && [observed[@"actor"] isEqual:@"Ivo"]);
+    CHECK([observed[@"behavior"] isEqual:@"stopped"] && [observed[@"overlap"] longLongValue]==SimulationClock::milliseconds(150));
+    CHECK(!observed[@"assigned"] && !observed[@"intentions"] && !observed[@"detectedAt"]);
+    CHECK([opinions(resumed,@"Bea") isEqual:opinions(stopped,@"Bea")]);
+    CHECK([opinions(stopped-1,@"Bea") count]==0);
+    CHECK([[mistaken inferencesAtTick:resumed observer:@"Bea" branch:@"both"] count]==0);
     CHECK(![back sampleAtTick:stopped branch:@"both"][@"intentions"]);
     CHECK([leg(back)[@"turns"][4][@"listeners"][@"Bea"][@"overlap"] longLongValue]==SimulationClock::milliseconds(150));
     CHECK([leg(back)[@"turns"][4][@"listeners"][@"Bea"][@"heard"] boolValue]);
@@ -220,6 +234,7 @@ static void checkRecording(NSString *path) {
     auto other=returning(Goal::neutral,Goal::press);
     for (int i=0;i<6;++i) CHECK([leg(back)[@"turns"][i] isEqual:leg(other)[@"turns"][i]]);
     CHECK([leg(back)[@"repairs"][0] isEqual:leg(other)[@"repairs"][0]]);
+    CHECK([opinions(stopped,@"Bea") isEqual:[other inferencesAtTick:stopped observer:@"Bea" branch:@"both"]]);
     auto after=varying(Mode::anticipate,longLines,{2250,3000});
     CHECK(![leg(after)[@"requested"] boolValue] && ![leg(after)[@"waited"] longLongValue]);
     for (InteractionComparison *run in @[normal,together,late,interrupt,learned,brief,

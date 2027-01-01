@@ -40,5 +40,7 @@ struct InteractionSettings {
 // Absolute simulation time, on the same grid as evaluateParticles and
 // CrowdSimulation::evaluate. No turn outcome is visible before perception.
 - (NSDictionary *)sampleAtTick:(int)tick branch:(NSString *)branch;
+// Only this observer's completed observations, excluding experiment labels.
+- (NSArray *)inferencesAtTick:(int)tick observer:(NSString *)seat branch:(NSString *)branch;
 - (NSString *)saveLogIn:(NSString *)parent;
 @end

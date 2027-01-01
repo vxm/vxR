@@ -1,6 +1,7 @@
 #import "InteractionWindow.h"
 #import "InteractionMoment.h"
 #import "StudioIO.h"
+#include "IntentPolicy.h"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <cmath>
@@ -219,7 +220,7 @@ struct Plan {
                                     @"Both learned",@"Always respond",@"Always yield",
                                     @"Elapsed only",@"Predict endings",@"Give floor back"]];
     _strategy.target=self; _strategy.action=@selector(strategyChanged:);
-    _strategy.toolTip=@"Give floor back checks for continuing speech after an early start. Agents compares it with Predict endings.";
+    _strategy.toolTip=@"Give floor back checks for continuing speech after an early start. Intent shows what each observer infers. Agents shows the assigned goals.";
     add(_strategy,357,559,231,30,bottom);
     _camera=segments(@[@"Overview",@"Eye level"],@selector(refresh:));
     add(_camera,18,596,227,32,bottom);
@@ -277,11 +278,12 @@ struct Plan {
         auto item=[replay.menu addItemWithTitle:name action:@selector(replayMiss:) keyEquivalent:@""];
         item.target=self; item.tag=miss.speech.seed;
     }
-    replay.toolTip=@"Apply a missed notice’s timing and seed to this recording. Both private goals start neutral.";
+    replay.toolTip=@"Open the observer estimates for a missed notice with both goals set to Neutral. Change a goal to try another replay.";
     add(replay,756,663,256,30,bottom);
     _status=label(@"",22,696,w-44,12,grey,bottom|NSViewWidthSizable);
-    _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing",@"Agents"],@selector(inspect:));
+    _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing",@"Agents",@"Intent"],@selector(inspect:));
     _inspector.font=font(11);
+    _inspector.segmentDistribution=NSSegmentDistributionFillProportionally;
     add(_inspector,right,101,w-right-21,30,side|top);
     auto scroll=[NSScrollView new];
     scroll.hasVerticalScroller=YES;
@@ -374,7 +376,8 @@ struct Plan {
     [self refresh:nil];
 }
 - (void)strategyChanged:(id)sender {
-    _inspector.selectedSegment=5;
+    if (_inspector.selectedSegment!=6 || _strategy.indexOfSelectedItem!=static_cast<NSInteger>(ConversationMode::repair))
+        _inspector.selectedSegment=5;
     [self refresh:nil];
 }
 - (void)resetTiming:(id)sender {
@@ -401,7 +404,8 @@ struct Plan {
         _speechSeed=miss.speech.seed;
         _timeline.selectedSegment=miss.request?4:6;
         _preferred=miss.request?2:0; // Bea hearing the question or Mara hearing the reply.
-        [self strategyChanged:nil];
+        _inspector.selectedSegment=6;
+        [self refresh:nil];
         return;
     }
 }
@@ -493,7 +497,43 @@ struct Plan {
                          NSParagraphStyleAttributeName:style}]];
     };
     auto title=[&](NSString *s) { line(s,teal,12,true); };
-    if (_inspector.selectedSegment==5) {
+    if (_inspector.selectedSegment==6) {
+        // Post-exchange estimates only. The experimenter's goal settings
+        // and private repair checks belong to the separate Agents panel.
+        NSDictionary *branch=_comparison.report[@"branches"][@"both"];
+        if (_comparison.settings.policy!=ConversationMode::repair || m.index<4) {
+            title(@"OBSERVER ESTIMATES");
+            line(@"Choose Replay missed notice… to inspect one of the four exchanges.");
+            line(@"For a custom test, select Give floor back. Turns 5–6 show estimates about Ivo. Turns 7–8 show estimates about Nico.",grey,12);
+        } else {
+            int turn=m.index<6?6:8;
+            NSString *actor=branch[@"turns"][turn-1][@"speaker"];
+            NSString *prior=branch[@"turns"][turn-2][@"speaker"];
+            title([NSString stringWithFormat:@"T%d–%d    /    AFTER THE EXCHANGE",turn-1,turn]);
+            line([NSString stringWithFormat:@"How did %@ handle %@’s turn?",actor,prior],white,16,true);
+            NSDictionary *labels=@{@"neutral":@"Neutral",@"protect":@"Protect turn",@"press":@"Press ahead"};
+            NSDictionary *cues=@{@"sight":@"seen",@"voice":@"heard",@"self":@"own voice",@"none":@"no cue"};
+            for (NSDictionary *d in branch[@"inferences"]) {
+                if ([d[@"turn"] intValue]!=turn) continue;
+                NSString *seat=d[@"seat"], *choice=labels[d[@"choice"]];
+                bool selected=[seat isEqual:m.name];
+                line([NSString stringWithFormat:@"%@    ·    %@    ·    %@ %.1f%%",seat,choice ?: @"Uncertain",
+                    choice?@"Confidence":@"Top estimate",100*[d[@"confidence"] doubleValue]],
+                    selected?teal:choice?white:orange,14,true);
+                NSDictionary *p=d[@"probabilities"];
+                line([NSString stringWithFormat:@"Neutral %.1f%%     Protect %.1f%%     Press %.1f%%",
+                    100*[p[@"neutral"] doubleValue],100*[p[@"protect"] doubleValue],100*[p[@"press"] doubleValue]],white,12);
+                bool enough=![d[@"behavior"] isEqual:@"insufficient"];
+                NSString *action=[d[@"behavior"] isEqual:@"stopped"]?@"stopped":@"kept speaking";
+                line(enough?[NSString stringWithFormat:@"%.1f ms of overlap    ·    %@ %@",
+                      [d[@"overlap"] doubleValue]/SimulationClock::perMs,actor,action]:@"Too little observable overlap to update.",grey,12);
+                line([NSString stringWithFormat:@"%@ %@    ·    %@ %@",prior,cues[d[@"incumbentCue"]],actor,cues[d[@"actorCue"]]],grey,12);
+            }
+            line([NSString stringWithFormat:@"A prediction requires at least %.0f%% confidence and %d training examples for that behavior.",
+                100*intent::confidenceThreshold,intent::minimumSupport],grey,12);
+            line(@"These observers share one event. Their estimates are correlated. Open Agents to compare with the assigned goal.",grey,12);
+        }
+    } else if (_inspector.selectedSegment==5) {
         NSDictionary *test=_comparison.report[@"branches"][@"both"];
         const auto mode=_comparison.settings.policy;
         bool repairing=mode==ConversationMode::repair;

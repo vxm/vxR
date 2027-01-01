@@ -2,6 +2,8 @@
 import argparse
 import csv
 import json
+import math
+import statistics
 import subprocess
 import tempfile
 from pathlib import Path
@@ -16,6 +18,7 @@ FLAGS = {"dividerCm": "divider-cm", "noiseDb": "noise-db", "maraMs": "mara-ms",
 # Each entry contains the two speech lengths, delay pattern and original interrupter.
 MISSES = {98500064: (2100, 1600, "late", "Ivo"), 99500042: (1200, 3000, "two", "Nico"),
           99500073: (2100, 3000, "two", "Ivo"), 100500057: (1550, 3000, "late", "Nico")}
+GOALS = ("neutral", "protect", "press")
 
 
 def require(ok, message):
@@ -125,6 +128,72 @@ def measure(doc):
     return {k: round(v, 4) if isinstance(v, float) else v for k, v in stats.items()}
 
 
+def observers(doc, original, log):
+    """Score already emitted predictions against the operator's labels."""
+    trial = doc["branches"]["both"]
+    scale = doc["clock"]["unitsPerSecond"] / 1000
+    seed = doc["settings"]["speechSeed"]
+    subjects = {6: "Ivo", 8: "Nico"}
+    seats = {turn["speaker"] for turn in trial["turns"]}
+    expected = {(actor, seat) for actor in subjects.values() for seat in seats if actor != seat}
+    result = []
+    for item in trial["inferences"]:
+        actor, seat = item["actor"], item["seat"]
+        require((actor, seat) in expected and subjects.get(item["turn"]) == actor,
+                f"Duplicate, self or invalid observation at {seed}.")
+        expected.remove((actor, seat))
+        p, score, decision = item["probabilities"], item["confidence"], item["choice"]
+        require(set(p) == set(GOALS) and all(0 <= v <= 1 for v in p.values())
+                and math.isclose(sum(p.values()), 1.) and math.isclose(max(p.values()), score),
+                f"Invalid probabilities for {seat} watching {actor} at {seed}.")
+        require(decision == "uncertain" or (decision in p and math.isclose(p[decision], score)),
+                f"Inconsistent decision at {seed}.")
+        require(0 <= item["bin"] <= 16 and item["overlap"] >= 0 and
+                ((item["bin"] == 0 and item["behavior"] == "insufficient" and decision == "uncertain") or
+                 (item["bin"] > 0 and item["behavior"] in ("continued", "stopped") and item["timeUnits"] is not None)),
+                f"Inconsistent evidence at {seed}.")
+        if original and actor != original:
+            continue
+        assigned = doc["settings"]["intentions"][actor]
+        result.append(dict(seed=seed, actor=actor, observer=seat, assigned=assigned,
+                           behavior=item["behavior"], bin=item["bin"], overlap_ms=round(item["overlap"] / scale, 4),
+                           choice=decision, confidence=score, **{"p_" + k: p[k] for k in GOALS},
+                           correct="" if decision == "uncertain" else int(decision == assigned), log=log))
+    require(not expected, f"Missing observations at {seed}.")
+    return result
+
+
+def confidence(rows):
+    """One record per actor and performance. Identical evidence has one vote."""
+    first = rows[0]
+    views = {(r["behavior"], r["bin"]): r for r in rows}
+    for r in rows:
+        peer = views[r["behavior"], r["bin"]]
+        require(all(r[k] == peer[k] for k in ("choice", "p_protect", "p_neutral", "p_press")),
+                f"Same evidence, different predictions at {r['seed']}.")
+    choices = [r["choice"] for r in views.values()]
+    abstained = choices.count("uncertain")
+    decided = len(views) - abstained
+    right = choices.count(first["assigned"])
+    return dict(seed=first["seed"], actor=first["actor"], assigned=first["assigned"],
+                observers=len(rows), distinct_views=len(views),
+                choice=choices[0] if len(set(choices)) == 1 else "mixed",
+                mean_confidence=statistics.mean(r["confidence"] for r in views.values()),
+                mean_p_assigned=statistics.mean(r["p_" + r["assigned"]] for r in views.values()),
+                coverage=decided / len(views), correct=right, wrong=decided-right, uncertain=abstained,
+                log=first["log"])
+
+
+def before_action(doc, actor):
+    """Checks and outcomes that should be invariant before the first possible handback."""
+    trial = doc["branches"]["both"]
+    repair, = (r for r in trial["repairs"] if r["seat"] == actor)
+    checks = [{k: v for k, v in c.items() if k != "return"} for c in repair["checks"]
+              if repair["detectedAt"] is None or c["timeUnits"] <= repair["detectedAt"]]
+    return (doc["anticipationControl"], trial["turns"][:repair["turn"] - 2],
+            trial["turns"][repair["turn"] - 1]["start"], repair["detectedAt"], checks)
+
+
 def replay(exe, out, case, intent):
     recording, settings, old, archived_path = case
     seed = settings["speechSeed"]
@@ -151,8 +220,9 @@ def replay(exe, out, case, intent):
     if original:
         expected = "Nico" if doc["anticipationControl"]["requestReceived"] else "Ivo"
         require(original == expected, f"Original interruption differs for {seed}.")
-    return dict(seed=seed, original_interrupter=original, intent=intent, **stats,
-                archive_verified=int(old is not None), original_log=archived_path, log=str(log.relative_to(out)))
+    row = dict(seed=seed, original_interrupter=original, intent=intent, **stats,
+               archive_verified=int(old is not None), original_log=archived_path, log=str(log.relative_to(out)))
+    return row, observers(doc, original, row["log"]), before_action(doc, original) if original else None
 
 
 def summary(scope, intent, rows):
@@ -191,11 +261,19 @@ def main():
     out = args.out or Path(tempfile.mkdtemp(prefix="repairs-", dir=root))
     if args.out:
         out.mkdir()
-    rows = []
-    intents = ("neutral", "protect", "press") if args.intent_study else ("neutral",)
+    rows, predictions, scores = [], [], []
+    intents = GOALS if args.intent_study else ("neutral",)
     for case in (fresh_cases() if args.fresh else cases(archive, args.all)):
+        baseline = None
         for intent in (intents if case[1]["speechSeed"] in MISSES else ("neutral",)):
-            rows.append(replay(args.exe, out, case, intent))
+            row, estimates, prefix = replay(args.exe, out, case, intent)
+            if intent == "neutral":
+                baseline = prefix
+            require(prefix == baseline, f"Pre-action controls differ in {row['seed']}.")
+            rows.append(row)
+            predictions.extend(estimates)
+            for actor in sorted({r["actor"] for r in estimates}):
+                scores.append(confidence([r for r in estimates if r["actor"] == actor]))
     if args.fresh:
         totals = [summary("fresh", "neutral", rows)]
     else:
@@ -203,12 +281,19 @@ def main():
                   for intent in intents]
     if args.all:
         totals.insert(0, summary("all", "neutral", [r for r in rows if r["intent"] == "neutral"]))
-    for filename, records in (("replay.csv", rows), ("summary.csv", totals)):
+    for filename, records in (("replay.csv", rows), ("summary.csv", totals),
+                              ("observers.csv", predictions), ("confidence.csv", scores)):
         with (out / filename).open("x", newline="") as f:
             writer = csv.DictWriter(f, records[0].keys())
             writer.writeheader()
             writer.writerows(records)
     print((out / "summary.csv").read_text(), end="")
+    print("inferred,episodes,wrong_calls")
+    for choice in (*GOALS, "uncertain", "mixed"):
+        group = [r for r in scores if r["choice"] == choice]
+        if group:
+            wrong = sum(r["assigned"] != choice for r in group) if choice in GOALS else "-"
+            print(f"{choice},{len(group)},{wrong}")
     print("Saved replay in", out)
 
 

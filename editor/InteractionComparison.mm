@@ -3,6 +3,9 @@
 #include "InteractionSight.h"
 #include "InteractionSound.h"
 #include "ConversationPolicy.h"
+#include "IntentCounts.h"
+#include "IntentObservation.h"
+#include "IntentPolicy.h"
 #include <array>
 #include <cmath>
 
@@ -112,6 +115,29 @@ NSDictionary *repairLog(NSString *speaker,int turn,const FloorDecision &d,const 
              @"detected":@(d.detectedAt!=0),@"detectedAt":d.detectedAt?@(d.detectedAt):NSNull.null,
              @"returned":@(w.pause()!=0),@"stoppedAt":w.pause()?@(w.pauseStart):NSNull.null,
              @"resumedAt":w.pause()?@(w.resume):NSNull.null};
+}
+
+NSString *cueName(FloorCue cue) {
+    switch (cue) {
+    case FloorCue::self: return @"self";
+    case FloorCue::sight: return @"sight";
+    case FloorCue::voice: return @"voice";
+    case FloorCue::none: return @"none";
+    }
+    throw std::invalid_argument("Unknown observation channel.");
+}
+
+NSDictionary *observerLog(const IntentObservation &x,NSString *seat,NSString *actor,int turn) {
+    const auto result=intent::infer(intent::counts,x.bin,x.stopped);
+    const auto &p=result.probabilities;
+    const auto &row=intent::counts[(x.stopped?17:0)+x.bin];
+    return @{@"seat":seat,@"actor":actor,@"turn":@(turn),@"timeUnits":x.at?@(x.at):NSNull.null,
+             @"actorCue":cueName(x.actorCue),@"incumbentCue":cueName(x.incumbentCue),
+             @"behavior":!x.bin?@"insufficient":x.stopped?@"stopped":@"continued",
+             @"overlap":@(x.overlap),@"bin":@(x.bin),@"support":@(row[0]+row[1]+row[2]),
+             @"probabilities":@{@"neutral":@(p[0]),@"protect":@(p[1]),@"press":@(p[2])},
+             @"confidence":@(*std::max_element(p.begin(),p.end())),
+             @"choice":result.choice<0?@"uncertain":intentName(static_cast<FloorIntent>(result.choice))};
 }
 
 NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,const Paths &paths,
@@ -318,7 +344,21 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
         }
         [history addObject:[entry copy]];
     }
+    // Seal the physical replay before interpreting it. Only the observer's
+    // local activity intervals feed inference. Its opinions cannot change
+    // the dialogue, delivery, source beliefs or the matched controls.
+    auto estimates=[NSMutableArray array];
+    if (prediction==EndPrediction::repair) for (int i:{5,7}) for (int j=0;j<4;++j) if (j!=i%4) {
+        const auto x=observeFloor(timeline,signals,i,j);
+        [estimates addObject:observerLog(x,trace.names[j],trace.names[i%4],i+1)];
+        if (!x.at) continue;
+        NSUInteger pos=history.count;
+        while (pos && [history[pos-1][@"timeUnits"] longLongValue]>x.at) --pos;
+        [history insertObject:@{@"event":@"intentEstimate",@"timeUnits":@(x.at),@"tick":@(Clock::tick(x.at)),
+            @"turn":@(i+1),@"seat":trace.names[j],@"inferenceIndex":@(estimates.count-1)} atIndex:pos];
+    }
     return @{@"applySound":@(applySound),@"applySight":@(applySight),@"turns":[turns copy],
+             @"inferences":[estimates copy],
              @"policy":conversationName(settings.policy),@"decisions":[choices copy],
              @"waited":@(timeline.floor[0].waited+timeline.floor[1].waited),
              @"repairs":[repairs copy],@"paused":@(timeline.windows[5].pause()+timeline.windows[7].pause()),
@@ -368,7 +408,9 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
     for (NSDictionary *row in trace.turns)
         [schedule addObject:@{@"turn":row[@"turn"],@"speaker":row[@"speaker"],@"levels":row[@"levels"],
                               @"scheduledCards":row[@"cards"]}];
-    _report=@{@"format":@"vxRStudio.InteractionComparison.5",@"recording":trace.path,
+    _report=@{@"format":@"vxRStudio.InteractionComparison.6",@"recording":trace.path,
+              @"intentModel":@{@"prior":@"uniform",@"confidenceThreshold":@(intent::confidenceThreshold),
+                  @"minimumSupport":@(intent::minimumSupport),@"binMs":@50,@"maxBin":@16},
               @"clock":@{@"hz":@(simulationHz),@"unitsPerSecond":@(Clock::perSecond),
                   @"syntheticTiming":@YES,@"minimumClearFraction":@0.8},
               @"initial":trace.start,@"schedule":[schedule copy],@"branches":branches,
@@ -428,6 +470,16 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
         }
     }
     return @{@"tick":@(tick),@"timeUnits":@(time),@"speakers":[speakers copy],@"states":[states copy]};
+}
+- (NSArray *)inferencesAtTick:(int)tick observer:(NSString *)seat branch:(NSString *)branch {
+    NSArray *all=_report[@"branches"][branch][@"inferences"];
+    if (!all || tick<0 || tick>maxSimulationTick || ![_trace.names containsObject:seat])
+        throw std::invalid_argument("Expected a known observer, branch and valid simulation tick.");
+    auto observed=[NSMutableArray array];
+    for (NSDictionary *e in all)
+        if ([e[@"seat"] isEqual:seat] && e[@"timeUnits"]!=NSNull.null &&
+            [e[@"timeUnits"] longLongValue]<=Clock::ticks(tick)) [observed addObject:e];
+    return [observed copy];
 }
 - (NSString *)saveLogIn:(NSString *)parent {
     auto dir=fs::path(str(parent));
