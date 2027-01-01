@@ -150,6 +150,8 @@ Open `meeting.html` in the printed directory. In the first two modes, jump to **
 
 The [free-form discussion](meeting/README.md#free-form-discussion) gives all four people the same facts. They write their own remarks and vote privately. Compare the final vote with a replay that removes other people's words. The experiment keeps both the transcript and the exact evidence shown to each voter.
 
+Run `editor/meeting/rocket.sh --beliefs` to give each seat [private, source-backed beliefs](meeting/README.md#private-beliefs). Select **Missed report** and **Relay** in the replay to follow one notice from Nico to Bea to Mara. The replay separates recommendations calculated from the records from the model's private ballots. Add `--likely-first` to repeat the meeting with the more probable description of each fact.
+
 ### Place a snapshot
 
 Open **Copper Court** and select `venus_proto` or one of its instances. Choose a small count and click **Bake instances** in Particle Lab or **Bake A** or **Bake B** in Crowd Lab. Each agent or particle becomes a static `vxInstance` of that prototype, uniformly scaled and translated so the lowest vertex follows the proxy's bottom. The new placements are selected together. Use **Undo** to remove the batch or **Save a Copy** to keep it. The labs use their own flat floor and test wall. They ignore the scene's sand and architecture. Baking keeps the original mesh orientation and prototype material. It omits the test wall, emitter, motion, simulation controls and any selected placement's local material override.

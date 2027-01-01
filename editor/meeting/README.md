@@ -22,6 +22,33 @@ python3 -B editor/meeting/replay.py "$RULES/masked.jsonl" "$MODEL/masked.jsonl" 
 python3 -B editor/meeting/test_meeting.py
 ```
 
+## Private beliefs
+
+Each person starts with a private copy of the attendance estimate, two seating plans and yesterday's Garden walkthrough. Mara also has the ticket count, Ivo has a chair inspection, Bea has an Atrium sound check and Nico has a drilling notice. Only the observer can see all four files at once.
+
+```sh
+editor/meeting/rocket.sh --beliefs
+editor/meeting/rocket.sh --beliefs --likely-first
+```
+
+Run sequentially. Each run creates its own `beliefs.jsonl`, `api.jsonl` and `meeting.html` in the printed directory. To rebuild a replay without inference, run `python3 -B editor/meeting/replay.py "$RUN/beliefs.jsonl" -o replay.html` with `RUN` set to a completed directory.
+
+Select **Missed report** to see what Mara missed. Select **Relay** to see what changed when Bea repeated the record. The first four speakers each share their own document, then Bea relays Nico's notice in round two. This schedule and the trolley noise are part of the experiment. The model generates remarks and votes. Generated text can contradict the attached record, but it cannot add a source, change a rating or write into someone else's file.
+
+### Confidence and decisions
+
+Five binary propositions cover attendance, each room's capacity and whether each will be quiet. Each starts at even odds. The source ratings are assumptions for a toy experiment. We assume independent origins and equal error rates in either direction. A source with reliability `r` multiplies odds by `r / (1 - r)` if it supports the proposition and by its reciprocal if it disputes it. The code sums log odds in binary64. Each origin counts once, even when a new speaker passes along the record. Different records can still share a real-world cause, so treating them as independent could overstate confidence.
+
+The **rule** requires at least 75% support for attendance, sufficient capacity and quiet. Both listed capacities exceed the expected 60 guests. It favors the Garden if both qualify and waits if neither qualifies. The **model** gets the evidence and chooses between the two venue names. It never receives the rule's recommendation. The model can disagree and has no abstention option. A difference between its two option scores measures a preference in that prompt. It is separate from confidence in the source.
+
+The two presentations describe the same underlying probabilities. The default always states the original proposition. With `--likely-first`, 7.5% support for a quiet Garden becomes 92.5% support for a noisy Garden, with supporting and opposing labels reversed. Generated remarks may then diverge, so compare the evidence-only ballots to isolate wording.
+
+### Replaying the evidence
+
+* Model votes are private at opening, after the first round and after the second. The observer journal records local inputs before dispatch, replies, both ballot orders and score differences, the relay route, audience, confidence updates, runtime and peak process memory. The ordinary transcript never contains a ballot.
+* **Evidence only** removes every utterance while retaining final records. **Initial + chat** restores opening records with each person's final transcript. A transcript can still mention a fact missing from the records.
+* The rule is recalculated without each original and all its copies. The model separately revotes without conversation after removing the drilling notice, the sound check or the chair inspection, one at a time. A final probe changes only the notice rating to 55%. None of these replays modifies the live beliefs.
+
 ## Free-form discussion
 
 Run `editor/meeting/rocket.sh --discussion` from vxR. Open `meeting.html` in the printed directory. Select **First words** to read the exchange. Click a line to see who heard it and which earlier remarks that speaker received. Select any private ballot to see its input and both option orders. All results are visible to the observer.

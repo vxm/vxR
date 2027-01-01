@@ -76,10 +76,12 @@ def infer(model, prompt, options):
         # Silence is a legitimate outcome. Nothing is substituted for a speaker's argument.
         return {"args": {"action": "utterance"}, "say": public_line(line)}, diagnostic
     from cpu_choice import rank
-    best, forward, reverse = rank(model, prompt, list(options.values()))
+    margins = {}
+    best, forward, reverse = rank(model, prompt, list(options.values()),
+                                  diagnostics=margins, guard=check_memory)
     keys = list(options)
     return ({"args": {"action": keys[best]}, "say": options[keys[best]]},
-            dict(forward=keys[forward], reverse=keys[reverse]))
+            dict(forward=keys[forward], reverse=keys[reverse], **margins))
 
 
 class ChoiceHandler(BaseHTTPRequestHandler):

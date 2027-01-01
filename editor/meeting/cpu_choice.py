@@ -197,7 +197,7 @@ def _context(tokenizer, prompt, choices):
     return ids
 
 
-def rank(model, prompt: str, choices: list[str]) -> tuple[int, int, int]:
+def rank(model, prompt: str, choices: list[str], *, diagnostics=None, guard=lambda: None) -> tuple[int, int, int]:
     """Return aggregate, forward and reverse winners in original zero-based indices.
 
     Summed logits are equivalent to summing log-probabilities up to a constant.
@@ -212,8 +212,14 @@ def rank(model, prompt: str, choices: list[str]) -> tuple[int, int, int]:
     reverse = _context(tokenizer, prompt, choices[::-1])
     labels = [tokenizer.token_to_id(c) for c in "AB"]
     with safe_open(path, framework="numpy", device="cpu") as file:
+        guard()
         a = _score(file, forward, labels)
+        guard()
         b = _score(file, reverse, labels)[::-1]
     if not np.isfinite([a, b]).all():
         raise ValueError("Invalid choice scores")
+    if diagnostics is not None:
+        # Both margins follow the original menu order, even on the reverse pass.
+        diagnostics.update(forward_margin=float(a[0] - a[1]), reverse_margin=float(b[0] - b[1]),
+                           combined_margin=float((a + b)[0] - (a + b)[1]))
     return int(np.argmax(a + b)), int(np.argmax(a)), int(np.argmax(b))

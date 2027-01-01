@@ -11,6 +11,11 @@ def write_replay(path: Path, runs: list[list[dict]]) -> None:
     for run in runs:
         if len(run) < 2 or run[0].get("event") != "start" or run[-1].get("event") != "end":
             raise ValueError("Replay requires a complete meeting log")
+    if any(run[0].get("case") == "beliefs" for run in runs):
+        if len(runs) != 1:
+            raise ValueError("Open one belief experiment at a time")
+        from belief_view import write_beliefs
+        return write_beliefs(path, runs[0])
     if any(run[0].get("case") == "discussion" for run in runs):
         if len(runs) != 1:
             raise ValueError("Open a single discussion at a time")
