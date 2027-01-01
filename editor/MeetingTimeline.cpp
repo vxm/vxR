@@ -88,11 +88,11 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
             if (!d.choice.wait) return;
         } else d.choice.wait=true;
         // Check for silence every tick as in the always-yield control.
-        // A forecast can release the floor earlier only after two high
-        // readings, spaced 50 ms apart, and enough speech has elapsed.
+        // A temporary mid-phrase dip can produce two high forecasts.
+        // Waiting another tick is cheaper than masking a whole line.
+        // Require stronger confirmation and reject a fading forecast.
         static_assert(ms(checkIntervalMs)%Clock::perTick==0);
         Time now=d.at;
-        bool previousHigh=false;
         while (audible(now) || visible(now)) {
             if (prediction!=EndPrediction::none && (now-d.at)%ms(checkIntervalMs)==0) {
                 const bool a=audible(now), v=visible(now);
@@ -107,9 +107,9 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
                         2u*unsigned(lengths.seed)+(i==7));
                     score=ending::predict(a,v,elapsed,estimate,cues);
                 } else score=ending::predictElapsed(a,v,elapsed,estimate);
-                const bool high=score>=endingThreshold;
-                const bool take=high && previousHigh && now-first>=ms(minimumSpeechMs);
-                previousHigh=high;
+                const double previous=d.checks.empty()?0.:d.checks.back().score;
+                const bool take=previous>=endingThreshold && score>=confirmationThreshold && score>=previous &&
+                                now-first>=ms(minimumSpeechMs);
                 // Score against the first currently available modality,
                 // as in training. This label never enters the prediction.
                 const Time endAtSeat=prior.end+(v?0:lag);

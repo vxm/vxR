@@ -496,8 +496,8 @@ struct Plan {
                 hasNotice?@"notice received":@"notice missing"],hasNotice?white:orange,12);
         }
         if (predicting)
-            line([NSString stringWithFormat:@"Matched lengths and request model. Early starts require two scores of at least %.2f, %d ms apart, and at least %d ms of speech.",
-                endingThreshold,checkIntervalMs,minimumSpeechMs],grey,12);
+            line([NSString stringWithFormat:@"After %d ms of speech, the latest two checks must reach %.2f then %.2f, %d ms apart. A falling score keeps the speaker waiting.",
+                minimumSpeechMs,endingThreshold,confirmationThreshold,checkIntervalMs],grey,12);
         else line(@"A network score above 0.5 favors acting. Final venue choices use the evidence rules. Archived ballots stay fixed.",grey,12);
     } else if (_inspector.selectedSegment==4) {
         NSDictionary *both=_comparison.report[@"branches"][@"both"];

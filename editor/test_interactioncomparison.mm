@@ -177,6 +177,19 @@ static void checkRecording(NSString *path) {
     auto reverse=varying(Mode::rules,longLines,{1900,0});
     CHECK([leg(reverse)[@"turns"][4][@"end"] longLongValue]>[leg(reverse)[@"turns"][5][@"end"] longLongValue]);
     CHECK([leg(reverse)[@"turns"][4][@"snapshot"] isEqual:leg(reverse)[@"turns"][5][@"snapshot"]]);
+    // A temporary dip used to elicit a start 100 ms into the wait,
+    // masking over half a second of Mara's question at Bea's seat.
+    auto dip=varying(Mode::anticipate,{1550,1600,47000050},collision);
+    NSDictionary *ivo=leg(dip)[@"decisions"][1];
+    CHECK([ivo[@"waited"] longLongValue]==SimulationClock::milliseconds(550));
+    CHECK(![ivo[@"endingChecks"][2][@"confirmed"] boolValue]);
+    CHECK([leg(dip)[@"requestReceived"] boolValue] && [final(dip,@"both",@"Mara") isEqual:@"Atrium"]);
+    // The stricter policy can still interrupt a genuine mid-phrase pause.
+    // A bad forecast must not silently restore the lost source.
+    auto mistaken=varying(Mode::anticipate,{2100,3000,99500073},collision);
+    CHECK([mistaken.report[@"yieldControl"][@"requestReceived"] boolValue]);
+    CHECK(![leg(mistaken)[@"requestReceived"] boolValue]);
+    CHECK([final(mistaken,@"both",@"Mara") isEqual:@"Garden"]);
     auto after=varying(Mode::anticipate,longLines,{2250,3000});
     CHECK(![leg(after)[@"requested"] boolValue] && ![leg(after)[@"waited"] longLongValue]);
     for (InteractionComparison *run in @[normal,together,late,interrupt,learned,brief,

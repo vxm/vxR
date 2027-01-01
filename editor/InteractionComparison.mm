@@ -338,6 +338,7 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
                   @"requestMs":@(s.speech.requestMs),@"relayMs":@(s.speech.relayMs),@"speechSeed":@(s.speech.seed),
                   @"syntheticCues":@YES,@"endingHorizonMs":@(horizonMs),@"endingThreshold":@(endingThreshold),
                   @"checkIntervalMs":@(checkIntervalMs),@"minimumSpeechMs":@(minimumSpeechMs),@"requiredHighChecks":@2,
+                  @"requireNondecreasingScore":@YES,@"confirmationThreshold":@(confirmationThreshold),
                   @"maraMs":@(s.timing.maraMs),@"beaMs":@(s.timing.beaMs),
                   @"ivoEarlyMs":@(s.timing.ivoEarlyMs),@"nicoEarlyMs":@(s.timing.nicoEarlyMs),
                   @"onRequest":@(s.onRequest),@"trolley":@(s.trolley),@"trolleyDb":@(trolleyDb),

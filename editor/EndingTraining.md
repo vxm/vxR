@@ -25,6 +25,35 @@ Both networks have six tanh hidden units, a sigmoid output and 55 binary64 coeff
 
 Always predicting continuation would score 87.1% accuracy. The gesture network detects more endings and makes more false alarms. These results describe **individual synthetic observations**. A meeting samples repeated, correlated observations and checks for sustained confidence. Its relevant outcomes are time saved, interruptions and lost messages against always yielding. Real speech recognition and real-world calibration remain untested.
 
+## Paired meeting results
+
+The first two-check policy sometimes mistook a temporary dip for the end of a turn. In one trial Ivo spoke after 100 ms, masking 556.88 ms of Mara's question at Bea's seat. Rejecting falling scores fixed that case but failed on other deliveries. The final policy requires scores of at least 0.80 then 0.98, 50 ms apart, with no decline and at least 900 ms of speech so far. In the original failure Ivo now waits 550 ms. The remaining overlap at Bea falls to 106.88 ms and the notice arrives.
+
+After choosing these settings, we tried 300 fresh performances of the same meeting. All three policies used the same trained request controller, 142 cm divider and trolley. Only the floor policy varied within a pair. The CSV measures the end of the last spoken line in simulated time.
+
+| Floor policy | Early starts | More than 200 ms early | Notice received | Mean meeting | Mean saved |
+|---|---:|---:|---:|---:|---:|
+| Always yield | 0 | 0 | 300/300 | 20.055 s | 0 ms |
+| Elapsed only | 60 | 0 | 300/300 | 20.050 s | 5 ms |
+| Predict endings | 420 | 7 | 296/300 | 19.929 s | 126 ms |
+
+Two questions failed to reach Bea and two replies failed to reach Mara. On the 296 matched successes the mean saving was 116 ms and the median was 100 ms. Failed deliveries inflate the overall saving because speaking too soon can end a meeting faster. The original rules remain the default. Always yielding is the more reliable choice here when missing a message is costly.
+
+These trials sample delivery variations in one scripted exchange. They share the synthetic speaker model with training. The two archived phrasings agreed on replay and do not provide independent speaker evidence.
+
+To reproduce the four blocks of 75 performances, use the included excerpt or supply a version 1 recording. The first pair uses the original double interruption. The second pair puts the incoming speakers earlier in the preceding lines.
+
+~~~sh
+for seed in 97500000 99500000; do
+    editor/build/interaction_compare --length-study --divider-cm 142 --speech-seed "$seed" \
+        --mara-ms 600 --ivo-early-ms 500 --nico-early-ms 1000
+done
+for seed in 98500000 100500000; do
+    editor/build/interaction_compare --length-study --divider-cm 142 --speech-seed "$seed" \
+        --mara-ms 1250 --bea-ms 1250 --ivo-early-ms 500 --nico-early-ms 900
+done
+~~~
+
 ## Reproduction
 
 From the repository root in a configured Studio build, run the following commands. Each log path must be fresh.

@@ -261,7 +261,7 @@ All three policies use the same learned repeat requests and eligibility checks.
 * **Elapsed only** estimates whether the speaker will finish within 200 ms from channel availability, elapsed speech and the fixed duration estimate.
 * **Predict endings** adds simulated pitch change, speaking rate and mouth movement. Only cues that have reached the incoming speaker are available. These are [synthetic observations](EndingTraining.md). The recordings contain neither measured prosody nor video.
 
-The two predictors check every 50 ms while a local cue remains active. An early start requires two consecutive scores of at least 0.80 and at least 900 ms of observed speech. Otherwise the incoming speaker waits for quiet. These timing thresholds are experimental choices. The simulator knows the planned duration to produce speech, but the predictors receive neither that duration nor the true end time.
+The two predictors check every 50 ms while a local cue remains active. An early start requires at least 900 ms of observed speech, a previous score of at least 0.80 and a current score of at least 0.98. If the score falls, the agent keeps listening. These scores and thresholds are experimental. The simulator knows the planned duration to produce speech, but the predictors receive neither that duration nor the true end time.
 
 ~~~sh
 cmake --build editor/build -j 2 --target train_ending interaction_compare

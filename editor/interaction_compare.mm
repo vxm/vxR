@@ -1,6 +1,7 @@
 #import "InteractionComparison.h"
 #import "LengthStudy.h"
 #import "StudioIO.h"
+#include <algorithm>
 #include <charconv>
 #include <iostream>
 #include <iomanip>
@@ -162,6 +163,17 @@ int main(int argc,const char **argv) {
                 std::cout<<'\n';
             }
             NSDictionary *both=run.report[@"branches"][@"both"];
+            if (run.report[@"yieldControl"]!=NSNull.null) {
+                NSDictionary *reference=run.report[@"yieldControl"];
+                auto end=[](NSDictionary *branch) {
+                    long long last=0;
+                    for (NSDictionary *turn in branch[@"turns"]) last=std::max(last,[turn[@"end"] longLongValue]);
+                    return last;
+                };
+                std::cout<<"Against always yielding, "<<double(end(reference)-end(both))/SimulationClock::perMs
+                         <<" ms saved, Mara "<<str(reference[@"turns"][7][@"states"][@"Mara"][@"recommendation"])
+                         <<" -> "<<str(both[@"turns"][7][@"states"][@"Mara"][@"recommendation"])<<'\n';
+            }
             std::cout<<"Mara with both senses, rules "
                      <<str(run.report[@"policyControl"][@"turns"][7][@"states"][@"Mara"][@"recommendation"])
                      <<", "<<str(conversationName(s.policy))<<" "

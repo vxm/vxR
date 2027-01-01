@@ -42,7 +42,7 @@ struct FloorChoice {
 };
 using FloorPolicy=FloorChoice (*)(const FloorObservation &);
 enum class EndPrediction { none, elapsed, cues };
-inline constexpr double endingThreshold=.8;
+inline constexpr double endingThreshold=.8, confirmationThreshold=.98;
 inline constexpr int checkIntervalMs=50, minimumSpeechMs=900, horizonMs=200;
 struct EndingCheck {
     SimulationClock::Time at, elapsed;

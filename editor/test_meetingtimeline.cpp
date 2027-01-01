@@ -127,16 +127,17 @@ int main() {
                 for (const auto &c:timed.floor[i].checks)
                     CHECK(c.pitchDrop==0 && c.slowing==0 && c.mouthClosing==0);
                 auto at=d.at;
-                bool high=false;
+                double previousScore=0.;
                 for (const auto &c:d.checks) {
                     const auto &prior=forecast.windows[4+2*i];
                     CHECK(c.at==at && c.at<prior.end && c.audible && c.visible);
                     CHECK(c.elapsed==at-prior.start && c.score>=0 && c.score<=1);
                     CHECK(c.endedWithinHorizon==(prior.end-at<=C::milliseconds(horizonMs)));
-                    CHECK(c.confirmed==(high && c.score>=endingThreshold &&
+                    CHECK(c.confirmed==(previousScore>=endingThreshold && c.score>=confirmationThreshold &&
+                                        c.score>=previousScore &&
                                         c.elapsed>=C::milliseconds(minimumSpeechMs)));
                     if (c.confirmed) CHECK(at==forecast.windows[5+2*i].start);
-                    high=c.score>=endingThreshold;
+                    previousScore=c.score;
                     at+=C::milliseconds(checkIntervalMs);
                 }
                 if (d.anticipated()) ++earlyStarts;
