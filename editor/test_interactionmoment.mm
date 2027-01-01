@@ -20,12 +20,16 @@ int main(int argc, const char **argv) {
                 return [[InteractionMoment alloc] initWithComparison:run index:turn-1 listener:listener];
             };
             auto report=select(4,0), blocked=select(4,0,178), relay=select(7,0), half=select(4,0,142);
-            auto request=[&](int ms) {
+            auto request=[&](int ms,ConversationMode policy=ConversationMode::rules) {
                 auto run=[[InteractionComparison alloc] initWithTrace:trace
-                    settings:InteractionSettings{142,0,true,true,{ms,250,500,0}}];
+                    settings:InteractionSettings{142,0,true,true,{ms,250,500,0},policy}];
                 return [[InteractionMoment alloc] initWithComparison:run index:4 listener:2];
             };
             auto overlap=request(600), lost=request(2200);
+            auto deferred=request(600,ConversationMode::learned);
+            CHECK([deferred.event[@"listeners"][@"Bea"][@"reception"] isEqual:@"heard"]);
+            CHECK(!deferred.stage.silent && deferred.stage.concurrent==-1);
+            CHECK(interactionScene(deferred.stage).find("Ivo_speaker")==std::string::npos);
             CHECK([overlap.event[@"listeners"][@"Bea"][@"reception"] isEqual:@"interrupted"]);
             CHECK(!overlap.stage.silent && overlap.stage.concurrent==1 && overlap.stageTick>=11*simulationHz);
             CHECK(lost.stage.silent && lost.stage.concurrent==1 && lost.stageTick==11*simulationHz);

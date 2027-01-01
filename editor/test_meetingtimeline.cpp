@@ -76,6 +76,15 @@ int main() {
         CHECK(scheduleMeeting(early,signals,6,defer).floor[0].waited==first);
         signals[4][1]={18,.020,false};
         CHECK(!scheduleMeeting({1980},signals,6,defer).floor[0].waited); // sound still in flight
+        signals[4][1].travelSeconds=1./simulationHz;
+        const auto justArrived=scheduleMeeting({1980},signals,6,defer);
+        bool arrived=false;
+        CHECK(justArrived.floor[0].waited && justArrived.floor[0].observation.elapsed==0);
+        for (auto &event:justArrived.events) {
+            if (event.turn==4 && event.kind==MeetingEvent::arrive && event.seat==1) arrived=true;
+            if (event.turn==5 && event.kind==MeetingEvent::floor) CHECK(arrived);
+        }
+        signals[4][1].travelSeconds=.020;
         signals[4][2].snrDb=-20; // Bea's level cannot influence Ivo's choice
         const auto delayed=scheduleMeeting(early,signals,6,defer);
         CHECK(delayed.floor[0].waited==first+3*C::perTick);

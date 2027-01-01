@@ -137,8 +137,15 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
         }
         timeline.events.push_back({finish,MeetingEvent::finish,i,speaker});
     }
-    std::sort(timeline.events.begin(),timeline.events.end(),[](const auto &a,const auto &b){
-        return std::tie(a.time,a.kind,a.turn,a.seat)<std::tie(b.time,b.kind,b.turn,b.seat);
+    // A sound already in flight may arrive exactly when an incoming
+    // speaker checks for a cue. A zero-lag onset follows its own begin.
+    auto order=[&](const MeetingEvent &e) {
+        int rank=2*e.kind;
+        if (e.kind==MeetingEvent::arrive && e.time>speech[e.turn].start) rank=2*MeetingEvent::floor-1;
+        return std::make_tuple(e.time,rank,e.turn,e.seat);
+    };
+    std::sort(timeline.events.begin(),timeline.events.end(),[&](const auto &a,const auto &b){
+        return order(a)<order(b);
     });
     return timeline;
 }

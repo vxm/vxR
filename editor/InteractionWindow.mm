@@ -110,7 +110,7 @@ struct Plan {
     NSString *_logPath;
     InteractionMoment *_moment;
     InteractionMap *_map;
-    NSPopUpButton *_logs,*_listener,*_noise;
+    NSPopUpButton *_logs,*_listener,*_noise,*_strategy;
     NSPopUpButton *_mara,*_bea,*_ivo,*_nico;
     NSSegmentedControl *_timeline,*_inspector,*_camera,*_policy;
     NSButton *_divider,*_preview,*_edit,*_trolley,*_copyLog;
@@ -199,9 +199,16 @@ struct Plan {
     _policy=segments(@[@"On request",@"Scheduled"],@selector(refresh:));
     _policy.toolTip=@"Bea relays a notice she holds on turn 7, either after hearing Mara ask or automatically.";
     add(_policy,18,558,227,32,bottom);
-    _trolley=[NSButton checkboxWithTitle:@"Trolley masks Nico for Mara" target:self action:@selector(refresh:)];
+    _trolley=[NSButton checkboxWithTitle:@"Trolley" target:self action:@selector(refresh:)];
+    _trolley.toolTip=@"Mask Nico’s first report at Mara’s seat with trolley noise.";
     _trolley.state=NSControlStateValueOn;
-    add(_trolley,265,561,290,26,bottom);
+    add(_trolley,261,561,92,26,bottom);
+    _strategy=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [_strategy addItemsWithTitles:@[@"Original rules",@"Learned yielding",@"Learned requests",
+                                    @"Both learned",@"Always respond"]];
+    _strategy.target=self; _strategy.action=@selector(strategyChanged:);
+    _strategy.toolTip=@"Compare turn taking and requests against the original rules at the same timing. Runs offline.";
+    add(_strategy,357,559,231,30,bottom);
     _camera=segments(@[@"Overview",@"Eye level"],@selector(refresh:));
     add(_camera,18,596,227,32,bottom);
     _edit=button(@"Edit Stage…",@selector(output:),263,595,135,bottom);
@@ -216,7 +223,7 @@ struct Plan {
             popup.lastItem.tag=ms;
         }
         popup.target=self; popup.action=@selector(timingChanged:);
-        popup.toolTip=early?@"Start speaking earlier and keep the same ending.":
+        popup.toolTip=early?@"Advance the planned start. Yielding moves the entire turn later.":
                            @"Wait after the previous voice finishes at this seat.";
         add(popup,x,638,182,30,bottom);
         return popup;
@@ -228,7 +235,8 @@ struct Plan {
     button(@"Try overlap",@selector(tryOverlap:),884,637,128,bottom).toolTip=
         @"Use a 142 cm divider, masked report, 600 ms response and 500 ms early interruption. Follow Bea on turn 5.";
     _status=label(@"",22,680,w-50,12,grey,bottom|NSViewWidthSizable);
-    _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing"],@selector(inspect:));
+    _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing",@"Agents"],@selector(inspect:));
+    _inspector.font=font(11);
     add(_inspector,right,101,w-right-21,30,side|top);
     auto scroll=[NSScrollView new];
     scroll.hasVerticalScroller=YES;
@@ -320,6 +328,10 @@ struct Plan {
     _inspector.selectedSegment=4;
     [self refresh:nil];
 }
+- (void)strategyChanged:(id)sender {
+    _inspector.selectedSegment=5;
+    [self refresh:nil];
+}
 - (void)resetTiming:(id)sender {
     [self setTiming:MeetingTiming{}];
     [self timingChanged:nil];
@@ -344,7 +356,8 @@ struct Plan {
     try {
         InteractionSettings settings{_divider.state==NSControlStateValueOn?_height.intValue:0,
             (int)_noise.indexOfSelectedItem,_policy.selectedSegment==0,_trolley.state==NSControlStateValueOn,
-            {(int)_mara.selectedTag,(int)_bea.selectedTag,(int)_ivo.selectedTag,(int)_nico.selectedTag}};
+            {(int)_mara.selectedTag,(int)_bea.selectedTag,(int)_ivo.selectedTag,(int)_nico.selectedTag},
+            static_cast<ConversationMode>(_strategy.indexOfSelectedItem)};
         if (_comparison.trace!=_trace || !(_comparison.settings==settings)) {
             auto next=[[InteractionComparison alloc] initWithTrace:_trace settings:settings];
             _logPath=[next saveLogIn:ns((root()/"images/editor/interactions/logs").string())];
@@ -405,7 +418,40 @@ struct Plan {
                          NSParagraphStyleAttributeName:style}]];
     };
     auto title=[&](NSString *s) { line(s,teal,12,true); };
-    if (_inspector.selectedSegment==4) {
+    if (_inspector.selectedSegment==5) {
+        NSDictionary *test=_comparison.report[@"branches"][@"both"];
+        NSDictionary *rules=_comparison.report[@"policyControl"];
+        auto ms=[](NSNumber *t) {return t.doubleValue/SimulationClock::perMs;};
+        title([NSString stringWithFormat:@"ORIGINAL RULES  →  %@",_strategy.titleOfSelectedItem.uppercaseString]);
+        for (NSString *name in _trace.names) {
+            NSString *a=rules[@"turns"][7][@"states"][name][@"recommendation"];
+            NSString *b=test[@"turns"][7][@"states"][name][@"recommendation"];
+            bool changed=![a isEqual:b];
+            line([NSString stringWithFormat:@"%@     %@  →  %@",name,a,b],changed?orange:white,14,changed);
+        }
+        line([NSString stringWithFormat:@"Matched room and timing    ·    %.1f ms added by yielding",ms(test[@"waited"])],grey,12);
+        NSDictionary *labels=@{@"ask":@"asks for a repeat",@"skip":@"passes on a repeat",@"noCue":@"misses all cues",
+            @"scheduled":@"leaves the relay to Bea",@"understood":@"understands directly",@"floorLost":@"loses the floor",
+            @"start":@"starts on time",@"yield":@"yields"};
+        for (NSDictionary *d in test[@"decisions"]) {
+            NSString *score=d[@"score"]==NSNull.null?@"":[NSString stringWithFormat:@"   %.3f",[d[@"score"] doubleValue]];
+            title([NSString stringWithFormat:@"T%@    %@ %@    ·    %@%@",d[@"turn"],d[@"seat"],labels[d[@"choice"]],d[@"controller"],score]);
+            NSString *cues=[d[@"audible"] boolValue]?([d[@"visible"] boolValue]?@"Voice and sight":@"Voice only"):
+                                                ([d[@"visible"] boolValue]?@"Sight only":@"No cue");
+            if ([d[@"kind"] isEqual:@"repeat"])
+                line([NSString stringWithFormat:@"%@    ·    %@ of %@ earlier lines understood",cues,d[@"priorHits"],d[@"priorCues"]],white,12);
+            else
+                line([NSString stringWithFormat:@"%@    ·    %.0f ms elapsed    ·    %.1f ms wait",cues,ms(d[@"elapsed"]),ms(d[@"waited"])],white,12);
+        }
+        title(@"DRILLING NOTICE    /    MARA");
+        for (NSDictionary *b in @[rules,test]) {
+            bool hasNotice=[b[@"turns"][7][@"states"][@"Mara"][@"sources"] containsObject:@"notice"];
+            line([NSString stringWithFormat:@"%@    ·    %@    ·    %@",b[@"policy"],
+                [b[@"requested"] boolValue]?([b[@"requestReceived"] boolValue]?@"request heard":@"request missed"):@"no request",
+                hasNotice?@"notice received":@"notice missing"],hasNotice?white:orange,12);
+        }
+        line(@"A network score above 0.5 favors acting. Final venue choices use the evidence rules. Archived ballots stay fixed.",grey,12);
+    } else if (_inspector.selectedSegment==4) {
         NSDictionary *both=_comparison.report[@"branches"][@"both"];
         NSDictionary *control=_comparison.report[@"timingControl"][@"both"];
         title(@"FINAL RULE CHOICES    /    DEFAULT  →  TEST");
@@ -485,7 +531,8 @@ struct Plan {
         NSString *report=[_comparison turnAt:3 branch:@"both"][@"action"];
         line([report isEqual:@"heardReport"]?@"4    Mara hears Nico directly.":
              [report isEqual:@"noticedMiss"]?@"4    Mara sees Nico speak and misses his words.":
-             @"4    Mara misses both the speech and the visual cue.");
+             [report isEqual:@"heardVoice"]?@"4    Mara detects Nico’s voice without catching his words.":
+             @"4    Mara misses the words and has no visual cue.");
         line(![branch[@"turns"][4][@"spoken"] boolValue]?@"5    Ivo starts before Mara can respond.":
              [branch[@"requested"] boolValue]?([branch[@"requestReceived"] boolValue]?
              @"5    Mara asks for a repeat. Bea hears her.":@"5    Mara asks, but Bea misses her request."):

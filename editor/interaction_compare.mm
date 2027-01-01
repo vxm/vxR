@@ -6,7 +6,7 @@
 #include <sstream>
 
 // Offline driver for the same four branches as Interaction Lab. No AppKit,
-// renderer or inference dependency. Each invocation creates a new log.
+// renderer or model service. Each invocation creates a new log.
 using namespace studio;
 
 static int integer(const std::string &s) {
@@ -17,14 +17,32 @@ static int integer(const std::string &s) {
     return value;
 }
 
-static void study(InteractionTrace *trace,InteractionSettings settings,std::filesystem::path out) {
-    out/="timing-"+str(NSUUID.UUID.UUIDString);
+constexpr ConversationMode modes[]={ConversationMode::rules,ConversationMode::yieldOnly,
+    ConversationMode::repeatOnly,ConversationMode::learned,ConversationMode::reactive};
+
+static ConversationMode parsePolicy(const std::string &name) {
+    for (auto mode:modes) if (name==str(conversationName(mode))) return mode;
+    throw std::invalid_argument("Expected rules, yield, repeat, learned or reactive.");
+}
+
+static void study(InteractionTrace *trace,InteractionSettings settings,std::filesystem::path out,bool policies) {
+    out/=(policies?"policies-":"timing-")+str(NSUUID.UUID.UUIDString);
     std::ostringstream summary;
+    if (policies) summary<<"policy,";
     summary<<"mara_ms,bea_ms,ivo_early_ms,nico_early_ms,branch,asked,request_heard,relayed,"
-             "request_overlap_ms,relay_overlap_ms,request_reception,relay_reception,Mara,Ivo,Bea,Nico,log\n";
+             "request_overlap_ms,relay_overlap_ms,request_reception,relay_reception,Mara,Ivo,Bea,Nico,";
+    if (policies) summary<<"notice_received,repeat_choice,ivo_wait_ms,nico_wait_ms,wait_ms,";
+    summary<<"log\n";
     constexpr MeetingTiming tests[]={{},{750},{1000},{1250},{2250},{250,1250},{250,250,500},
         {250,250,900},{250,250,0,1000},{600},{600,250,500},{250,600},{250,600,0,700}};
-    for (const auto &t:tests) @autoreleasepool {
+    struct Counts {
+        int asks=0, heard=0, notices=0, atrium=0;
+        SimulationClock::Time waited=0;
+    };
+    Counts totals[std::size(modes)]{};
+    for (const auto &t:tests) for (auto mode:modes) @autoreleasepool {
+        if (!policies && mode!=settings.policy) continue;
+        settings.policy=mode;
         settings.timing=t;
         auto run=[[InteractionComparison alloc] initWithTrace:trace settings:settings];
         auto file=[run saveLogIn:ns(out.string())];
@@ -32,32 +50,65 @@ static void study(InteractionTrace *trace,InteractionSettings settings,std::file
             NSDictionary *leg=run.report[@"branches"][branch];
             NSDictionary *ask=leg[@"turns"][4][@"listeners"][@"Bea"];
             NSDictionary *reply=leg[@"turns"][6][@"listeners"][@"Mara"];
+            if (policies) summary<<str(conversationName(mode))<<',';
             summary<<t.maraMs<<','<<t.beaMs<<','<<t.ivoEarlyMs<<','<<t.nicoEarlyMs<<','<<str(branch)
-                   <<','<<[leg[@"requested"] boolValue]<<','<<[leg[@"requestReceived"] boolValue]
-                   <<','<<[leg[@"relayed"] boolValue]<<std::fixed<<std::setprecision(4)
+                   <<','<<int([leg[@"requested"] boolValue])<<','<<int([leg[@"requestReceived"] boolValue])
+                   <<','<<int([leg[@"relayed"] boolValue])<<std::fixed<<std::setprecision(4)
                    <<','<<[ask[@"overlap"] doubleValue]/SimulationClock::perMs
                    <<','<<[reply[@"overlap"] doubleValue]/SimulationClock::perMs
                    <<','<<([leg[@"requested"] boolValue]?str(ask[@"reception"]):"notSent")
                    <<','<<([leg[@"relayed"] boolValue]?str(reply[@"reception"]):"notSent");
             for (NSString *name in trace.names) summary<<','<<str(leg[@"turns"][7][@"states"][name][@"recommendation"]);
+            if (policies) {
+                NSDictionary *byTurn[8]={};
+                for (NSDictionary *d in leg[@"decisions"]) byTurn[[d[@"turn"] intValue]-1]=d;
+                NSDictionary *mara=leg[@"turns"][7][@"states"][@"Mara"];
+                bool notice=[mara[@"sources"] containsObject:@"notice"];
+                summary<<','<<notice<<','<<str(byTurn[4][@"choice"]);
+                for (int i:{5,7}) summary<<','<<[byTurn[i][@"waited"] doubleValue]/SimulationClock::perMs;
+                summary<<','<<[leg[@"waited"] doubleValue]/SimulationClock::perMs;
+                if ([branch isEqual:@"both"]) {
+                    auto &c=totals[static_cast<int>(mode)];
+                    c.asks+=[leg[@"requested"] boolValue];
+                    c.heard+=[leg[@"requestReceived"] boolValue];
+                    c.notices+=notice;
+                    c.atrium+=[mara[@"recommendation"] isEqual:@"Atrium"];
+                    c.waited+=[leg[@"waited"] longLongValue];
+                }
+            }
             summary<<','<<str(file.lastPathComponent)<<'\n';
         }
     }
-    writeFile(out/"timing.csv",summary.str());
-    std::cout<<"Saved matched timing study in "<<(out/"timing.csv").string()<<'\n';
+    auto csv=out/(policies?"policies.csv":"timing.csv");
+    writeFile(csv,summary.str());
+    if (policies) {
+        std::ostringstream table;
+        table<<"policy,branch,trials,asks,asks_heard,Mara_has_notice,Mara_Atrium,total_wait_ms\n";
+        for (auto mode:modes) {
+            const auto &c=totals[static_cast<int>(mode)];
+            table<<str(conversationName(mode))<<",both,"<<std::size(tests)<<','<<c.asks<<','<<c.heard
+                 <<','<<c.notices<<','<<c.atrium<<','<<std::fixed<<std::setprecision(4)
+                 <<double(c.waited)/SimulationClock::perMs<<'\n';
+        }
+        writeFile(out/"policy-summary.csv",table.str());
+        std::cout<<table.str();
+    }
+    std::cout<<"Saved matched "<<(policies?"policy":"timing")<<" study in "<<csv.string()<<'\n';
 }
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
         try {
             InteractionSettings s;
-            bool sweep=false, custom=false;
+            bool sweep=false, custom=false, policies=false, selected=false;
             auto out=root()/"images/editor/interactions/logs";
             std::filesystem::path path;
             for (int i=1;i<argc;++i) {
                 std::string flag=argv[i];
                 if (flag=="--scheduled") s.onRequest=false;
                 else if (flag=="--timing-study") sweep=true;
+                else if (flag=="--policy-study") policies=true;
+                else if (flag=="--policy" && i+1<argc) { s.policy=parsePolicy(argv[++i]); selected=true; }
                 else if (flag=="--mara-ms" && i+1<argc) { s.timing.maraMs=integer(argv[++i]); custom=true; }
                 else if (flag=="--bea-ms" && i+1<argc) { s.timing.beaMs=integer(argv[++i]); custom=true; }
                 else if (flag=="--ivo-early-ms" && i+1<argc) { s.timing.ivoEarlyMs=integer(argv[++i]); custom=true; }
@@ -70,7 +121,8 @@ int main(int argc,const char **argv) {
                 else {
                     std::cerr<<"Usage: interaction_compare [beliefs.jsonl] [--divider-cm 0|90..178] "
                         "[--noise-db 0..24] [--scheduled] [--no-trolley] [--out directory]\n"
-                        "  [--timing-study] or [--mara-ms 0..3000] [--bea-ms 0..3000] "
+                        "  [--policy rules|yield|repeat|learned|reactive] [--timing-study] or --policy-study\n"
+                        "  Custom timing: [--mara-ms 0..3000] [--bea-ms 0..3000] "
                         "[--ivo-early-ms 0..1000] [--nico-early-ms 0..1000]\n";
                     return flag=="--help"?0:2;
                 }
@@ -79,8 +131,9 @@ int main(int argc,const char **argv) {
             NSError *error=nil;
             auto trace=[InteractionTrace read:ns(std::filesystem::absolute(path).string()) error:&error];
             if (!trace) throw std::runtime_error(str(error.localizedDescription));
-            if (sweep && custom) throw std::invalid_argument("Use either the timing study or custom timings.");
-            if (sweep) { study(trace,s,out); return 0; }
+            if (policies && (sweep || selected)) throw std::invalid_argument("--policy-study already sweeps all policies and timings.");
+            if ((sweep || policies) && custom) throw std::invalid_argument("Use either a study or custom timings.");
+            if (sweep || policies) { study(trace,s,out,policies); return 0; }
             auto run=[[InteractionComparison alloc] initWithTrace:trace settings:s];
             auto log=[run saveLogIn:ns(out.string())];
             std::cout<<s.dividerCm<<" cm, extra noise "<<s.noiseDb<<" dB, "
@@ -89,10 +142,21 @@ int main(int argc,const char **argv) {
             for (NSString *branch in @[@"open",@"soundOnly",@"sightOnly",@"both"]) {
                 NSDictionary *summary=run.report[@"branches"][branch];
                 NSDictionary *last=[run turnAt:trace.turns.count-1 branch:branch];
-                std::cout<<str(branch)<<"\t"<<[summary[@"requested"] boolValue]<<"\t"
-                         <<[summary[@"relayed"] boolValue];
+                std::cout<<str(branch)<<"\t"<<int([summary[@"requested"] boolValue])<<"\t"
+                         <<int([summary[@"relayed"] boolValue]);
                 for (NSString *name in trace.names)
                     std::cout<<"\t"<<str(name)<<"="<<str(last[@"states"][name][@"recommendation"]);
+                std::cout<<'\n';
+            }
+            NSDictionary *both=run.report[@"branches"][@"both"];
+            std::cout<<"Mara with both senses, rules "
+                     <<str(run.report[@"policyControl"][@"turns"][7][@"states"][@"Mara"][@"recommendation"])
+                     <<", "<<str(conversationName(s.policy))<<" "
+                     <<str(both[@"turns"][7][@"states"][@"Mara"][@"recommendation"])<<'\n';
+            for (NSDictionary *d in both[@"decisions"]) {
+                std::cout<<str(d[@"seat"])<<" ("<<str(d[@"controller"])<<") "<<str(d[@"choice"]);
+                if ([d[@"waited"] longLongValue]) std::cout<<" "<<[d[@"waited"] doubleValue]/SimulationClock::perMs<<" ms";
+                if (d[@"score"]!=NSNull.null) std::cout<<" score "<<[d[@"score"] doubleValue];
                 std::cout<<'\n';
             }
             std::cout<<"Log "<<str(log)<<'\n';

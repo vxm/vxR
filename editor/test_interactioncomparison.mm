@@ -97,13 +97,68 @@ static void checkRecording(NSString *path) {
     CHECK([choice(commit+1) isEqual:@"Atrium"] && [choice(0) isEqual:@"Garden"]);
     CHECK([[together sampleAtTick:11*simulationHz branch:@"both"][@"speakers"] count]==2);
     CHECK([[late sampleAtTick:11*simulationHz branch:@"both"][@"speakers"] count]==0);
-    for (InteractionComparison *run in @[normal,together,late,interrupt,timed({3000,3000,1000,1000})]) {
+    // Four matched interventions and a simple always-respond benchmark.
+    // The high divider hides Nico. Without the trolley his voice is
+    // detectable, but Mara cannot learn the notice without a relay.
+    using Mode=ConversationMode;
+    auto trial=[&](Mode policy,MeetingTiming t={},int cm=178,bool trolley=false,int noise=0,bool ask=true) {
+        InteractionSettings s{cm,noise,ask,trolley,t,policy};
+        return [[InteractionComparison alloc] initWithTrace:trace settings:s];
+    };
+    auto leg=[](InteractionComparison *c) -> NSDictionary * { return c.report[@"branches"][@"both"]; };
+    MeetingTiming collision{600,250,500,1000};
+    auto learned=trial(Mode::learned,collision);
+    auto repeat=trial(Mode::repeatOnly,collision);
+    auto yield=trial(Mode::yieldOnly,collision);
+    CHECK([learned.report[@"policyControl"] isEqual:leg(trial(Mode::rules,collision))]);
+    CHECK([learned.report[@"timingControl"][@"both"] isEqual:leg(trial(Mode::learned))]);
+    CHECK(![leg(yield)[@"requested"] boolValue]);
+    CHECK([leg(repeat)[@"requested"] boolValue] && ![leg(repeat)[@"requestReceived"] boolValue]);
+    CHECK([leg(repeat)[@"waited"] longLongValue]==0);
+    CHECK([final(yield,@"both",@"Mara") isEqual:@"Garden"]);
+    CHECK([final(repeat,@"both",@"Mara") isEqual:@"Garden"]);
+    CHECK([final(learned,@"both",@"Mara") isEqual:@"Atrium"]);
+    CHECK([leg(learned)[@"turns"][3][@"action"] isEqual:@"heardVoice"]);
+    NSArray *decisions=leg(learned)[@"decisions"];
+    CHECK([decisions count]==3 && [decisions[0][@"choice"] isEqual:@"ask"]);
+    CHECK([decisions[0][@"audible"] boolValue] && ![decisions[0][@"visible"] boolValue]);
+    CHECK([decisions[0][@"recentSuccess"] doubleValue]==.75);
+    CHECK([decisions[1][@"waited"] longLongValue]==SimulationClock::milliseconds(325));
+    CHECK([decisions[2][@"waited"] longLongValue]==SimulationClock::milliseconds(475));
+    CHECK([leg(learned)[@"waited"] longLongValue]==SimulationClock::milliseconds(800));
+    CHECK([[learned sampleAtTick:11*simulationHz branch:@"both"][@"speakers"] count]==1);
+    int delivered=SimulationClock::tick([leg(learned)[@"turns"][6][@"listeners"][@"Mara"][@"perception"] longLongValue]);
+    for (int dt:{0,-1,1})
+        CHECK((bool)[[learned sampleAtTick:delivered+dt branch:@"both"][@"states"][@"Mara"][@"sources"]
+                      containsObject:@"notice"]==(dt>=0));
+    CHECK([learned.report isEqual:trial(Mode::learned,collision).report]);
+    CHECK([final(trial(Mode::repeatOnly),@"both",@"Mara") isEqual:@"Atrium"]);
+    CHECK([final(trial(Mode::yieldOnly,{250,250,0,1000},142,true),@"both",@"Mara") isEqual:@"Atrium"]);
+    CHECK([leg(trial(Mode::learned,{},178,true))[@"decisions"][0][@"choice"] isEqual:@"noCue"]);
+    CHECK([leg(trial(Mode::learned,{},142))[@"decisions"][0][@"choice"] isEqual:@"understood"]);
+    CHECK([leg(trial(Mode::learned,{},178,false,0,false))[@"decisions"][0][@"choice"] isEqual:@"scheduled"]);
+    CHECK(![leg(trial(Mode::learned,{2250}))[@"requested"] boolValue]);
+    // Distinguish learning from unconditional deference and requests.
+    auto brief=trial(Mode::learned,{850},142,true);
+    CHECK([leg(brief)[@"waited"] longLongValue]==0);
+    CHECK([leg(trial(Mode::reactive,{850},142,true))[@"waited"] longLongValue]>0);
+    CHECK([final(brief,@"both",@"Mara") isEqual:@"Atrium"]);
+    auto noisy=trial(Mode::learned,{},142,true,13);
+    CHECK([leg(noisy)[@"decisions"][0][@"choice"] isEqual:@"skip"]);
+    CHECK([leg(trial(Mode::reactive,{},142,true,13))[@"requested"] boolValue]);
+    CHECK(![leg(noisy)[@"relayed"] boolValue]);
+    for (InteractionComparison *run in @[normal,together,late,interrupt,learned,brief,
+                                         trial(Mode::learned,{3000,3000,1000,1000}),timed({3000,3000,1000,1000})]) {
         long long last=-1;
         NSDictionary *leg=run.report[@"branches"][@"both"];
         for (NSDictionary *e in leg[@"events"]) {
             long long at=[e[@"timeUnits"] longLongValue];
             CHECK(at>=last && SimulationClock::tick(at)==[e[@"tick"] intValue]);
             last=at;
+            if (e[@"decisionIndex"]) {
+                NSDictionary *d=leg[@"decisions"][[e[@"decisionIndex"] intValue]];
+                CHECK([d[@"timeUnits"] longLongValue]==at && [d[@"seat"] isEqual:e[@"seat"]]);
+            }
             if ([e[@"event"] isEqual:@"perception"]) {
                 NSDictionary *t=leg[@"turns"][[e[@"turn"] intValue]-1];
                 NSDictionary *p=t[@"listeners"][e[@"seat"]];

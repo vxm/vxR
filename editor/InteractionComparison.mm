@@ -2,11 +2,22 @@
 #import "StudioIO.h"
 #include "InteractionSight.h"
 #include "InteractionSound.h"
+#include "ConversationPolicy.h"
 #include <array>
 #include <cmath>
 
 using namespace studio;
 namespace fs=std::filesystem;
+NSString *studio::conversationName(ConversationMode mode) {
+    switch (mode) {
+    case ConversationMode::rules: return @"rules";
+    case ConversationMode::yieldOnly: return @"yield";
+    case ConversationMode::repeatOnly: return @"repeat";
+    case ConversationMode::learned: return @"learned";
+    case ConversationMode::reactive: return @"reactive";
+    }
+    throw std::invalid_argument("Unknown conversation policy.");
+}
 namespace {
 
 // See editor/meeting/beliefs.py. Combine independent origins once in log
@@ -63,9 +74,18 @@ Paths measure(InteractionStage stage) {
 using Clock=SimulationClock;
 constexpr double trolleyDb=59.-37.; // Noise floors in meeting.py, reception().
 
+FloorChoice learnedFloor(const FloorObservation &x) {
+    const auto d=conversation::yieldFloor(x.audible,x.visible,Clock::seconds(x.elapsed),Clock::seconds(x.expected));
+    return {d.act,d.score};
+}
+FloorChoice reactiveFloor(const FloorObservation &x) { return {x.audible || x.visible,0}; }
+
 NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,const Paths &paths,
                        bool applySound,bool applySight) {
-    auto turns=[NSMutableArray array], history=[NSMutableArray array];
+    auto turns=[NSMutableArray array], history=[NSMutableArray array], choices=[NSMutableArray array];
+    const bool learnYield=settings.policy==ConversationMode::learned || settings.policy==ConversationMode::yieldOnly;
+    const bool learnRepeat=settings.policy==ConversationMode::learned || settings.policy==ConversationMode::repeatOnly;
+    const bool reactive=settings.policy==ConversationMode::reactive;
     auto states=[NSMutableDictionary dictionary];
     for (NSString *name in trace.names)
         states[name]=beliefs(trace.start,trace.start[@"states"][name][@"sources"]);
@@ -81,11 +101,14 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
             const auto &sound=paths[i%4][j].sound;
             const bool unmask=i==report && [name isEqual:chair] && !settings.trolley;
             double open=[row[@"levels"][name] doubleValue]-settings.noiseDb+(unmask?trolleyDb:0.);
+            const auto &path=paths[i%4][j];
             signals[i][j]={open-(applySound?sound.lossDb:0.),
-                           (sound.distance+(applySound?sound.detour:0.))/soundSpeed};
+                           (sound.distance+(applySound?sound.detour:0.))/soundSpeed,
+                           !applySight || path.visible*2>=path.samples};
         }
     }
-    const auto timeline=scheduleMeeting(settings.timing,signals,threshold);
+    const auto timeline=scheduleMeeting(settings.timing,signals,threshold,
+        learnYield?learnedFloor:reactive?reactiveFloor:nullptr);
     // These buffers hold speech in flight. A participant only changes
     // state on their own perception event, never at the time of emission.
     struct Pending {
@@ -95,6 +118,8 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
     };
     Pending pending[8];
     bool noticedMiss=false, requested=false, received=false, relayed=false;
+    bool detected=false, visibleCue=false, understood=false;
+    int priorHits=0,priorCues=0;
     for (const auto &e:timeline.events) {
         const int i=e.turn;
         auto &turn=pending[i];
@@ -103,17 +128,42 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
         NSString *speaker=row[@"speaker"], *name=trace.names[e.seat];
         NSString *kind=nil;
         switch (e.kind) {
+        case MeetingEvent::floor: {
+            kind=@"floorChoice";
+            const auto &d=timeline.floor[i==5?0:1];
+            const auto &x=d.observation;
+            [choices addObject:@{@"kind":@"floor",@"seat":speaker,@"turn":@(i+1),@"timeUnits":@(e.time),
+                @"controller":learnYield?@"network":reactive?@"reactive":@"rules",
+                @"audible":@(x.audible),@"visible":@(x.visible),@"elapsed":@(x.elapsed),
+                @"expected":@(x.expected),@"waited":@(d.waited),
+                @"score":learnYield && (x.audible || x.visible)?@(d.choice.score):NSNull.null,
+                @"choice":d.choice.wait?@"yield":@"start"}];
+            break;
+        }
         case MeetingEvent::begin: {
             kind=w.spoken()?@"speechStart":@"floorLost";
+            if (i==request) {
+                // The chair knows only the cues observed on the previous
+                // turn and how often earlier lines were understood.
+                const double recent=double(priorHits+1)/(priorCues+2);
+                const bool canAsk=w.spoken() && settings.onRequest && !understood && (visibleCue || detected);
+                conversation::Decision d;
+                if (canAsk && learnRepeat) d=conversation::askRepeat(detected,visibleCue,understood,recent);
+                requested=canAsk && (learnRepeat?d.act:reactive || noticedMiss);
+                [choices addObject:@{@"kind":@"repeat",@"seat":speaker,@"turn":@(i+1),@"timeUnits":@(e.time),
+                    @"controller":learnRepeat?@"network":reactive?@"reactive":@"rules",
+                    @"audible":@(detected),@"visible":@(visibleCue),@"understood":@(understood),
+                    @"recentSuccess":@(recent),@"priorHits":@(priorHits),@"priorCues":@(priorCues),
+                    @"score":canAsk && learnRepeat?@(d.score):NSNull.null,
+                    @"choice":requested?@"ask":!w.spoken()?@"floorLost":!settings.onRequest?@"scheduled":
+                        understood?@"understood":!canAsk?@"noCue":@"skip"}];
+            }
             if (!w.spoken()) {
                 turn.action=@"floorLost";
                 break;
             }
             turn.cards=row[@"cards"];
-            if (i==request) {
-                requested=settings.onRequest && noticedMiss;
-                turn.action=requested?@"askToRepeat":@"noRequest";
-            }
+            if (i==request) turn.action=requested?@"askToRepeat":@"noRequest";
             if (i==response) {
                 bool hasSource=[states[helper][@"sources"] containsObject:relay[@"source"]];
                 relayed=hasSource && (!settings.onRequest || received);
@@ -132,9 +182,17 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
             const auto &path=paths[i%4][e.seat];
             const int visible=applySight?path.visible:path.samples;
             const bool seen=visible*2>=path.samples;
+            const bool audible=signals[i][e.seat].snrDb>=voiceDetectionDb;
+            if (i<report && [name isEqual:chair] && (seen || audible)) {
+                ++priorCues;
+                if (r.heard) ++priorHits;
+            }
             if (i==report && [name isEqual:chair]) {
-                noticedMiss=!r.heard && seen;
-                turn.action=r.heard?@"heardReport":seen?@"noticedMiss":@"unnoticed";
+                visibleCue=seen;
+                detected=audible;
+                understood=r.heard;
+                noticedMiss=!r.heard && (seen || ((learnRepeat || reactive) && detected));
+                turn.action=r.heard?@"heardReport":!noticedMiss?@"unnoticed":seen?@"noticedMiss":@"heardVoice";
             }
             if (i==request && [name isEqual:helper]) received=requested && r.heard;
             NSString *status=@"none";
@@ -189,9 +247,13 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
             entry[@"evidence"]=turn.listeners[name];
             entry[@"choice"]=states[name][@"recommendation"];
         }
+        if (e.kind==MeetingEvent::floor || (e.kind==MeetingEvent::begin && i==request))
+            entry[@"decisionIndex"]=@(choices.count-1);
         [history addObject:[entry copy]];
     }
     return @{@"applySound":@(applySound),@"applySight":@(applySight),@"turns":[turns copy],
+             @"policy":conversationName(settings.policy),@"decisions":[choices copy],
+             @"waited":@(timeline.floor[0].waited+timeline.floor[1].waited),
              @"events":[history copy],@"noticedMiss":@(noticedMiss),@"requested":@(requested),
              @"requestReceived":@(received),@"relayed":@(relayed)};
 }
@@ -224,18 +286,23 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
     InteractionSettings control=s;
     control.timing={};
     NSDictionary *baseline=control==s?branches[@"both"]:simulate(trace,control,paths,true,true);
+    InteractionSettings rules=s;
+    rules.policy=ConversationMode::rules;
+    NSDictionary *policyBaseline=rules==s?branches[@"both"]:simulate(trace,rules,paths,true,true);
     auto schedule=[NSMutableArray array];
     for (NSDictionary *row in trace.turns)
         [schedule addObject:@{@"turn":row[@"turn"],@"speaker":row[@"speaker"],@"levels":row[@"levels"],
                               @"scheduledCards":row[@"cards"]}];
-    _report=@{@"format":@"vxRStudio.InteractionComparison.2",@"recording":trace.path,
+    _report=@{@"format":@"vxRStudio.InteractionComparison.3",@"recording":trace.path,
               @"clock":@{@"hz":@(simulationHz),@"unitsPerSecond":@(Clock::perSecond),
                   @"syntheticTiming":@YES,@"minimumClearFraction":@0.8},
               @"initial":trace.start,@"schedule":[schedule copy],@"branches":branches,
+              @"policyControl":policyBaseline,
               @"timingControl":@{@"maraMs":@(control.timing.maraMs),@"beaMs":@(control.timing.beaMs),
                   @"ivoEarlyMs":@(control.timing.ivoEarlyMs),@"nicoEarlyMs":@(control.timing.nicoEarlyMs),
                   @"both":baseline},
               @"settings":@{@"dividerCm":@(s.dividerCm),@"noiseDb":@(s.noiseDb),
+                  @"policy":conversationName(s.policy),@"voiceDetectionDb":@(voiceDetectionDb),
                   @"maraMs":@(s.timing.maraMs),@"beaMs":@(s.timing.beaMs),
                   @"ivoEarlyMs":@(s.timing.ivoEarlyMs),@"nicoEarlyMs":@(s.timing.nicoEarlyMs),
                   @"onRequest":@(s.onRequest),@"trolley":@(s.trolley),@"trolleyDb":@(trolleyDb),
