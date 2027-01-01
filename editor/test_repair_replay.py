@@ -87,6 +87,26 @@ def check_replay(executable, out):
         assert controls[0] == controls[1] == controls[2]
 
 
+def check_memory(executable, out):
+    runner = Path(__file__).with_name("replay_memory.py")
+    subprocess.run([sys.executable, "-B", runner, "--exe", executable, "--out", out], check=True)
+    with (out / "confidence.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == (4 + 3 * 12) * 6
+    assert all(r["actor"] != r["observer"] for r in rows)
+    assert all(r["choice"] == "uncertain" for r in rows if r["series"] == "consecutive")
+    # Same 150 ms stop on two different occasions. History changes the
+    # conclusion, then a 100 ms stop supports the reversal.
+    nico = {int(r["meeting"]): r for r in rows if r["series"] == "changing"
+            and r["observer"] == "Mara" and r["actor"] == "Nico"}
+    assert nico[4]["overlap_ms"] == nico[9]["overlap_ms"] == "150.0"
+    assert nico[4]["single"] == nico[9]["single"] == "uncertain"
+    assert [nico[i]["choice"] for i in (4, 6, 9, 10)] == ["protect", "press", "uncertain", "protect"]
+    assert float(nico[10]["posterior_protect"]) > .99
+    assert not any(label in (out / "changing.json").read_text() for label in ('"intentions"', '"goal"', '"assigned"'))
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         check_replay(sys.argv[1], Path(folder) / "trial")
+        check_memory(sys.argv[1], Path(folder) / "memory")

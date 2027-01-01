@@ -1,5 +1,6 @@
 #import "InteractionWindow.h"
 #import "InteractionMoment.h"
+#import "InteractionSeries.h"
 #import "StudioIO.h"
 #include "IntentPolicy.h"
 #import <QuartzCore/QuartzCore.h>
@@ -117,6 +118,7 @@ struct Plan {
 @implementation InteractionWindow {
     InteractionTrace *_trace;
     InteractionComparison *_comparison;
+    InteractionSeries *_series;
     NSString *_logPath;
     InteractionMoment *_moment;
     InteractionMap *_map;
@@ -278,7 +280,17 @@ struct Plan {
         auto item=[replay.menu addItemWithTitle:name action:@selector(replayMiss:) keyEquivalent:@""];
         item.target=self; item.tag=miss.speech.seed;
     }
-    replay.toolTip=@"Open the observer estimates for a missed notice with both goals set to Neutral. Change a goal to try another replay.";
+    [replay.menu addItem:NSMenuItem.separatorItem];
+    auto command=[&](NSString *name,SEL action) {
+        auto item=[replay.menu addItemWithTitle:name action:action keyEquivalent:@""];
+        item.target=self;
+    };
+    command(@"Remember this meeting",@selector(rememberMeeting:));
+    command(@"Try next speech seed",@selector(nextSeed:));
+    command(@"Open memory…",@selector(openMemory:));
+    command(@"Copy memory path",@selector(copyMemory:));
+    command(@"Start fresh memory",@selector(startMemory:));
+    replay.toolTip=@"Replay a missed notice or manage a series. Only Remember this meeting updates beliefs. Each speech seed counts once.";
     add(replay,756,663,256,30,bottom);
     _status=label(@"",22,696,w-44,12,grey,bottom|NSViewWidthSizable);
     _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing",@"Agents",@"Intent"],@selector(inspect:));
@@ -328,6 +340,7 @@ struct Plan {
         return;
     }
     _trace=next;
+    _series=nil;
     auto i=[_logs indexOfItemWithRepresentedObject:path];
     if (i<0) {
         auto item=[[NSMenuItem alloc] initWithTitle:next.title action:nil keyEquivalent:@""];
@@ -359,6 +372,66 @@ struct Plan {
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
         if (result==NSModalResponseOK) [self loadLog:panel.URL.path];
     }];
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action==@selector(rememberMeeting:) || item.action==@selector(nextSeed:))
+        return _moment && _comparison.settings.policy==ConversationMode::repair;
+    if (item.action==@selector(copyMemory:) || item.action==@selector(startMemory:))
+        return _series.meetings.count>0;
+    if (item.action==@selector(openMemory:) || item.action==@selector(replayMiss:)) return _trace!=nil;
+    return YES;
+}
+- (void)showMemory:(NSString *)message {
+    _inspector.selectedSegment=6;
+    if (_timeline.selectedSegment<4) _timeline.selectedSegment=5;
+    [self refresh:nil];
+    if (!_moment) return;
+    _status.stringValue=message;
+    _status.toolTip=_series.path;
+}
+- (void)rememberMeeting:(id)sender {
+    if (!_moment || _comparison.settings.policy!=ConversationMode::repair) return;
+    try {
+        auto series=_series;
+        if (!series) {
+            auto folder=root()/"images/editor/interactions/memory";
+            auto path=folder/("series-"+str(NSUUID.UUID.UUIDString)+".json");
+            series=[[InteractionSeries alloc] initWithTrace:_trace path:ns(path.string())];
+        }
+        [series remember:_comparison log:_logPath];
+        _series=series;
+        [self showMemory:[NSString stringWithFormat:@"Remembered seed %d. Choose another replay or try the next speech seed.",_speechSeed]];
+    } catch (const std::exception &e) { _status.stringValue=ns(e.what()); }
+}
+- (void)nextSeed:(id)sender {
+    if (!_moment || _comparison.settings.policy!=ConversationMode::repair) return;
+    auto used=[NSSet setWithArray:[_series.meetings valueForKey:@"seed"] ?: @[]];
+    do { _speechSeed=_speechSeed==1000000000?0:_speechSeed+1; } while ([used containsObject:@(_speechSeed)]);
+    [self showMemory:[NSString stringWithFormat:@"Previewing seed %d. Choose Remember this meeting to save it.",_speechSeed]];
+}
+- (void)openMemory:(id)sender {
+    if (!_trace) return;
+    auto panel=[NSOpenPanel openPanel];
+    panel.allowedFileTypes=@[@"json"];
+    panel.directoryURL=[NSURL fileURLWithPath:ns((root()/"images/editor/interactions/memory").string())];
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
+        if (result!=NSModalResponseOK) return;
+        try {
+            self->_series=[[InteractionSeries alloc] initWithTrace:self->_trace path:panel.URL.path];
+            [self showMemory:@"Opened saved beliefs. Choose a replay and remember a new speech seed to continue."];
+        } catch (const std::exception &e) { self->_status.stringValue=ns(e.what()); }
+    }];
+}
+- (void)copyMemory:(id)sender {
+    if (!_series.meetings.count) return;
+    auto board=NSPasteboard.generalPasteboard;
+    [board clearContents];
+    [board setString:_series.path forType:NSPasteboardTypeString];
+    _status.stringValue=@"Copied the path to the saved meeting series.";
+}
+- (void)startMemory:(id)sender {
+    _series=nil;
+    [self showMemory:@"The previous series stays on disk. Remember this meeting to start a new series."];
 }
 - (void)selectSeat:(NSUInteger)index { _preferred=index; [self refresh:nil]; }
 - (void)heightChanged:(id)sender {
@@ -501,17 +574,52 @@ struct Plan {
         // Post-exchange estimates only. The experimenter's goal settings
         // and private repair checks belong to the separate Agents panel.
         NSDictionary *branch=_comparison.report[@"branches"][@"both"];
+        int turn=m.index<6?6:8;
+        NSString *actor=branch[@"turns"][turn-1][@"speaker"];
+        NSDictionary *labels=@{@"neutral":@"Neutral",@"protect":@"Protect turn",@"press":@"Press ahead"};
+        // Completed meetings are an analyst view, separate from the
+        // current preview. No history enters the selected tick or export.
+        NSArray *meetings=_series.meetings;
+        if (meetings.count && m.index>=4) {
+            NSDictionary *last=meetings.lastObject;
+            title([NSString stringWithFormat:@"SAVED MEMORY    /    %lu COMPLETED    ·    %@",meetings.count,actor.uppercaseString]);
+            line([NSString stringWithFormat:@"Last seed %@    ·    Neutral / Protect / Press",last[@"seed"]],grey,12);
+            for (NSDictionary *estimate in last[@"estimates"]) {
+                if (![estimate[@"actor"] isEqual:actor]) continue;
+                NSString *seat=estimate[@"seat"];
+                bool selected=[seat isEqual:m.name];
+                NSDictionary *p=estimate[@"posterior"];
+                NSString *source=![estimate[@"updated"] boolValue]?@"Prior only":
+                    [estimate[@"behavior"] isEqual:@"continued"]?@"Still talking":@"Observed stop";
+                line([NSString stringWithFormat:@"%@    %.1f%% / %.1f%% / %.1f%%    ·    %@",seat,
+                    100*[p[@"neutral"] doubleValue],100*[p[@"protect"] doubleValue],100*[p[@"press"] doubleValue],
+                    source],
+                    selected?teal:white,12,selected);
+            }
+            if (meetings.count>1 && ![actor isEqual:m.name]) {
+                auto trail=[NSMutableArray array];
+                for (NSUInteger i=meetings.count-std::min<NSUInteger>(4,meetings.count);i<meetings.count;++i) {
+                    for (NSDictionary *e in meetings[i][@"estimates"]) {
+                        if (![e[@"actor"] isEqual:actor] || ![e[@"seat"] isEqual:m.name]) continue;
+                        [trail addObject:[NSString stringWithFormat:@"%@ %.1f%%%@",
+                            labels[e[@"choice"]] ?: @"Uncertain",
+                            100*[e[@"confidence"] doubleValue], [e[@"updated"] boolValue]?@"":@" (prior)"]];
+                    }
+                }
+                line([NSString stringWithFormat:@"%@’s recent estimates    %@",m.name,[trail componentsJoinedByString:@" → "]],teal,12);
+            }
+            line(@"A strong belief can carry over from earlier meetings. Still talking gives only a lower bound on the overlap.",grey,12);
+        }
         if (_comparison.settings.policy!=ConversationMode::repair || m.index<4) {
             title(@"OBSERVER ESTIMATES");
             line(@"Choose Replay missed notice… to inspect one of the four exchanges.");
             line(@"For a custom test, select Give floor back. Turns 5–6 show estimates about Ivo. Turns 7–8 show estimates about Nico.",grey,12);
         } else {
-            int turn=m.index<6?6:8;
-            NSString *actor=branch[@"turns"][turn-1][@"speaker"];
             NSString *prior=branch[@"turns"][turn-2][@"speaker"];
-            title([NSString stringWithFormat:@"T%d–%d    /    AFTER THE EXCHANGE",turn-1,turn]);
+            title([NSString stringWithFormat:@"AFTER T%d–%d    /    SINGLE MEETING    ·    SEED %d",turn-1,turn,_speechSeed]);
             line([NSString stringWithFormat:@"How did %@ handle %@’s turn?",actor,prior],white,16,true);
-            NSDictionary *labels=@{@"neutral":@"Neutral",@"protect":@"Protect turn",@"press":@"Press ahead"};
+            if (!meetings.count)
+                line(@"Use Replay missed notice… → Remember this meeting to follow beliefs across meetings.",grey,12);
             NSDictionary *cues=@{@"sight":@"seen",@"voice":@"heard",@"self":@"own voice",@"none":@"no cue"};
             for (NSDictionary *d in branch[@"inferences"]) {
                 if ([d[@"turn"] intValue]!=turn) continue;

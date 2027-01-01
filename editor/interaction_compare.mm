@@ -1,4 +1,5 @@
 #import "InteractionComparison.h"
+#import "InteractionSeries.h"
 #import "LengthStudy.h"
 #import "StudioIO.h"
 #include <algorithm>
@@ -113,7 +114,7 @@ int main(int argc,const char **argv) {
             bool sweep=false, custom=false, policies=false, selected=false;
             bool lengths=false, fixedLengths=false, goals=false;
             auto out=root()/"images/editor/interactions/logs";
-            std::filesystem::path path;
+            std::filesystem::path path,memory;
             for (int i=1;i<argc;++i) {
                 std::string flag=argv[i];
                 if (flag=="--scheduled") s.onRequest=false;
@@ -126,6 +127,7 @@ int main(int argc,const char **argv) {
                 else if (flag=="--relay-ms" && i+1<argc) { s.speech.relayMs=integer(argv[++i]); fixedLengths=true; }
                 else if (flag=="--speech-seed" && i+1<argc) s.speech.seed=integer(argv[++i]);
                 else if (flag=="--policy" && i+1<argc) { s.policy=parsePolicy(argv[++i]); selected=true; }
+                else if (flag=="--memory" && i+1<argc) memory=argv[++i];
                 else if (flag=="--mara-ms" && i+1<argc) { s.timing.maraMs=integer(argv[++i]); custom=true; }
                 else if (flag=="--bea-ms" && i+1<argc) { s.timing.beaMs=integer(argv[++i]); custom=true; }
                 else if (flag=="--ivo-early-ms" && i+1<argc) { s.timing.ivoEarlyMs=integer(argv[++i]); custom=true; }
@@ -140,6 +142,7 @@ int main(int argc,const char **argv) {
                         "[--noise-db 0..24] [--scheduled] [--no-trolley] [--out directory]\n"
                         "  [--policy rules|yield|repeat|learned|reactive|always-yield|elapsed|anticipate|repair]\n"
                         "  [--ivo-intent neutral|protect|press] [--nico-intent neutral|protect|press] (repair only)\n"
+                        "  [--memory series.json] append a distinct speech seed to a repair series\n"
                         "  [--request-ms 700..2100] [--relay-ms 1100..3000] [--speech-seed 0..1000000000]\n"
                         "  [--timing-study | --policy-study | --length-study]\n"
                         "  Custom timing: [--mara-ms 0..3000] [--bea-ms 0..3000] "
@@ -148,6 +151,8 @@ int main(int argc,const char **argv) {
                 }
             }
             if (path.empty()) path=root()/"editor/examples/Meeting.v1.jsonl";
+            if (!memory.empty() && (s.policy!=ConversationMode::repair || sweep || policies || lengths))
+                throw std::invalid_argument("--memory requires one --policy repair meeting.");
             if (goals && s.policy!=ConversationMode::repair)
                 throw std::invalid_argument("Private floor intentions apply only to --policy repair.");
             NSError *error=nil;
@@ -161,6 +166,18 @@ int main(int argc,const char **argv) {
             if (sweep || policies) { study(trace,s,out,policies); return 0; }
             auto run=[[InteractionComparison alloc] initWithTrace:trace settings:s];
             auto log=[run saveLogIn:ns(out.string())];
+            if (!memory.empty()) {
+                auto series=[[InteractionSeries alloc] initWithTrace:trace path:ns(memory.string())];
+                auto estimates=[series remember:run log:log];
+                std::cout<<"Memory "<<str(series.path)<<"  meeting "<<series.meetings.count<<"\n";
+                for (NSDictionary *row in estimates) {
+                    std::cout<<str(row[@"seat"])<<" -> "<<str(row[@"actor"])<<"  "
+                             <<str(row[@"choice"])<<" ("<<([row[@"updated"] boolValue]?str(row[@"behavior"]):"prior only")<<")";
+                    for (NSString *key in @[@"neutral",@"protect",@"press"])
+                        std::cout<<"  "<<[row[@"posterior"][key] doubleValue];
+                    std::cout<<'\n';
+                }
+            }
             std::cout<<s.dividerCm<<" cm, extra noise "<<s.noiseDb<<" dB, "
                      <<(s.trolley?"masked":"unmasked")<<", "<<(s.onRequest?"on request":"scheduled")<<"\n";
             std::cout<<"Branch\tMara asked\tBea relayed\tFinal rule recommendations\n";
