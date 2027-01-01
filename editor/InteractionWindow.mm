@@ -84,7 +84,8 @@ struct Plan {
         auto p=plan.at(seat);
         auto name=_moment.trace.names[i];
         bool speaking=i==stage.speaker, listening=i==int(_moment.listener);
-        bool heard=[_moment.turn[@"heard"] containsObject:name];
+        NSDictionary *input=_moment.event[@"listeners"][name];
+        bool heard=[input[@"heard"] boolValue], seen=[input[@"seen"] boolValue];
         if (speaking || listening) {
             auto ring=disk(p,26);
             [ink(speaking?seat.color:teal) setStroke]; ring.lineWidth=2; [ring stroke];
@@ -94,7 +95,7 @@ struct Plan {
         const double x=p.x+(seat.x>0?66:seat.x<0?-66:0);
         const double y=p.y+(seat.z>0?-39:seat.z<0?39:0);
         caption(name,{x,y+(seat.z?0.:9.)},14,white,true);
-        NSString *status=speaking?@"Speaking":(heard?@"Heard":@"Missed");
+        NSString *status=speaking?@"Speaking":heard?(seen?@"Both":@"Heard"):(seen?@"Saw":@"Neither");
         auto color=speaking?seat.color:(heard?teal:orange);
         if (seat.z) caption(status,{p.x+78,p.y},12,color);
         else caption(status,{x,y-10},12,color);
@@ -104,11 +105,13 @@ struct Plan {
 
 @implementation InteractionWindow {
     InteractionTrace *_trace;
+    InteractionComparison *_comparison;
+    NSString *_logPath;
     InteractionMoment *_moment;
     InteractionMap *_map;
-    NSPopUpButton *_logs,*_listener;
-    NSSegmentedControl *_timeline,*_inspector,*_camera;
-    NSButton *_divider,*_preview,*_edit;
+    NSPopUpButton *_logs,*_listener,*_noise;
+    NSSegmentedControl *_timeline,*_inspector,*_camera,*_policy;
+    NSButton *_divider,*_preview,*_edit,*_trolley,*_copyLog;
     NSSlider *_height;
     NSTextField *_heightValue;
     NSTextField *_heading,*_signal,*_distance,*_status;
@@ -162,7 +165,8 @@ struct Plan {
     button(@"Open Log…",@selector(openLog:),510,12,106,top);
     button(@"Missed report",@selector(jump:),right,12,140,top|side).tag=4;
     button(@"Relay",@selector(jump:),right+145,12,90,top|side).tag=7;
-    label(@"Offline replay",right+286,20,118,12,grey,top|side);
+    _copyLog=button(@"Copy Log Path",@selector(copyLog:),right+263,12,144,top|side);
+    _copyLog.enabled=NO;
     _timeline=segments(@[@"1  Mara",@"2  Ivo",@"3  Bea",@"4  Nico",@"5  Mara",@"6  Ivo",@"7  Bea",@"8  Nico"],@selector(refresh:));
     add(_timeline,18,56,w-36,32,top|NSViewWidthSizable);
     _heading=label(@"",22,106,354,17,white,top);
@@ -170,21 +174,32 @@ struct Plan {
     _listener.target=self; _listener.action=@selector(listen:);
     add(_listener,435,101,192,30,top|side);
     _map=[InteractionMap new];
-    add(_map,20,139,605,355,NSViewWidthSizable|NSViewHeightSizable);
-    _map.toolTip=@"Click any listener to inspect their experience of this turn.";
+    add(_map,20,139,605,322,NSViewWidthSizable|NSViewHeightSizable);
+    _map.toolTip=@"Click a listener. Both means speech was audible and at least half the head was visible.";
     __weak InteractionWindow *weak=self;
     _map.pick=^(NSUInteger seat) { [weak selectSeat:seat]; };
-    _signal=label(@"",22,506,598,14,white,bottom|NSViewWidthSizable);
+    _signal=label(@"",22,473,598,14,white,bottom|NSViewWidthSizable);
     _signal.toolTip=@"The percentage measures the whole projected head. The plan shows rays at eye height only.";
-    _distance=label(@"",22,529,598,12,grey,bottom|NSViewWidthSizable);
+    _distance=label(@"",22,496,598,12,grey,bottom|NSViewWidthSizable);
     _divider=[NSButton checkboxWithTitle:@"Divider" target:self action:@selector(refresh:)];
-    add(_divider,22,560,86,26,bottom);
+    add(_divider,22,527,86,26,bottom);
     _height=[NSSlider sliderWithValue:178 minValue:90 maxValue:178 target:self action:@selector(heightChanged:)];
-    _height.toolTip=@"Top edge above the floor in centimetres. Hearing and votes stay fixed.";
-    add(_height,110,560,166,26,bottom);
-    _heightValue=label(@"",284,564,61,12,white,bottom);
-    button(@"Eye level",@selector(heightChanged:),348,557,90,bottom);
-    label(@"Sound and votes stay fixed.",445,564,180,12,grey,bottom);
+    _height.toolTip=@"Release to rerun all eight turns with this top edge above the floor.";
+    _height.continuous=NO;
+    add(_height,110,527,166,26,bottom);
+    _heightValue=label(@"",284,531,61,12,white,bottom);
+    button(@"Eye level",@selector(heightChanged:),348,524,90,bottom);
+    _noise=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    for (int n=0;n<=24;++n) [_noise addItemWithTitle:[NSString stringWithFormat:@"Noise   +%d dB",n]];
+    _noise.target=self; _noise.action=@selector(refresh:);
+    _noise.toolTip=@"Increase the noise floor equally for every seat in all four trials.";
+    add(_noise,445,525,143,30,bottom);
+    _policy=segments(@[@"On request",@"Scheduled"],@selector(refresh:));
+    _policy.toolTip=@"Bea relays a notice she holds on turn 7, either after hearing Mara ask or automatically.";
+    add(_policy,18,558,227,32,bottom);
+    _trolley=[NSButton checkboxWithTitle:@"Trolley masks Nico for Mara" target:self action:@selector(refresh:)];
+    _trolley.state=NSControlStateValueOn;
+    add(_trolley,265,561,290,26,bottom);
     _camera=segments(@[@"Overview",@"Eye level"],@selector(refresh:));
     add(_camera,18,596,227,32,bottom);
     _edit=button(@"Edit Stage…",@selector(output:),263,595,135,bottom);
@@ -193,7 +208,7 @@ struct Plan {
     _preview.toolTip=@"Freeze this turn and render a 640 × 360 preview with two CPU workers.";
     _edit.toolTip=@"Open a separate editable copy in Studio. You can save any current edits first.";
     _status=label(@"",22,638,w-50,12,grey,bottom|NSViewWidthSizable);
-    _inspector=segments(@[@"Evidence",@"Speaker input",@"Event log"],@selector(inspect:));
+    _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Event log"],@selector(inspect:));
     add(_inspector,right,101,w-right-21,30,side|top);
     auto scroll=[NSScrollView new];
     scroll.hasVerticalScroller=YES;
@@ -251,8 +266,15 @@ struct Plan {
     _preview.enabled=_edit.enabled=YES;
     _timeline.selectedSegment=[next.start[@"masked"][@"turn"] intValue]-1;
     _preferred=[next.names indexOfObject:next.start[@"masked"][@"listener"]];
-    _divider.state=NSControlStateValueOff;
+    if (!_comparison) _divider.state=NSControlStateValueOn;
     [self refresh:nil];
+}
+- (void)copyLog:(id)sender {
+    if (!_logPath) return;
+    NSPasteboard *board=NSPasteboard.generalPasteboard;
+    [board clearContents];
+    [board setString:_logPath forType:NSPasteboardTypeString];
+    _status.stringValue=@"Copied the path to this comparison’s four-branch JSON log.";
 }
 - (void)changeLog:(id)sender { [self loadLog:_logs.selectedItem.representedObject]; }
 - (void)openLog:(id)sender {
@@ -278,9 +300,22 @@ struct Plan {
 - (void)refresh:(id)sender {
     if (!_trace) return;
     try {
-        _moment=[[InteractionMoment alloc] initWithTrace:_trace index:_timeline.selectedSegment
-            listener:_preferred dividerCm:_divider.state==NSControlStateValueOn?_height.intValue:0];
+        InteractionSettings settings{_divider.state==NSControlStateValueOn?_height.intValue:0,
+            (int)_noise.indexOfSelectedItem,_policy.selectedSegment==0,_trolley.state==NSControlStateValueOn};
+        if (_comparison.trace!=_trace || !(_comparison.settings==settings)) {
+            auto next=[[InteractionComparison alloc] initWithTrace:_trace settings:settings];
+            _logPath=[next saveLogIn:ns((root()/"images/editor/interactions/logs").string())];
+            _comparison=next;
+            _copyLog.toolTip=_logPath;
+        }
+        _moment=[[InteractionMoment alloc] initWithComparison:_comparison
+            index:_timeline.selectedSegment listener:_preferred];
+        _copyLog.enabled=_preview.enabled=_edit.enabled=YES;
     } catch (const std::exception &e) {
+        _copyLog.enabled=_preview.enabled=_edit.enabled=NO;
+        _map.moment=_moment=nil;
+        _map.needsDisplay=YES;
+        _signal.stringValue=_distance.stringValue=_detail.string=@"";
         _status.stringValue=ns(e.what());
         return;
     }
@@ -300,12 +335,13 @@ struct Plan {
     _heading.stringValue=[NSString stringWithFormat:@"Turn %lu    %@   →   %@",m.index+1,m.turn[@"speaker"],m.name];
     const auto &s=m.sight;
     const auto &ray=s.centre();
-    bool heard=[m.turn[@"heard"] containsObject:m.name];
+    NSDictionary *input=m.event[@"listeners"][m.name];
+    bool heard=[input[@"heard"] boolValue];
     _signal.stringValue=[NSString stringWithFormat:@"Head visible  %.1f%%      ·      %@  %+.2f dB SNR      ·      Rule  %@",
-        100.*s.visible/s.samples,heard?@"Heard":@"Missed",[m.turn[@"levels"][m.name] doubleValue],m.after[@"recommendation"]];
+        100.*s.visible/s.samples,heard?@"Heard":@"Missed",[input[@"snrDb"] doubleValue],m.after[@"recommendation"]];
     _distance.stringValue=[NSString stringWithFormat:@"%d of %d rays reach the head. Centre ray hits %@ at %.3f m.",
         s.visible,s.samples,ray.hit==SightRay::divider?@"the divider":_trace.names[ray.hit],ray.distance];
-    _status.stringValue=@"Click a listener to change seats. The plan shows eye-height rays. The percentage measures the whole head.";
+    _status.stringValue=@"Offline simulation    ·    Both means heard and seen. Sight can prompt a request. Only hearing transfers evidence.";
     _status.toolTip=nil;
     [self inspect:nil];
 }
@@ -322,15 +358,65 @@ struct Plan {
                          NSParagraphStyleAttributeName:style}]];
     };
     auto title=[&](NSString *s) { line(s,teal,12,true); };
-    auto say=[&]() {
-        title([NSString stringWithFormat:@"%@    /    GENERATED SPEECH", [m.turn[@"speaker"] uppercaseString]]);
+    if (_inspector.selectedSegment==0) {
+        NSDictionary *baseline=[_comparison turnAt:m.index branch:@"open"];
+        NSDictionary *a=baseline[@"listeners"][m.name], *b=m.event[@"listeners"][m.name];
+        title([NSString stringWithFormat:@"TURN %lu    /    OPEN  →  TEST    /    %@",m.index+1,m.name.uppercaseString]);
+        line([NSString stringWithFormat:@"%@  →  %@",baseline[@"states"][m.name][@"recommendation"],
+            m.after[@"recommendation"]],white,17,true);
+        auto fraction=[](NSDictionary *p){return 100.*[p[@"visible"] doubleValue]/[p[@"samples"] intValue];};
+        line([NSString stringWithFormat:@"Head     %.1f%%  →  %.1f%%     ·     cue at 50%%",fraction(a),fraction(b)]);
+        line([NSString stringWithFormat:@"Speech     %+.2f  →  %+.2f dB     ·     cutoff %.1f dB",
+            [a[@"snrDb"] doubleValue],[b[@"snrDb"] doubleValue],[_trace.start[@"hearing_threshold_db"] doubleValue]]);
+        NSString *route=@{@"direct":@"Direct path",@"side":@"Around the side",@"top":@"Over the top"}[b[@"path"]];
+        line([NSString stringWithFormat:@"%@    ·    %.2f dB loss    ·    %.2f ms",
+            route,[b[@"lossDb"] doubleValue],[b[@"pathTimeMs"] doubleValue]],grey,12);
+        title(@"FINAL RULE CHOICES    /    TURN 8");
+        auto row=[&](NSString *s,unsigned color) {
+            [text appendAttributedString:[[NSAttributedString alloc] initWithString:[s stringByAppendingString:@"\n"]
+                attributes:@{NSFontAttributeName:[NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular],
+                             NSForegroundColorAttributeName:ink(color)}]];
+        };
+        row(@"           Mara    Ivo     Bea     Nico",grey);
+        NSArray *legs=@[@"open",@"soundOnly",@"sightOnly",@"both"];
+        NSArray *labels=@[@"Open",@"Sound only",@"Sight only",@"Both"];
+        for (NSUInteger i=0;i<legs.count;++i) {
+            NSDictionary *end=[_comparison turnAt:_trace.turns.count-1 branch:legs[i]];
+            auto result=[NSMutableString stringWithString:[labels[i] stringByPaddingToLength:11 withString:@" " startingAtIndex:0]];
+            for (NSString *seat in _trace.names) {
+                NSString *choice=end[@"states"][seat][@"recommendation"];
+                [result appendString:[choice stringByPaddingToLength:8 withString:@" " startingAtIndex:0]];
+            }
+            row(result,i==3?teal:white);
+        }
+        title(@"\nCLARIFICATION    /    BOTH CHANNELS");
+        NSDictionary *branch=_comparison.report[@"branches"][@"both"];
+        NSString *report=[_comparison turnAt:3 branch:@"both"][@"action"];
+        line([report isEqual:@"heardReport"]?@"4    Mara hears Nico directly.":
+             [report isEqual:@"noticedMiss"]?@"4    Mara sees Nico speak and misses his words.":
+             @"4    Mara misses both the speech and the visual cue.");
+        line([branch[@"requested"] boolValue]?([branch[@"requestReceived"] boolValue]?
+             @"5    Mara asks for a repeat. Bea hears her.":@"5    Mara asks, but Bea misses her request."):
+             @"5    Mara makes no request.");
+        NSString *response=[_comparison turnAt:6 branch:@"both"][@"action"];
+        if ([response isEqual:@"relay"]) {
+            NSDictionary *receipt=[_comparison turnAt:6 branch:@"both"][@"listeners"][@"Mara"];
+            NSString *outcome=@{@"added":@"Mara learns about drilling.",@"duplicate":@"Mara already knows.",
+                                @"missed":@"Mara misses it."}[receipt[@"evidence"]];
+            line([NSString stringWithFormat:@"7    Bea relays the notice. %@",outcome]);
+        } else line([response isEqual:@"noSource"]?@"7    Bea has no notice to share.":
+                    @"7    No request reached Bea. She keeps the notice.");
+        line(@"Only the indicated channels use the divider. All trials share the same background noise and relay rule.",grey,12);
+    } else if (_inspector.selectedSegment==2) {
+        title([NSString stringWithFormat:@"%@    /    RECORDED SPEECH", [m.turn[@"speaker"] uppercaseString]]);
         line([NSString stringWithFormat:@"“%@”",m.turn[@"say"]],white,14);
-    };
-    if (_inspector.selectedSegment==1) {
+        NSString *when=@{@"initial":@"initial",@"round1":@"after round 1",@"final":@"final"}[m.ballot];
+        line([NSString stringWithFormat:@"%@’s recorded ballot (%@)    %@",m.name,when,m.vote]);
+        if (m.unstable) line(@"The two option orders gave different answers.",orange,12);
+        line(@"Original model output. The offline trials recompute rule choices from evidence alone.",grey,12);
         title([NSString stringWithFormat:@"%@    /    RECORDED OBSERVATION", [m.turn[@"speaker"] uppercaseString]]);
         line(_trace.requests[m.index][@"observation"]);
-        say();
-    } else if (_inspector.selectedSegment==2) {
+    } else if (_inspector.selectedSegment==3) {
         auto data=[NSJSONSerialization dataWithJSONObject:[m recordFromEyes:_camera.selectedSegment==1]
             options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:nil];
         auto s=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
@@ -338,14 +424,14 @@ struct Plan {
             NSFontAttributeName:[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular],
             NSForegroundColorAttributeName:ink(white)}]];
     } else {
-        say();
-        title(@"EVIDENCE    /    SEPARATE FROM SPEECH");
-        if (![m.turn[@"updates"] count]) line(@"No card was shared on this turn.",grey);
-        for (NSDictionary *update in m.turn[@"updates"]) if ([update[@"agent"] isEqual:m.name]) {
-            NSDictionary *source=_trace.start[@"sources"][update[@"source"]];
-            bool added=[update[@"status"] isEqual:@"added"];
+        title(@"EVIDENCE    /    BOTH CHANNELS");
+        if (![m.event[@"cards"] count]) line(@"No card was shared on this turn.",grey);
+        for (NSString *key in m.event[@"cards"]) {
+            NSDictionary *source=_trace.start[@"sources"][key];
+            NSString *status=m.event[@"listeners"][m.name][@"evidence"];
+            bool added=[status isEqual:@"added"];
             line([NSString stringWithFormat:@"%@   ·   %.0f%% reliable   ·   %@",source[@"label"],
-                100*[source[@"reliability"] doubleValue],update[@"status"]],added?teal:orange,13,true);
+                100*[source[@"reliability"] doubleValue],status],added?teal:orange,13,true);
             line(source[@"claim"]);
         }
         title([NSString stringWithFormat:@"%@    /    BEFORE  →  AFTER",m.name.uppercaseString]);
@@ -358,9 +444,6 @@ struct Plan {
         }
         line([NSString stringWithFormat:@"Rule at %.0f%%    %@  →  %@",[_trace.start[@"threshold"] doubleValue]*100,
             m.before[@"recommendation"],m.after[@"recommendation"]],white,14,true);
-        NSString *when=@{@"initial":@"initial",@"round1":@"after round 1",@"final":@"final"}[m.ballot];
-        line([NSString stringWithFormat:@"Model ballot (%@)    %@",when,m.vote]);
-        if (m.unstable) line(@"The two option orders gave different answers.",orange,12);
         title(@"SOURCES HELD AFTER THIS TURN");
         for (NSString *key in m.after[@"sources"]) {
             NSDictionary *source=_trace.start[@"sources"][key];

@@ -1560,7 +1560,8 @@ NSString *symbol(const std::string &type) {
             validatePreview(source);
             if (!fs::create_directories(dir)) throw std::runtime_error("The preview folder already exists.");
             writeFile(dir/"preview.vx",copyInDirectory(source,base,dir));
-            if (interaction) writeFile(dir/"interaction.json",readFile(base/"interaction.json"));
+            if (interaction) for (auto log:{"interaction.json","comparison.json"})
+                writeFile(dir/log,readFile(base/log));
         }
         if (!fs::is_directory(fs::symlink_status(dir))) throw std::runtime_error("Missing preview folder.");
         // Keep the lease through publication, including the gap after the

@@ -156,15 +156,31 @@ Run `editor/meeting/rocket.sh --beliefs` to give each seat [private, source-back
 
 Choose **Scene → Interaction Lab** (⇧⌘K) to inspect a recorded meeting without starting a model or opening a second OpenGL view. Studio looks for completed version 1 private-belief logs in `images/editor/meeting`. Use **Open Log…** to choose a `beliefs.jsonl`. The [included example](examples/Meeting.v1.jsonl) keeps the opening state, eight speech requests and their matching turns, and the ballot summary from the default trial. It omits the inference diagnostics and separate control runs.
 
-1. Click **Missed report**. On turn 4, Nico has a drilling notice. His generated sentence actually says the Garden will be quiet. **Evidence** shows the card separately because the simulator updates beliefs from received cards. **Speaker input** shows the observation used to generate the sentence. Click a listener in the plan to compare who got the notice. When a listener becomes the speaker, the next seat is selected for that turn.
-2. Select **Mara’s view** and **Raytrace Turn**. Mara can see Nico across the table. Her recorded signal-to-noise ratio of −7.30 dB falls below the 6 dB cutoff, so she misses the notice. Select **Eye level** for a divider reaching 142 cm, or drag its top between 90 and 178 cm. Turn **Divider** off to compare with the open table.
-3. Leave the divider up and select **Relay**. On turn 7 Bea is visible beside it. Mara receives the same notice at +18.38 dB. Her confidence in a quiet Garden drops from 80% to 7.5% and the rule switches to the Atrium. The displayed model ballot is the latest one recorded at that point (initial, after round one or final). Both option orders matter when evaluating it.
+**Compare** reruns the eight turns from each person's initial sources. The four rows apply the divider to neither channel, sound alone, sight alone or both. The plan and **Evidence** follow the combined case. **Original** keeps the recorded observation, words and model ballot separate. Those words can contradict the evidence. Only an audible, explicitly shared card adds a source. Repeating it never counts twice. All simulated choices use the private belief rule in [beliefs.py](meeting/beliefs.py), with the confidence threshold from the recording.
 
-The room is a staged reconstruction using the recorded seat positions. The camera aims at the current speaker from 1.42 m above the floor. The listener's own figure is omitted in that view. Head visibility estimates the fraction of a projected sphere reached by 3,228 direct rays against head spheres and the divider. The diagram separately traces the horizontal centre line. This measures occlusion only. The divider never changes recorded hearing, beliefs or votes. Nobody in the recording saw these renders.
+1. Select **Missed report** with **On request**, the trolley enabled and no extra noise. Nico speaks on turn 4. At an open table, Mara sees him but misses his words at −7.30 dB, below the 6 dB threshold. On turn 5 she asks for a repeat. Bea can relay the drilling notice on turn 7 if she heard Mara and received the original. Click **Relay** to see Mara's confidence in a quiet Garden drop from 80% to 7.5%.
+2. Try **Eye level** (142 cm), then raise the divider to 178 cm. At 50% visibility Mara still notices the missed turn. At 0% she makes no request, Bea holds the notice and Mara stays with the Garden. **Scheduled** restores the original relay rule, even without a request. Bea still has to hold the notice and listeners must hear her.
+3. Turn off the trolley to remove 22 dB of masking on turn 4 only. With sound occlusion alone, the visible speaker prompts a request. With sight occlusion alone Mara hears Nico. Only the combination prevents both routes.
+4. With the trolley on, set **Noise** to +9 dB. Pick Ivo on turn 3. Bea's sound check reaches him at 7.15 dB at the open table and 5.57 dB around the divider's narrow side. He later learns about drilling but lacks enough evidence for a quiet Atrium, so the rule returns Wait.
 
-**Raytrace Turn** uses the existing two-worker preview with pause and recovery. The working scene stays open. **Edit Stage…** opens an editable snapshot with named groups for the table and figures, after the usual unsaved-edit check. The OpenGL grid proxy shows the divider's bounding cube. The raytracer applies its exact cuts. Changes to the copy do not feed back into the replay.
+The room uses the recorded seat positions. **Raytrace Turn** renders the overview or a listener's view with the existing two-worker preview, pause and recovery. The listener camera is 1.42 m high and the listener's figure is omitted. **Edit Stage…** opens an editable snapshot with named groups. The OpenGL grid proxy shows the bounding cube until the renderer applies its cuts. Edited copies do not feed back into the trial.
 
-Each export writes a fresh `.vx` and `interaction.json` under `images/editor/interactions/<id>/`. **Event log** shows the same audit data, including the speaker observation, listener state, ballot, camera and sight test. The preview folder keeps a copy alongside its render log and images.
+**Model limits.** The plan traces 3,228 double-precision rays per projected head against the head spheres and the divider. At least half visible counts as noticing a speaker. This is an explicit behaviour assumption. Sight alone supplies no facts. The plan shows the horizontal centre line separately. The simulation uses geometric visibility and does not read rendered pixels.
+
+Speech starts at the recorded open-table signal-to-noise ratio. Both trials share any added noise. For blocked mouth-to-ear segments the sound estimate uses the shorter of a route over the top and one around the sides. For excess distance Δ in metres, the single-band approximation uses `N = 2 Δ × 2000 / 343` and subtracts `-10 log10(0.01 + 0.99 / (1 + 20 N))` dB. These parameters are assumptions. The model omits phase, reflections, frequency-dependent materials and speech recognition. Each branch logs the chosen path length and travel time at 343 m/s. Decisions advance by turn. Travel time and the original inference durations do not schedule actions.
+
+Each changed setup writes `images/editor/interactions/logs/comparison-<id>.json`. **Copy Log Path** retrieves it. Scrubbing reuses the same comparison. The log holds the inputs, assumptions, four timelines, signals, source custody, probabilities and missing requirements behind each recommendation. **Event log** shows the selected moment. Exporting or previewing a stage keeps `interaction.json` and the complete `comparison.json` beside its scene.
+
+Run the identical experiment headlessly on macOS from the repository root. Pass a saved `beliefs.jsonl` as a positional argument to replace the bundled example.
+
+~~~sh
+cmake --build editor/build -j 2 --target interaction_compare
+editor/build/interaction_compare --divider-cm 178
+editor/build/interaction_compare --divider-cm 142
+editor/build/interaction_compare --no-trolley
+editor/build/interaction_compare --noise-db 9
+editor/build/interaction_compare --scheduled
+~~~
 
 ### Place a snapshot
 

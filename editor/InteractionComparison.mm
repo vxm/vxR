@@ -130,6 +130,7 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
             const bool blocked=applySound && sound.blocked;
             listeners[name]=@{@"openSnrDb":@(open),@"snrDb":@(snr),@"lossDb":@(loss),@"heard":@(heard),
                 @"distanceM":@(sound.distance),@"detourM":@(blocked?sound.detour:0.),
+                @"pathTimeMs":@(1000*(sound.distance+(blocked?sound.detour:0.))/soundSpeed),
                 @"path":blocked?(sound.overTop?@"top":@"side"):@"direct",
                 @"visible":@(visible),@"samples":@(path.samples),@"seen":@(seen),@"evidence":status};
         }
@@ -170,7 +171,7 @@ NSDictionary *simulate(InteractionTrace *trace,InteractionSettings settings,cons
         [schedule addObject:@{@"turn":row[@"turn"],@"speaker":row[@"speaker"],@"levels":row[@"levels"],
                               @"scheduledCards":row[@"cards"]}];
     _report=@{@"format":@"vxRStudio.InteractionComparison.1",@"recording":trace.path,
-              @"initial":trace.start,@"schedule":[schedule copy],@"branches":branches,
+              @"clock":@"turns",@"initial":trace.start,@"schedule":[schedule copy],@"branches":branches,
               @"settings":@{@"dividerCm":@(s.dividerCm),@"noiseDb":@(s.noiseDb),
                   @"onRequest":@(s.onRequest),@"trolley":@(s.trolley),@"trolleyDb":@(trolleyDb),
                   @"headCueFraction":@0.5,@"mouthM":@(stageMouthY),@"eyeM":@(stageEyeY),

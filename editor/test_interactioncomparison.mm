@@ -61,6 +61,9 @@ static void checkRecording(NSString *path) {
     CHECK([final(quiet,@"both",@"Mara") isEqual:@"Garden"]);
     CHECK([[quiet turnAt:3 branch:@"open"][@"listeners"][@"Mara"][@"heard"] boolValue]);
     CHECK(![[quiet turnAt:3 branch:@"both"][@"listeners"][@"Mara"][@"heard"] boolValue]);
+    NSDictionary *sound=[quiet turnAt:3 branch:@"both"][@"listeners"][@"Mara"];
+    CHECK(std::abs([sound[@"pathTimeMs"] doubleValue]-7.9433)<.0001);
+    CHECK([quiet.report[@"clock"] isEqual:@"turns"]);
     CHECK(![quiet.report[@"branches"][@"open"][@"requested"] boolValue]);
     CHECK([quiet.report[@"branches"][@"soundOnly"][@"requested"] boolValue]);
 

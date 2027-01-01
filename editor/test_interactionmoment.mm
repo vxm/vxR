@@ -15,9 +15,12 @@ int main(int argc, const char **argv) {
             auto trace=[InteractionTrace read:ns(argv[1]) error:&err];
             if (!trace) throw std::runtime_error(str(err.localizedDescription));
             auto select=[&](int turn,int listener,int height=0) {
-                return [[InteractionMoment alloc] initWithTrace:trace index:turn-1 listener:listener dividerCm:height];
+                InteractionSettings settings{height};
+                auto run=[[InteractionComparison alloc] initWithTrace:trace settings:settings];
+                return [[InteractionMoment alloc] initWithComparison:run index:turn-1 listener:listener];
             };
-            auto report=select(4,0), blocked=select(4,0,178), relay=select(7,0,178), half=select(4,0,142);
+            auto report=select(4,0), blocked=select(4,0,178), relay=select(7,0), half=select(4,0,142);
+            auto withheld=select(7,0,178);
             CHECK([report.name isEqual:@"Mara"] && [report.turn[@"speaker"] isEqual:@"Nico"]);
             CHECK([report.turn[@"missed"] containsObject:report.name]);
             CHECK([report.before isEqual:report.after]);
@@ -29,7 +32,7 @@ int main(int argc, const char **argv) {
             CHECK(blocked.sight.visible==0 && blocked.sight.centre().hit==SightRay::divider);
             CHECK(half.sight.visible*2==half.sight.samples);
             int previous=report.sight.samples;
-            for (int h=90;h<=178;++h) {
+            for (int h=90;h<=178;++h) @autoreleasepool {
                 auto choice=select(4,0,h);
                 CHECK(choice.sight.visible<=previous);
                 CHECK([choice.turn isEqual:report.turn]);
@@ -37,6 +40,10 @@ int main(int argc, const char **argv) {
             }
             CHECK(std::abs(blocked.sight.centre().distance-1.265)<1e-12);
             CHECK(relay.sight.visible==relay.sight.samples && [relay.turn[@"heard"] containsObject:relay.name]);
+            CHECK(withheld.sight.visible==withheld.sight.samples);
+            CHECK([withheld.turn isEqual:relay.turn]);
+            CHECK([withheld.event[@"action"] isEqual:@"notRequested"]);
+            CHECK([withheld.after[@"recommendation"] isEqual:@"Garden"]);
             CHECK([relay.before[@"recommendation"] isEqual:@"Garden"]);
             CHECK([relay.after[@"recommendation"] isEqual:@"Atrium"]);
             CHECK([relay.before[@"probabilities"][@"garden_quiet"] doubleValue]>.79);
@@ -50,10 +57,14 @@ int main(int argc, const char **argv) {
             CHECK(partial.centre().hit==1 && partial.visible>0 && partial.visible<partial.samples);
             stage.seats[1].z=-2;
             CHECK(interactionSight(stage,0).visible==partial.samples);
-            for (int t=1;t<=8;++t) for (int l=0;l<4;++l) for (int h:{0,142,178}) {
+            for (int t=1;t<=8;++t) for (int l=0;l<4;++l) for (int h:{0,142,178}) @autoreleasepool {
                 auto m=select(t,l,h);
                 CHECK(m.listener!=NSUInteger(m.stage.speaker));
                 CHECK([m.turn[@"levels"][m.name] isKindOfClass:NSNumber.class]);
+                NSDictionary *input=m.event[@"listeners"][m.name];
+                CHECK(m.sight.visible==[input[@"visible"] intValue]);
+                CHECK(m.sight.samples==[input[@"samples"] intValue]);
+                CHECK([input[@"pathTimeMs"] doubleValue]>0);
                 CHECK([NSJSONSerialization isValidJSONObject:[m recordFromEyes:YES]]);
                 auto view=m.stage;
                 view.observer=(int)m.listener;
@@ -68,7 +79,7 @@ int main(int argc, const char **argv) {
                 CHECK(bytes.find(str(m.turn[@"speaker"])+"_head")!=std::string::npos);
             }
             auto parent=argc==3?ns(argv[2]):[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-            for (InteractionMoment *m in @[report,half,blocked,relay]) {
+            for (InteractionMoment *m in @[report,half,blocked,relay,withheld]) {
                 for (bool eyes:{false,true}) {
                     auto file=[m saveIn:parent fromEyes:eyes];
                     auto dir=fs::path(str(file)).parent_path();
@@ -78,7 +89,13 @@ int main(int argc, const char **argv) {
                     auto data=[NSData dataWithContentsOfFile:ns((dir/"interaction.json").string())];
                     NSDictionary *record=[NSJSONSerialization JSONObjectWithData:data options:0 error:&err];
                     CHECK([record[@"camera"] isEqual:eyes?m.name:@"overview"]);
-                    CHECK([record[@"turn"][@"say"] isEqual:m.turn[@"say"]]);
+                    CHECK([record[@"archive"][@"turn"][@"say"] isEqual:m.turn[@"say"]]);
+                    CHECK([record[@"archive"][@"vote"] isEqual:m.vote]);
+                    CHECK([record[@"turn"][@"action"] isEqual:m.event[@"action"]]);
+                    NSData *log=[NSData dataWithContentsOfFile:ns((dir/"comparison.json").string())];
+                    NSDictionary *run=[NSJSONSerialization JSONObjectWithData:log options:0 error:&err];
+                    CHECK([run[@"branches"][@"both"][@"turns"][m.index][@"action"] isEqual:m.event[@"action"]]);
+                    CHECK([run[@"settings"][@"dividerCm"] intValue]==m.stage.dividerCm);
                     CHECK([record[@"dividerTopCm"] intValue]==m.stage.dividerCm);
                     CHECK([record[@"directHeadVisibility"][@"visible"] intValue]==m.sight.visible);
                     CHECK(std::abs([record[@"directHeadVisibility"][@"distance"] doubleValue]-

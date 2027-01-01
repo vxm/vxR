@@ -1,16 +1,18 @@
 #pragma once
-#import "InteractionTrace.h"
+#import "InteractionComparison.h"
 #include "InteractionSight.h"
 
-// A selection in the recording. Only the optical experiment can change.
+// turn preserves the recorded source. event, before and after are the
+// corresponding results from the joint hearing and sight simulation.
 @interface InteractionMoment : NSObject
 @property(nonatomic, readonly) InteractionTrace *trace;
+@property(nonatomic, readonly) InteractionComparison *comparison;
 @property(nonatomic, readonly) NSUInteger index, listener;
-@property(nonatomic, readonly) NSDictionary *turn, *before, *after;
+@property(nonatomic, readonly) NSDictionary *turn, *event, *before, *after;
 @property(nonatomic, readonly) NSString *name, *ballot, *vote;
 @property(nonatomic, readonly) BOOL unstable;
-- (instancetype)initWithTrace:(InteractionTrace *)trace index:(NSUInteger)index
-                     listener:(NSUInteger)listener dividerCm:(int)height;
+- (instancetype)initWithComparison:(InteractionComparison *)comparison
+                             index:(NSUInteger)index listener:(NSUInteger)listener;
 - (const studio::InteractionStage &)stage;
 - (const studio::InteractionSight &)sight;
 - (NSDictionary *)recordFromEyes:(BOOL)eyes;
