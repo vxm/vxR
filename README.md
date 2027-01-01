@@ -583,7 +583,10 @@ mkdir -p images/brutalist/heat
 ./build/quartz-check/vxR -r -scene build/sun-court/scree-bank-rgb.vx --accel bvh --seed 271828 \
   --threads 4 --rng path --quiet --res 3840x2160 --samples 2 --out brutalist/heat/scree-4k.png \
   --stats-out images/brutalist/heat/scree-4k.json --checkpoint images/brutalist/heat/scree-4k.vxcp
+python3 -B tools/compare_sun_court.py --scree
 ```
+
+The first run had 58 pixels above 100 in raw linear Y. Together they accounted for 24.94% of summed Y. This diagnostic threshold is in scene units. Nothing was clipped in the raw array. Avoid judging exposure or convergence from the two-sample mean. The [probe study](docs/specialty-lenses.md#a-sunlit-quartz-grain-on-venus) shows a much smaller portion of this scene with wavelength sampling.
 
 ## Glass microfractures
 

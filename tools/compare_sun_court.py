@@ -91,6 +91,25 @@ def heat_test(prepare):
     print(json.dumps(results, indent=2))
 
 
+def scree_test():
+    """Report the high-energy tail before denoising, without changing any pixel."""
+    raw, info = load("heat/scree", samples=2, scene="scree-bank-rgb")
+    verify_rendered_scene(info, Path(info["scene"]["path"]))
+    values = raw @ Y
+    total = values.sum()
+    if total <= 0 or not np.isfinite(total):
+        raise ValueError("Expected positive total luminance for the sunlit scene")
+    bright = values > 100
+    largest = np.argpartition(values.ravel(), -5)[-5:]
+    peaks = []
+    for index in largest[np.argsort(values.ravel()[largest])[::-1]]:
+        y, x = divmod(int(index), values.shape[1])
+        peaks.append(dict(x=x, y=y, Y=float(values[y, x])))
+    return dict(render_seconds=info["timings_sec"]["render_wall"], median_Y=float(np.median(values)),
+                pixels_above_100=int(bright.sum()), fraction_of_Y_above_100=float(values[bright].sum()/total),
+                brightest_pixels=peaks)
+
+
 def compare_depths():
     """Compare two fresh, matched runs. Count visible changes on the actual PNGs."""
     from PIL import Image
@@ -155,7 +174,11 @@ def main():
                       help="Compare depth 10 and 20 timings, RGB64 light and display pixels (requires Pillow)")
     mode.add_argument("--prepare-heat", action="store_true", help="Write matched RGB scene files only")
     mode.add_argument("--heat", action="store_true", help="Compare the two heated-air tests (requires Pillow)")
+    mode.add_argument("--scree", action="store_true", help="Inspect the raw luminance extremes in the lower 4K view")
     args = parser.parse_args()
+    if args.scree:
+        print(json.dumps(scree_test(), indent=2))
+        return
     if args.prepare_heat or args.heat:
         heat_test(args.prepare_heat)
         return

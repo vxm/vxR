@@ -625,7 +625,7 @@ d(optical path length)/ds = n
 
 - **Subsurface** — [GGX wax](README.md#subsurface-scattering) supports [heterogeneous extinction and absorption with Henyey–Greenstein scattering](README.md#heterogeneous-wax-and-directional-scattering). [Rough dielectric boundaries and subsurface-aware OIDN guides](README.md#rough-dielectric-subsurface-boundaries) are optional. Nested media, measured scattering coefficients and imported volume fields remain open.
 - **Caustics.** In the [Garden Relief study](README.md#sphere-manifold-sampling), adding the sphere manifold proposal to cone targeting reduced raw frame RMSE from 0.18975 to 0.17957. Error at the base of the glass increased slightly and wall time rose from 49m08s to 54m34s. Keep the solver optional. Test an isolated glass sphere and diffuse receiver across seeds before generalizing to meshes.
-- **Firefly control.** Assess outlier handling against an unclamped reference and quantify any radiance bias.
+- **Firefly control.** Assess outlier handling against an unclamped reference and quantify any radiance bias. In the [lower 4K Sun Court test](README.md#sun-court-with-broken-concrete) just 58 pixels account for 24.94% of summed raw Y at two samples. Replay the brightest paths at (3115, 1320), (1637, 934) and (1173, 1430) in zero-based array coordinates with seed 271828. Check path weights and compare independent seeds before changing sampling or reconstruction.
 
 ## Research after the current milestones
 
