@@ -13,10 +13,10 @@ from brutalist_grit import floor_patch, frame, seat
 from brutalist_rubble import write_prototypes
 from instance_garden import IDENTITY
 
-# Eye, composition target, sky yaw in degrees. Focus stays on the cheek.
+# Eye and composition target. Focus stays on the cheek.
 VIEWS = {
-    "bank": ((-5.60, 2.12, -6.60), (-.91, 1.20, .61), 198),
-    "crest": ((-5.65, .0974, -5.00), (-.80, .92, .60), 198),
+    "bank": ((-5.60, 2.12, -6.60), (-.91, 1.20, .61)),
+    "crest": ((-5.65, .0974, -5.00), (-.80, .92, .60)),
 }
 
 # Prototype, X, Z, yaw, pitch, size multiplier, buried fraction.
@@ -80,7 +80,29 @@ def fragments(prototypes):
     return placements, np.array(circles)
 
 
-def build(directory, view="bank", rgb=False):
+def grain_view(scene, prescription):
+    """Aim the calibrated Fallen Quartz probe at the sunlit rim of a deposit."""
+    pattern = r'name = "persp"\ntype = "vxCamera"[^}]+}'
+    lenses = re.findall(pattern, prescription)
+    if len(lenses) != 1 or 'lensModel = "probe"' not in lenses[0]:
+        raise ValueError("Expected the probe camera exported by vxr_specialty_test")
+    view, count = re.subn(pattern, lambda _: lenses[0], scene)
+    grain = re.search(r'name = "grain684"[^}]*?transform = \[(.*?)\]', view)
+    if count != 1 or not grain or 'shader = "milkyQuartz"' not in grain[0]:
+        raise ValueError("Missing Sun Court camera or quartz grain684")
+    tr = np.fromstring(grain[1], sep=" ").reshape(4, 4)
+    # The local Y axis carries the grain scale and follows the support normal.
+    target = tr[3, :3] + .22*tr[1, :3]
+    axis = np.array([.05, -.84, .55])
+    focus = re.search(r'focusDistance = (\S+)', lenses[0])
+    if not focus or not (0 < float(focus[1]) < np.inf):
+        raise ValueError("Expected a positive, finite probe focus distance")
+    distance = float(focus[1])
+    eye = target - distance*axis/np.linalg.norm(axis)
+    return camera(view, eye, target, target)
+
+
+def build(directory, view="bank", rgb=False, probe_camera=None):
     """Share textures, the scanned bronze, gravel and packed mineral data."""
     directory = Path(directory)
     models = write_prototypes(directory)
@@ -97,8 +119,12 @@ def build(directory, view="bank", rgb=False):
                 continue
         kept.append(block)
     scene = "\nnode\n".join(kept)
-    eye, target, yaw = VIEWS[view]
-    scene = camera(scene, eye, target, (-3.25,1.48,1.19)).replace("yaw = 198", f"yaw = {yaw}")
+    if probe_camera is not None:
+        scene = grain_view(scene, probe_camera.read_text())
+        view = "grain"
+    else:
+        eye, target = VIEWS[view]
+        scene = camera(scene, eye, target, (-3.25,1.48,1.19))
     asset = r'((?:filePath|imagePath|lensFile|albedoMap|roughnessMap) = ")([^"]+)"'
     scene = re.sub(asset, lambda m: m[1] + os.path.relpath(OUT/m[2],directory) + '"', scene)
     if rgb:
@@ -119,7 +145,9 @@ def build(directory, view="bank", rgb=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path("build/sun-court"))
-    parser.add_argument("--view", choices=VIEWS, default="bank")
+    views = parser.add_mutually_exclusive_group()
+    views.add_argument("--view", choices=VIEWS, default="bank")
+    views.add_argument("--probe-camera", type=Path, help="Use the exported fallen-quartz-probe.vx optics on grain684")
     parser.add_argument("--rgb", action="store_true", help="Use fixed-index air at 550 nm for previews")
     args = parser.parse_args()
-    build(args.out, args.view, args.rgb)
+    build(args.out, args.view, args.rgb, args.probe_camera)

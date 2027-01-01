@@ -1,5 +1,6 @@
 """Geometry and texture checks for Sun Court's fractured concrete."""
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -7,7 +8,8 @@ import numpy as np
 
 from brutalist_rubble import write_prototypes
 from brutalist_grit import floor_patch
-from brutalist_scree import BLOCKS, fragments
+from brutalist_scree import BLOCKS, fragments, grain_view
+from instance_garden import node
 
 
 class RubbleTests(unittest.TestCase):
@@ -32,6 +34,23 @@ class RubbleTests(unittest.TestCase):
                 self.assertEqual(len(edges), 3*len(faces))
                 self.assertTrue(all((j, i) in edges for i, j in edges))
                 self.assertEqual(len(xyz) - len(edges)//2 + len(faces), 2)
+
+    def test_grain_view(self):
+        lens = node("persp", "Camera", lensModel="probe", focusDistance=.242, sensorGain=3926.26,
+                    transform="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1")
+        grain = node("grain684", "Instance", shader="milkyQuartz",
+                     transform=".003 0 0 0 0 .003 0 0 0 0 .003 0 1 2 3 1")
+        scene = node("persp", "Camera", lensModel="spherical") + grain
+        result = grain_view(scene, lens)
+        self.assertTrue(result.endswith(grain))
+        self.assertIn("sensorGain = 3926.26", result)
+        pose = re.search(r'transform = \[(.*?)\]', result)[1]
+        tr = np.fromstring(pose, sep=" ").reshape(4, 4)
+        axis = (tr[0,:3]+tr[2,:3])/np.sqrt(2)
+        np.testing.assert_allclose(tr[3,:3]+.242*axis, [1., 2.+.22*.003, 3.], atol=1e-14, rtol=0)
+        for invalid in (scene, lens + lens, lens.replace(".242", "nan")):
+            with self.assertRaises(ValueError):
+                grain_view(scene, invalid)
 
     def test_placed_spalls(self):
         placed, circles = fragments(self.fragments)

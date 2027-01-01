@@ -1,4 +1,4 @@
-# Three camera studies without rendering
+# Specialty lens studies
 
 The [optical test](../tools/test_specialty_lenses.cpp) uses the original [Garden](../scenes/garden_glass/quartz-triplet.vx) and [Fallen Quartz](../scenes/brutalist/fallen-quartz.vx) scene files. From the repository root, build and run it with
 
@@ -38,3 +38,21 @@ Each spot uses 48 × 48 deterministic samples of the pupil at a single sensor po
 Rotating the attachment another 180° spoils both intended foci. A separate axial test moves the edge 4 mm off axis so all ten surfaces are present. It checks direct transmission and each of the 45 double-reflection paths against the normal-incidence Fresnel products and extra glass thicknesses.
 
 **Quartz probe.** The axis points at the centroid of the exposed triangle joining vertices 12, 13 and 14 of `stone1869`. The front vertex lies 26.83 mm from that plane. Local magnification is 0.189×. Refocusing to the depth of vertex 12 on `stone1942` shortens the sensor gap by 0.255 mm and increases the field span on the original plane by 0.62%. The separate [quartz test](../tools/test_quartz.cpp) checks the dunes and neighbouring placements. All 128 centre-field rays at each of 450, 550 and 650 nm reached the intended chip. These tests leave housing collisions, full-frame visibility and the appearance under the HDR sky unverified.
+
+## A sunlit quartz grain on Venus
+
+The [Sun Court generator](../tools/brutalist_scree.py) can reuse the probe prescription exported above. The original floor chips lie in deep shade. For this second shot the camera moves to `grain684`, by a deposit on the bronze. It keeps the probe's 242 mm focus, 6 mm gate, 1.4 mm stop and sensor gain. The target follows the grain's local Y axis to a point near its exposed surface. The scene includes the same roof, broken concrete, 10,020 instances, heated air and HDR sky as the lower wide shot. The housing is absent, so the probe cannot cast a shadow.
+
+After generating `build/lens-studies/fallen-quartz-probe.vx` above, run this small spectral test from the repository root.
+
+```sh
+cmake --build build/quartz-check --target vxR -j 2
+python3 -B tools/brutalist_scree.py --out build/sun-court \
+  --probe-camera build/lens-studies/fallen-quartz-probe.vx
+mkdir -p images/brutalist/heat
+./build/quartz-check/vxR -r -scene build/sun-court/scree-grain.vx --accel bvh --rng path \
+  --seed 271828 --threads 2 --quiet --res 320x180 --samples 48 \
+  --out brutalist/heat/grain684-spectral.png --stats-out images/brutalist/heat/grain684-spectral.json
+```
+
+In the first 48-sample test the center chip had visible edge highlights. The adjacent gravel looked too rounded and the exposed metal lacked fine surface detail. In the 57,600 raw pixels, median linear Y was 0.102 and two pixels exceeded 100. The maximum was 376.65. Both extremes lay near the top margin of the image. The signed RGB projection can also yield negative components at low sampling. Repeat with independent seeds and record the bright paths before attributing these colors to dispersion. This small test checks framing and exposure. It does not establish convergence.
