@@ -26,8 +26,12 @@ struct QuartzPhase
 	std::array<Band, 3> bands;
 	// Uniform steps in angle resolve the narrow forward peak. Within a
 	// bin, interpolate in cosine to sample uniformly in solid angle.
-	std::array<scalar, bins + 1> cosine;
+	static const std::array<scalar, bins + 1> &grid();
+	const std::array<scalar, bins + 1> &cosine = grid();
 	static const QuartzPhase &get();
+	// A single inclusion phase at the requested vacuum wavenumber in
+	// inverse centimetres and dispersive refractive index of the host.
+	static void tabulate(Band &band, scalar waveNumber, scalar host);
 
 private:
 	QuartzPhase();

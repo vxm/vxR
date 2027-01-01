@@ -31,6 +31,7 @@ type = "vxCamera"
 active = "true"
     transform = [0.9698792885504939 -0.13224540200758544 0.20456128492126713 0 0.10070793100158593 0.9823554892683729 0.15759316399411352 0 -0.22179287246024726 -0.13224540200758544 0.9660844038559387 0 -5.69 3.17 -6.88 1]
     pixelFilter = "box"
+    spectralTransport = 1
     lensModel = "spherical"
     lensFile = "../../data/lenses/garden-44i.lens"
     lensMmPerUnit = 1000

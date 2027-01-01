@@ -2,6 +2,7 @@
 #include "Ggx.h"
 #include "MathUtils.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <locale>
@@ -10,6 +11,132 @@
 
 namespace vxCore
 {
+namespace
+{
+// SCHOTT glass catalogue, wavelengths in micrometres. See data/lenses/README.md.
+enum Glass { Air, BK7, SK16, SF6 };
+constexpr scalar dLine = 587.5618;
+std::array<scalar,4> indices(scalar nm)
+{
+	const auto x = nm*nm*1e-6;
+	return {1,
+		std::sqrt(1 + 1.03961212*x/(x-.00600069867) + .231792344*x/(x-.0200179144) + 1.01046945*x/(x-103.560653)),
+		std::sqrt(1 + 1.34317774*x/(x-.00704687339) + .241144399*x/(x-.0229005) + .994317969*x/(x-92.7508526)),
+		std::sqrt(1 + 1.77931763*x/(x-.0133714182) + .338149866*x/(x-.0617533621) + 2.08734474*x/(x-174.01759))};
+}
+
+// Imaginary refractive index k, SCHOTT optical glass catalog 2017-01-20b
+// via RefractiveIndex.INFO (CC0). Bracket the full 380–780 nm band.
+struct Extinction { scalar nm, k[3]; };
+constexpr Extinction table[] = {
+	// nm      N-BK7        N-SK16       N-SF6
+	{380,  {2.0740e-08, 8.7780e-08, 2.2166e-06}},
+	{390,  {1.3731e-08, 5.5860e-08, 1.1068e-06}},
+	{400,  {1.0227e-08, 3.8782e-08, 6.2936e-07}},
+	{405,  {9.0558e-09, 3.3961e-08, 4.9718e-07}},
+	{420,  {9.3912e-09, 2.8374e-08, 2.8171e-07}},
+	{436,  {1.1147e-08, 2.6623e-08, 1.9327e-07}},
+	{460,  {1.0286e-08, 2.3617e-08, 1.4616e-07}},
+	{500,  {9.5781e-09, 1.4389e-08, 9.3406e-08}},
+	{546,  {6.9658e-09, 1.0459e-08, 4.9357e-08}},
+	{580,  {9.2541e-09, 1.1111e-08, 3.7298e-08}},
+	{620,  {1.1877e-08, 1.3863e-08, 4.3902e-08}},
+	{660,  {1.2643e-08, 1.2643e-08, 5.1035e-08}},
+	{700,  {8.9305e-09, 8.9305e-09, 3.8205e-08}},
+	{1060, {1.0137e-08, 1.6913e-08, 1.3523e-08}}
+};
+
+std::array<scalar,4> absorption(scalar nm)
+{
+	const auto *b = std::lower_bound(std::begin(table)+1, std::end(table), nm,
+									  [](const Extinction &row, scalar v) { return row.nm < v; });
+	const auto &a = b[-1];
+	const auto t = (nm-a.nm)/(b->nm-a.nm);
+	std::array<scalar,4> result{};
+	for (size_t i = 0; i < 3; ++i)
+		result[i+1] = (4*MU::PI*1e6/nm)*(a.k[i]+t*(b->k[i]-a.k[i])); // mm⁻¹
+	return result;
+}
+}
+
+void TripletLens::specialtySurfaces()
+{
+	const auto &opt = m_settings;
+	const bool split = opt.specialty == "splitDiopter";
+	if (!split && (opt.splitOffset != 0 || opt.splitPower != 1 || opt.splitRotation != 0))
+		throw std::invalid_argument("Split settings require a splitDiopter");
+	if (opt.specialty.empty())
+	{
+		if (opt.ghosts) throw std::invalid_argument("Ghosts require a specialty lens");
+		m_surfaces = readSurfaces(opt.lensFile);
+		return;
+	}
+	if (!opt.lensFile.empty() || opt.stopZ != 0)
+		throw std::invalid_argument("Specialty lenses use a built-in prescription and rear stop");
+	const auto glass = indices(dLine);
+	auto add = [&](scalar z, scalar radius, Glass medium, scalar clear, bool cylinder = false) {
+		m_surfaces.push_back({z, radius == 0 ? 0 : 1/radius, glass[medium], clear, medium, cylinder});
+	};
+	if (opt.specialty == "probe")
+	{
+		// Four cemented relay doublets. Two inversions preserve image parity.
+		auto relay = [&](scalar z) {
+			add(z, 35.083789577039, SK16, 7.4);
+			add(z + 4.8, -8.969530357484, SF6, 7.4);
+			add(z + 6.3, -18.569992442240, Air, 7.4);
+			add(z + 61.75937647016, 18.569992442240, SF6, 7.4);
+			add(z + 63.25937647016, 8.969530357484, SK16, 7.4);
+			add(z + 68.05937647016, -35.083789577039, Air, 7.4);
+		};
+		relay(0);
+		relay(104.79062229006);
+		// Field lens and short-focus objective near the tip.
+		add(187.92793084129, 9.669462287543, SK16, 4);
+		add(190.92793084129, -90.789909868561, Air, 4);
+		add(197.78860312241, -2.920439132622, SF6, 2.1);
+		add(202.41059935600, -3.854721345095, Air, 2.1);
+		add(205.69248038347, 8.511156823353, SF6, 2.1);
+		add(210.85670836091, 7.079171094122, Air, 2.1);
+		add(211.31073726059, -86.446202914495, SK16, 2.3);
+		add(214.01957282504, 73.260480630664, Air, 2.3);
+		add(214.96595577411, -3.705134605527, BK7, 3.3);
+		add(215.16589014051, -29.191320867029, Air, 3.3);
+		return;
+	}
+	// Taking lens shared by the two attachments. Original dispersive
+	// four-element design, optimized for a 24 mm gate and 3 mm rear stop.
+	add(0, 19.818177854349, SF6, 4);
+	add(3.25146421759, -105.450729019038, Air, 4);
+	add(3.93466515429, -14.587959606209, SF6, 5);
+	add(4.71752519358, 30.972630153791, Air, 5);
+	add(5.95003259092, -20.270860819659, SK16, 7);
+	add(10.45954582224, -10.495394603207, Air, 7);
+	add(11.10948716717, 32.943539893680, BK7, 8);
+	add(22.90323483335, 97.580678532439, Air, 8);
+	if (split)
+	{
+		if (!(opt.splitPower > 0 && opt.splitPower <= 10 && std::abs(opt.splitOffset) < 13 &&
+			  std::isfinite(opt.splitRotation)))
+			throw std::invalid_argument("Split diopter needs power in (0,10] D, |offset| < 13 mm and finite rotation");
+		const auto a = std::remainder(opt.splitRotation, 360.)*MU::PI/180;
+		m_cutNormal = {std::cos(a), std::sin(a), 0};
+		// A plano-convex element in air has power (n-1)/|R|, in m⁻¹.
+		add(25, 0, BK7, 13);
+		add(27.5, -1000*(glass[BK7]-1)/opt.splitPower, Air, 13);
+	}
+	else if (opt.specialty == "anamorphic")
+	{
+		// Cylindrical cemented doublets, axes parallel to sensor Y.
+		add(27.27797096428, 37.390039758792, SK16, 11, true);
+		add(30.75015977467, -84.231137010792, SF6, 11, true);
+		add(41.00413101372, 11803.456272875876, Air, 11, true);
+		add(49.79796110345, -97.506775157048, SF6, 16, true);
+		add(52.12573314233, -40.442599223924, SK16, 16, true);
+		add(52.92568303567, 36.921520560722, Air, 16, true);
+	}
+	else throw std::invalid_argument("Unknown specialty lens");
+}
+
 scalar TripletLens::Surface::sag(scalar radius) const
 {
 	// Height relative to the vertex, avoiding cancellation for near-flat faces.
@@ -66,8 +193,9 @@ std::vector<TripletLens::Surface> TripletLens::readSurfaces(const std::string &f
 }
 
 TripletLens::TripletLens(const Settings &s, scalar focusDistance) :
-	m_settings(s), m_surfaces(readSurfaces(s.lensFile))
+	m_settings(s)
 {
+	specialtySurfaces();
 	auto positive = [](scalar x) { return std::isfinite(x) && x > 0; };
 	if (!positive(s.mmPerUnit) || !positive(s.sensorWidth) || !positive(s.stopDiameter) ||
 		(s.stopZ == 0 && s.stopDiameter > 2*m_surfaces.front().clearRadius) ||
@@ -117,8 +245,12 @@ void TripletLens::refocus(scalar focusDistance)
 	const scalar focus = focusDistance*m_settings.mmPerUnit;
 	scalar a = 1, b = 0, c = 0, d = 1, n = 1, z = 0;
 	scalar irisA = 0, irisB = 0;
+	const bool split = m_settings.specialty == "splitDiopter";
+	const bool anamorphic = m_settings.specialty == "anamorphic";
 	for (const auto &s : m_surfaces)
 	{
+		// Set film distance with the clear half of the split diopter.
+		if (split && &s == &m_surfaces[m_surfaces.size()-2]) break;
 		if (m_irisAfter && &s == &m_surfaces[m_irisAfter])
 		{
 			const scalar air = m_settings.stopZ - z;
@@ -128,7 +260,8 @@ void TripletLens::refocus(scalar focusDistance)
 		const scalar shift = (s.z-z)/n;
 		a += shift*c;
 		b += shift*d;
-		const scalar power = (s.index-n)*s.curvature;
+		// The vertical meridian sees the cylinders as plane slabs.
+		const scalar power = s.cylinder ? 0 : (s.index-n)*s.curvature;
 		c -= power*a;
 		d -= power*b;
 		n = s.index;
@@ -137,9 +270,64 @@ void TripletLens::refocus(scalar focusDistance)
 	a += (focus-z)*c;
 	b += (focus-z)*d;
 	const scalar distance = -b/a;
-	if (!(focus > z && a < 0 && c < 0 && distance > 0 && std::isfinite(distance) &&
+	if (!(focus > frontVertex() && a < 0 && c < 0 && distance > 0 && std::isfinite(distance) &&
 		  std::isfinite(-1/c) && std::isfinite(-focus/a)))
 		throw std::invalid_argument("Lens cannot focus at this distance");
+	if (anamorphic)
+	{
+		// Translate the last cemented pair to bring the horizontal
+		// meridian to the same conjugate. The Y solution remains valid
+		// because the translation does not change total air thickness.
+		const auto first = m_surfaces.size()-3;
+		auto residual = [&](scalar front) {
+			scalar h = 1, slope = 1/distance, index = 1, prev = 0;
+			for (size_t i = 0; i < m_surfaces.size(); ++i)
+			{
+				const auto &s = m_surfaces[i];
+				const auto vertex = i < first ? s.z : front + (s.z-m_surfaces[first].z);
+				h += slope*(vertex-prev)/index;
+				slope -= h*(s.index-index)*s.curvature;
+				index = s.index;
+				prev = vertex;
+			}
+			return h + slope*(focus-prev);
+		};
+		scalar lo = 43, hi = 54;
+		const bool sign = residual(lo) > 0;
+		if ((residual(hi)>0) == sign)
+			throw std::invalid_argument("Anamorphic focus outside front group travel");
+		for (unsigned i = 0; i < 52; ++i)
+		{
+			const scalar mid = .5*(lo+hi);
+			if ((residual(mid)>0) == sign) lo = mid;
+			else hi = mid;
+		}
+		const auto shift = .5*(lo+hi) - m_surfaces[first].z;
+		for (size_t i = first; i < m_surfaces.size(); ++i)
+			m_surfaces[i].z += shift;
+	}
+	if (!m_settings.specialty.empty())
+	{
+		// Check physical separation after focus travel. The separation
+		// of coaxial caps is monotonic in their shared radial coordinate.
+		// With a spherical face beside a cylinder, the edge on the Y
+		// axis is a second extremum because the cylindrical sag vanishes.
+		for (size_t i = 0; i < m_surfaces.size(); ++i)
+		{
+			const auto &s = m_surfaces[i];
+			if (!(std::abs(s.curvature)*s.clearRadius < 1))
+				throw std::invalid_argument("Clear aperture exceeds lens radius");
+			for (size_t j = 0; j < i; ++j)
+			{
+				const auto &prev = m_surfaces[j];
+				const auto r = std::min(s.clearRadius, prev.clearRadius);
+				const scalar left = prev.sag(r), right = s.sag(r);
+				if (!(s.z > prev.z && s.z+right > prev.z+left &&
+					  s.z+(s.cylinder ? 0 : right) > prev.z+(prev.cylinder ? 0 : left)))
+					throw std::invalid_argument("Overlapping specialty lens surfaces");
+			}
+		}
+	}
 	m_distance = distance;
 	m_efl = -1/c;
 	m_fieldScale = -focus/a;
@@ -213,7 +401,8 @@ TripletLens::StopSample TripletLens::samplePupil(scalar x, scalar y, scalar u, s
 	return {p, MU::PI/pdf};
 }
 
-TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, scalar v) const
+TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, scalar v,
+									 scalar nm, scalar ghostSample) const
 {
 	const auto stop = m_irisAfter ? samplePupil(filmX, filmY, u, v) : sampleStop(u, v);
 	if (!stop.inversePdf) return {};
@@ -222,43 +411,115 @@ TripletLens::Sample TripletLens::trace(scalar filmX, scalar filmY, scalar u, sca
 	// Projected solid angle of the sampled pupil times the sensor cosine.
 	const scalar cos2 = dir.z()*dir.z();
 	scalar weight = m_settings.exposure*stop.inversePdf*cos2*cos2/(m_distance*m_distance);
-	scalar n = 1;
-	for (const auto &s : m_surfaces)
+	const bool specialty = !m_settings.specialty.empty();
+	const bool split = m_settings.specialty == "splitDiopter";
+	if (specialty && nm != 0 && !(nm >= 380 && nm <= 780))
+		throw std::invalid_argument("Lens wavelength outside 380-780 nm");
+	const bool dispersive = specialty && nm != 0;
+	const auto index = dispersive ? indices(nm) : std::array<scalar,4>{};
+	const auto rates = specialty ? absorption(nm == 0 ? dLine : nm) : std::array<scalar,4>{};
+	const auto size = m_surfaces.size();
+	// Sample either the direct path or an ordered pair of reflecting
+	// faces. The second lies behind the first along the film-to-scene
+	// traversal. Other interfaces transmit at every encounter. This
+	// proposal includes all two-reflection ghosts, including paths with
+	// total internal reflection. No post-process image is added.
+	size_t first = size, second = size;
+	if (m_settings.ghosts)
 	{
-		if (m_irisAfter && &s == &m_surfaces[m_irisAfter])
+		constexpr scalar direct = .8;
+		if (!(ghostSample >= 0 && ghostSample < 1))
+			throw std::invalid_argument("Invalid ghost sample");
+		if (ghostSample < direct)
+			weight /= direct;
+		else
+		{
+			const size_t pairs = size*(size-1)/2;
+			auto id = std::min(pairs-1, size_t((ghostSample-direct)*pairs/(1-direct)));
+			first = 1;
+			while (id >= first) { id -= first; ++first; }
+			second = id;
+			weight *= pairs/(1-direct);
+		}
+	}
+	const bool ghost = first != size;
+	scalar n = 1;
+	scalar rate = 0, depth = 0;
+	bool backward = false;
+	for (size_t i = 0; i < size; )
+	{
+		const auto &s = m_surfaces[i];
+		if (m_irisAfter && i == m_irisAfter)
 		{
 			if (!(dir.z() > 0)) return {};
 			const auto hit = p + dir*((m_settings.stopZ-p.z())/dir.z());
 			if (!insideStop(hit)) return {};
 		}
-		const auto q = p-v3s(0,0,s.z);
+		// Reverse traversal solves the same cap equation with a negative
+		// parameter. A cylinder has no Y component in its sag or normal.
+		const auto d = backward ? dir.inverted() : dir;
+		const auto q = v3s(p.x(),s.cylinder ? 0 : p.y(),p.z()-s.z);
 		const scalar k = s.curvature;
-		// k |q+t d|^2 = 2 (q.z + t d.z). The incident-facing root
-		// is (b - sqrt(det))/k. Rationalize it for long radii and
-		// planes. In thick glass the ray can start behind the centre
-		// of a negative-radius face, where b < 0 and the direct form
-		// avoids cancellation instead.
-		const scalar b = dir.z()-k*q.dot(dir), c = k*q.dot(q)-2*q.z();
-		const scalar det = b*b-k*c;
-		if (!(det > 0) || !std::isfinite(det) || (k == 0 && b <= 0)) return {};
+		const scalar quadratic = s.cylinder ? k*(d.x()*d.x()+d.z()*d.z()) : k;
+		const scalar b = d.z()-k*q.dot(d), c = k*q.dot(q)-2*q.z();
+		const scalar det = b*b-quadratic*c;
+		if (!(det > 0) || !std::isfinite(det) || (quadratic == 0 && b <= 0)) return {};
 		const scalar root = std::sqrt(det);
-		const scalar t = b >= 0 ? c/(b+root) : (b-root)/k;
-		if (!(t >= 0) || !std::isfinite(t)) return {};
-		p = p+dir*t;
+		const scalar t = b >= 0 ? c/(b+root) : (b-root)/quadratic;
+		if (!(backward ? t <= 0 : t >= 0) || !std::isfinite(t)) return {};
+		depth += rate*std::abs(t);
+		p = p+d*t;
 		// Only the cap containing the prescribed vertex is physical.
 		if (!(1-k*(p.z()-s.z) > 0 && p.x()*p.x()+p.y()*p.y() <= s.clearRadius*s.clearRadius)) return {};
-		const auto normal = (v3s::constZ-(p-v3s(0,0,s.z))*k).unit();
-		const scalar ci = std::min(1., normal.dot(dir)), eta = n/s.index;
+		if (split && i >= size-2 && p.dot(m_cutNormal) >= m_settings.splitOffset)
+		{
+			// Open half of the filter. Reject rays hitting the blackened
+			// cut face from either side and ghosts on the missing glass.
+			if (backward || i == size-1 || first != size || !(dir.z() > 0)) return {};
+			const auto &front = m_surfaces.back();
+			const auto projection = dir.dot(m_cutNormal);
+			if (projection < 0)
+			{
+				const auto edge = p + dir*((m_settings.splitOffset-p.dot(m_cutNormal))/projection);
+				const auto r = std::hypot(edge.x(),edge.y());
+				if (r <= front.clearRadius && edge.z() <= front.z+front.sag(r)) return {};
+			}
+			p = p + dir*((front.z-p.z())/dir.z());
+			if (std::hypot(p.x(),p.y()) > front.clearRadius) return {};
+			break;
+		}
+		const auto delta = v3s(p.x(),s.cylinder ? 0 : p.y(),p.z()-s.z);
+		auto normal = (v3s::constZ-delta*k).unit();
+		if (backward) normal.invert();
+		// The film-side interface can only be visited in reverse when
+		// selected for reflection. Its incident medium is then glass.
+		const auto &target = backward && i ? m_surfaces[i-1] : s;
+		const auto next = backward && i == 0 ? 1 : dispersive ? index[target.glass] : target.index;
+		const scalar ci = std::min(1., normal.dot(dir)), eta = n/next;
 		if (!(ci > 0)) return {};
 		scalar ct;
 		const scalar reflectance = GgxBrdf::dielectricFresnel(ci, eta, ct);
-		if (!(ct > 0)) return {};
-		// The radiance index ratios telescope because both ends are air.
-		weight *= 1-reflectance;
-		dir = (dir*eta+normal*(ct-eta*ci)).unit();
-		n = s.index;
+		if ((!backward && i == first) || (backward && i == second))
+		{
+			weight *= reflectance;
+			if (!(weight > 0)) return {};
+			dir = (dir-normal*(2*ci)).unit();
+			first = size;
+			backward = !backward;
+		}
+		else
+		{
+			if (!(ct > 0)) return {};
+			// The radiance index ratios telescope because both ends are air.
+			weight *= 1-reflectance;
+			dir = (dir*eta+normal*(ct-eta*ci)).unit();
+			n = next;
+			rate = rates[target.glass];
+		}
+		if (backward) --i;
+		else ++i;
 	}
 	if (!(dir.z() > 0)) return {};
-	return {p, dir, weight};
+	return {p, dir, depth > 0 ? weight*std::exp(-depth) : weight, ghost};
 }
 }

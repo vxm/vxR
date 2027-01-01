@@ -4,6 +4,8 @@ The GGX `conductor` setting selects one of the three immutable profiles below. T
 
 ## Quartz and sand
 
+The original RGB profiles and their calibrations follow. With `spectralTransport = 1`, [wavelength-dependent transport](quartz-transport.md) uses the same inputs and a new fit at the dispersive 550 nm index.
+
 The two [mineral profiles](../../source/MineralOptics.cpp) use different experiments. Each rate is per metre of travel in solid mineral. Air pores have no mineral extinction. These are RGB approximations with distinct uncertainties.
 
 ### Vein quartz

@@ -48,7 +48,7 @@ void stainOpticsTest()
 
 // Approximate the 45°/nadir measurement by reciprocity, averaging
 // the outgoing 40–50° annulus.
-void sandStainTest(bool fit)
+void sandStainTest(bool fit, unsigned spectralTrials = 0)
 {
     auto stain = SandStain::limonite();
     // Record shell lengths once and replay only extinction for the fit.
@@ -85,11 +85,22 @@ void sandStainTest(bool fit)
     struct Exit { scalar distance, flux; };
     std::vector<Exit> exits;
     CompensatedSum reflection;
-    const unsigned count = fit ? 80000 : 20000;
+    const unsigned count = spectralTrials ? 3*spectralTrials : fit ? 80000 : 20000;
+    std::array<CompensatedSum,3> measured;
+    // Red and the three-band sum for the paired delta-method error.
+    CompensatedSum red2, total2, cross;
+    std::array<scalar,3> paired{};
     const scalar lo = std::cos(50*MU::PI/180), hi = std::cos(40*MU::PI/180);
     for (unsigned i = 0; i < count; ++i)
     {
-        PathRng::beginSample(fit ? 1271 : 3091, 821, i);
+        std::optional<SpectralPath::Scope> spectrum;
+        const auto band = i%3;
+        paired[band] = 0;
+        // Pair launches across the three field bands. Equal weight at
+        // integer wavelengths, with half weight at the shared endpoints.
+        PathRng::beginSample(spectralTrials ? 5053 : fit ? 1271 : 3091, 821, spectralTrials ? i/3 : i);
+        if (spectralTrials)
+            spectrum.emplace(SpectralPath::at(600 - 100*band + unsigned(MU::getRand(100)+.5)));
         const v3s point{MU::getRand()-.5, -.0001, MU::getRand()-.5};
         SandContact contact;
         check(!support.subsurfaceExposed(point, &contact) && contact.bed, "missing sand sample");
@@ -100,7 +111,9 @@ void sandStainTest(bool fit)
             const scalar mu = lo + (hi-lo)*MU::getRand(), phi = 2*MU::PI*MU::getRand();
             const scalar r = std::sqrt(1-mu*mu);
             const auto e = frame.evaluate({r*std::cos(phi), mu, r*std::sin(phi)});
-            reflection.add(e.projected.r()*2*MU::PI*(hi-lo));
+            const auto flux = e.projected.r()*2*MU::PI*(hi-lo);
+            if (spectralTrials) paired[band] = flux;
+            else reflection.add(flux);
         }
         PathRng::Scope branch(PathRng::kWalk);
         const auto entry = frame.enter();
@@ -114,16 +127,41 @@ void sandStainTest(bool fit)
                 // This bed has no chips. The live weight in fromSurface
                 // remains neutral even after repeated internal reflections.
                 const auto d = stats.shellMetres.value();
-                const auto expected = weight*stain.transmission(d*stain.loading);
+                const auto expected = spectralTrials ? weight : weight*stain.transmission(d*stain.loading);
                 check(std::abs(w.r()-expected.r()) < 1e-11 && std::abs(w.g()-expected.g()) < 1e-11 &&
                       std::abs(w.b()-expected.b()) < 1e-11, "exit did not apply the whole stain path once");
                 const auto mu = event.direction.y();
                 if (!event.reflected && event.weight > 0 && mu >= lo && mu <= hi)
-                    exits.push_back({d, weight.r()*event.weight});
+                {
+                    if (spectralTrials) paired[band] += w.r()*event.weight;
+                    else exits.push_back({d, weight.r()*event.weight});
+                }
             };
             walk.fromSurface(support, contact, entry.direction, weight);
         }
         PathRng::endSample();
+        if (spectralTrials && band == 2)
+        {
+            for (unsigned j = 0; j < 3; ++j) measured[j].add(paired[j]);
+            const auto t = paired[0]+paired[1]+paired[2];
+            red2.add(paired[0]*paired[0]);
+            total2.add(t*t);
+            cross.add(paired[0]*t);
+        }
+    }
+    if (spectralTrials)
+    {
+        const auto norm = spectralTrials*(hi*hi-lo*lo);
+        const auto r = measured[0].value()/norm, g = measured[1].value()/norm, b = measured[2].value()/norm;
+        const auto ratio = r/(r+g+b);
+        const auto residual = red2.value() + ratio*(ratio*total2.value() - 2*cross.value());
+        const auto se = std::sqrt(residual*spectralTrials/(spectralTrials-1))/((r+g+b)*norm);
+        std::cout << "Spectral sand: " << spectralTrials << " launches per band, BRF "
+                  << r << ' ' << g << ' ' << b << ", red fraction " << ratio << ", SE " << se << '\n';
+        check(r > g && g > b && b > 0 && std::abs(ratio-.404) < 4*se+.005 &&
+              se > 0 && se < 2/std::sqrt(scalar(spectralTrials)),
+              "unexpected wavelength-resolved sand response");
+        return;
     }
     check(!exits.empty(), "no exits in sand measurement annulus");
     // Lambertian unit reflectance integrated over the same annulus.

@@ -81,41 +81,53 @@ scalar intensity(const std::vector<Mode> &series, scalar mu)
 }
 }
 
+const std::array<scalar, QuartzPhase::bins + 1> &QuartzPhase::grid()
+{
+	static const auto nodes = [] {
+		std::array<scalar, bins+1> result{};
+		for (unsigned i = 0; i <= bins; ++i)
+			result[i] = std::cos(MU::PI * i / bins);
+		return result;
+	}();
+	return nodes;
+}
+
 QuartzPhase::QuartzPhase()
 {
-	for (unsigned i = 0; i <= bins; ++i)
-		cosine[i] = std::cos(MU::PI * i / bins);
+	for (unsigned c = 0; c < bands.size(); ++c)
+		tabulate(bands[c], wavenumber[c], hostIor);
+}
+
+void QuartzPhase::tabulate(Band &band, scalar waveNumber, scalar host)
+{
+	const auto &cosine = grid();
 	// For spheres, the mean intercept is 4r/3. Matching the observed
 	// volume fraction and intercept preserves the geometrical hit rate.
 	constexpr scalar radius = .75 * chord;
-	for (unsigned c = 0; c < bands.size(); ++c)
+	const scalar x = 2 * MU::PI * host * radius * (100 * waveNumber);
+	const auto series = modes(x, waterIor(1e4 / waveNumber) / host);
+	CompensatedSum area, moment;
+	band.cdf[0] = 0;
+	for (unsigned i = 1; i <= bins; ++i)
 	{
-		auto &band = bands[c];
-		const scalar x = 2 * MU::PI * hostIor * radius * (100 * wavenumber[c]);
-		const auto series = modes(x, waterIor(1e4 / wavenumber[c]) / hostIor);
-		CompensatedSum area, moment;
-		band.cdf[0] = 0;
-		for (unsigned i = 1; i <= bins; ++i)
-		{
-			// Four-point Gauss-Legendre integration over d(cos theta).
-			const scalar half = (cosine[i-1] - cosine[i]) * .5;
-			const scalar mid = (cosine[i-1] + cosine[i]) * .5;
-			auto pair = [&](scalar node, scalar weight) {
-				for (const scalar mu : {mid - node * half, mid + node * half})
-				{
-					const scalar mass = half * weight * intensity(series, mu);
-					area.add(mass);
-					moment.add(mu * mass);
-				}
-			};
-			pair(.339981043584856265, .652145154862546143);
-			pair(.861136311594052575, .347854845137453857);
-			band.cdf[i] = area.value();
-		}
-		band.efficiency = area.value() / (x*x);
-		band.meanCosine = moment.value() / area.value();
-		for (auto &p : band.cdf) p /= area.value();
+		// Four-point Gauss-Legendre integration over d(cos theta).
+		const scalar half = (cosine[i-1] - cosine[i]) * .5;
+		const scalar mid = (cosine[i-1] + cosine[i]) * .5;
+		auto pair = [&](scalar node, scalar weight) {
+			for (const scalar mu : {mid - node * half, mid + node * half})
+			{
+				const scalar mass = half * weight * intensity(series, mu);
+				area.add(mass);
+				moment.add(mu * mass);
+			}
+		};
+		pair(.339981043584856265, .652145154862546143);
+		pair(.861136311594052575, .347854845137453857);
+		band.cdf[i] = area.value();
 	}
+	band.efficiency = area.value() / (x*x);
+	band.meanCosine = moment.value() / area.value();
+	for (auto &p : band.cdf) p /= area.value();
 }
 
 const QuartzPhase &QuartzPhase::get()

@@ -31,7 +31,8 @@ public:
 		kManifold = 14,
 		kVolume = 15,
 		kWalk = 16,
-		kLight = 17
+		kLight = 17,
+		kWavelength = 18
 	};
 
 	static void setEnabled(bool enabled);

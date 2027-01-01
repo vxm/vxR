@@ -436,13 +436,28 @@ void Scene::buildCameras()
 				throw std::invalid_argument("Expected pixelFilter \"box\" or \"legacy\"");
 			m_camera->setBoxFilter(filter->asString() == "box");
 		}
+		auto flag = [&](const char *key, bool fallback) {
+			const auto *v = node->attribute(key);
+			if (!v) return fallback;
+			if (v->valueType != ValueType::kInt || (v->asInt() != 0 && v->asInt() != 1))
+				throw std::invalid_argument(std::string(key) + " expects 0 or 1");
+			return v->asInt() == 1;
+		};
+		const bool splitControls = node->attribute("splitPower") || node->attribute("splitOffsetMM") ||
+								   node->attribute("splitRotation");
+		bool specialty = false;
 		if (const auto *model = node->attribute("lensModel"))
 		{
-			if (model->valueType != ValueType::kString ||
-				(model->asString() != "triplet" && model->asString() != "spherical"))
+			if (model->valueType != ValueType::kString)
+				throw std::invalid_argument("Expected a string for lensModel");
+			const auto name = model->asString();
+			specialty = name == "anamorphic" || name == "splitDiopter" || name == "probe";
+			if (name != "triplet" && name != "spherical" && !specialty)
 				throw std::invalid_argument("Unknown camera lensModel");
+			if (name != "splitDiopter" && splitControls)
+				throw std::invalid_argument("Split controls require lensModel \"splitDiopter\"");
 			TripletLens::Settings lens;
-			if (model->asString() == "spherical")
+			if (name == "spherical")
 			{
 				const auto *file = node->attribute("lensFile");
 				if (!file || file->valueType != ValueType::kString || file->asString().empty())
@@ -458,6 +473,23 @@ void Scene::buildCameras()
 				if (a->valueType == ValueType::kScalar) return a->asScalar();
 				throw std::invalid_argument(std::string("Expected a number for ") + key);
 			};
+			lens.ghosts = flag("lensGhosts", false);
+			if (specialty)
+			{
+				if (node->attribute("pupilSampling") || read("stopZMM", 0) != 0)
+					throw std::invalid_argument("Specialty lenses use a fixed rear stop");
+				lens.specialty = name;
+				lens.sensorWidth = name == "probe" ? 6 : 24;
+				lens.stopDiameter = name == "probe" ? 1.4 : 3;
+				// Fixed gains near unit on-axis throughput for the nominal
+				// straight seven-blade stop. Refocusing never changes gain.
+				lens.exposure = name == "probe" ? 4500 : name == "anamorphic" ? 545 : 423;
+				lens.splitPower = read("splitPower", lens.splitPower);
+				lens.splitOffset = read("splitOffsetMM", lens.splitOffset);
+				lens.splitRotation = read("splitRotation", lens.splitRotation);
+			}
+			else if (lens.ghosts)
+				throw std::invalid_argument("Lens ghosts require a specialty lens");
 			lens.mmPerUnit = read("lensMmPerUnit", lens.mmPerUnit);
 			lens.sensorWidth = read("sensorWidthMM", lens.sensorWidth);
 			lens.stopDiameter = read("stopDiameterMM", lens.stopDiameter);
@@ -478,8 +510,10 @@ void Scene::buildCameras()
 			lens.blades = static_cast<unsigned>(blades);
 			m_camera->setTriplet(lens);
 		}
-		else if (node->attribute("lensFile") || node->attribute("stopZMM") || node->attribute("pupilSampling"))
+		else if (node->attribute("lensFile") || node->attribute("stopZMM") || node->attribute("pupilSampling") ||
+				 node->attribute("lensGhosts") || splitControls)
 			throw std::invalid_argument("Missing lensModel for physical camera settings");
+		m_camera->setSpectralTransport(flag("spectralTransport", specialty));
 		node->bind(m_camera);
 	}
 }

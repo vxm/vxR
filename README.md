@@ -488,13 +488,19 @@ For a matched comparison, use the Fallen Venus settings above with `name=fallen-
 
 [Fallen Quartz](scenes/brutalist/fallen-quartz.vx) shares all 9,939 placements with [Fallen Grit](scenes/brutalist/fallen-grit.vx). The 321 quartz pieces on the dunes and 1,493 quartz grains on the sculpture use a rough GGX boundary and a subsurface random walk. The chips and supporting sand have [measurement-based optical profiles](data/spectra/README.md#quartz-and-sand). The camera, HDR dome, copper, terrain meshes and other stones stay fixed. The generator writes both scenes together.
 
-Both profiles use one world unit per metre and set IOR to 1.542. If you specify `ior` explicitly, it must agree. Absorption accumulates over the distance travelled in each solid, including the last segment to a boundary. Scattering samples a separate free flight. The calculations remain binary64 RGB.
+Both profiles use one world unit per metre. An explicit `ior` must agree with the RGB reference value 1.542. [Fallen Quartz](scenes/brutalist/fallen-quartz.vx) now sets `spectralTransport = 1` on its `vxCamera`. This replaces the reference index at every quartz boundary with the index at the sampled wavelength. Set it to 0 for the original three-band chip and grey substrate. The following settings select the physical materials in either mode.
 
 - On the chip shader, `subsurfaceOptics = "veinQuartz"` requires `roughBoundary = 1`. The profile uses three bands of crystalline-quartz optical data and calculates scattering from a measured fraction and size of fluid inclusions. The angular distribution comes from a spherical water-inclusion model. Omit the legacy mean free path, anisotropy, density and absorption variations and vein colour. Instance tints no longer set the survival probability of this walk.
 - On the supporting dry sand shader, `sandOptics = "quartzQS550"` requires `sandSurfaceTransport = 1`, a positive grain radius and a chip referencing the bed with `subsurfaceSandReturn = 1`. Omit `sandScatterDistance`. The profile replaces both the pigment-based absorption and internal scattering rate. Its single-wavelength fit applies equally to RGB, so the old ochre pigment no longer colours transmission. The nominal grain diameter and spacing are both 0.31 mm.
 - Fallen Quartz also sets `sandStain = "limonite"` on the supporting sand. It requires `sandOptics = "quartzQS550"`. Remove just the `sandStain` line for the neutral quartz control. Other scenes keep their original behaviour.
 
-The [iron stain](data/spectra/README.md#iron-stained-sand) absorbs light along the path through thin coatings on about 42% of quartz grains. The walk accumulates the distance through the coatings across scattering, internal reflections and chip transfers. Clear cores and air gaps add no stain absorption. At an exit the renderer integrates the filter from 380 to 780 nm under D65 and applies it to linear RGB. The mineral spectrum, stained grain count and sand reflectance come from separate samples. This is a model for pale yellow sand. Absolute colour under an arbitrary light source remains uncertain.
+The [iron stain](data/spectra/README.md#iron-stained-sand) absorbs light along the path through thin coatings on about 42% of quartz grains. Clear cores and air gaps add no stain absorption. RGB mode integrates the accumulated filter under D65 at each exit. Spectral mode applies Beer–Lambert absorption on each coating segment at the path wavelength. The mineral spectrum, stained grain count and sand reflectance come from separate samples.
+
+#### Wavelength-dependent transport
+
+The camera draws one wavelength per sample on a 1 nm grid from 380 through 780 nm. The same selection drives the lens, quartz refraction, Fresnel reflection, internal absorption, scattering distance and direction, sand contacts, chip transfers and every return to air. The [mineral model](data/spectra/quartz-transport.md) includes dispersive quartz, wavelength-dependent Mie scattering in the chips and a fresh sand calibration at 550 nm. The internal sand scattering rate stays fixed across wavelengths. A scalar effective refractive index approximates randomly oriented crystals. Polarization and birefringent splitting remain open.
+
+Each sample projects to linear sRGB with the CIE 1931 observer, D65 and inverse wavelength probability. The seven additive passes and the beauty use the same signed projection and compensated binary64 sums. Low sample counts can show colour noise or negative channels. The output remains RGB. Existing HDR skies and ordinary RGB materials supply a [reconstructed spectrum](data/spectra/quartz-transport.md#sampling-and-colour) for each combined path contribution. A three-channel source cannot identify a unique spectrum.
 
 For partially buried `vxInstance` objects using `roughBoundary = 1`, `subsurfaceBed = "sand drifts"` names one or more opaque supports separated by spaces. Use active `vxHeightField` or non-prototype `vxGeometry` nodes. The rim grains use `"venus deposits"` for the copper and settled sand. Beneath a support's upper surface along world Y, a quartz face cannot sample direct light or the environment. Internal reflections can continue.
 
@@ -519,7 +525,7 @@ At the exposed sand surface, paths can enter or leave through actual mesh triang
 
 The bed follows the upper surface along world Y. Copper, opaque gravel, open gaps and crossings into other beds terminate the buried path. The model does not resolve cavities under overhangs or light escaping through open side walls.
 
-The [standalone test](tools/test_quartz.cpp) checks RGB transmission, first-scatter probabilities, angular moments, whole-grain albedo and porosity. It checks all 321 floor chips, both directions across the surface, a 50 µm gap between two chips, the earlier contact controls, an analytic half-space and obstruction by copper, gravel and holes. It checks coating thickness and spectral response, then compares identical launches with and without the stain. It creates no images. The last two commands optionally repeat the neutral grain and stain fits without editing the source.
+The [standalone test](tools/test_quartz.cpp) checks the wavelength sampler and sensor, RGB controls, 600,000 spectral chip flights, coating thickness, whole-grain albedo, porosity, all 321 floor chips, a 50 µm gap and the path from the probe tip to a chip. It creates no images. The last four commands optionally reproduce the original two fits, the dispersive substrate fit and a 1.2 million path bed measurement.
 
 ```sh
 cmake -S . -B build/quartz-check -DCMAKE_BUILD_TYPE=Release
@@ -527,6 +533,8 @@ cmake --build build/quartz-check --target vxr_quartz_test -j 3
 ./build/quartz-check/vxr_quartz_test
 ./build/quartz-check/vxr_quartz_test --fit-sand
 ./build/quartz-check/vxr_quartz_test --fit-stain
+./build/quartz-check/vxr_quartz_test --fit-spectral-sand
+./build/quartz-check/vxr_quartz_test --spectral-bed
 ```
 
 In path sampling, walk index zero now belongs to the entry direction. Interior steps start at one so the first free flight uses fresh random draws. This changes seeded subsurface results. Use the same updated build for both sides of future comparisons. The [slider](scenes/brutalist/compare.html#quartz) expects `fallen-grit-4k` and `fallen-quartz-4k` files.
@@ -668,6 +676,26 @@ python3 -B tools/garden_optics.py
 ./build/vxR -r -scene images/garden_paths/triplet-2mm-box.vx --res 3840x2160 --samples 192 --seed 271828 --threads 1 --accel bvh --split-glass --light-paths --out garden_paths/triplet-2mm-box-4k.png --stats-out images/garden_paths/triplet-2mm-box-4k.json
 ./build/vxR -r -scene images/garden_paths/portrait-quartz.vx --res 3840x2160 --samples 192 --seed 271828 --threads 2 --accel bvh --split-glass --light-paths --out garden_paths/quartz-portrait-4k.png --stats-out images/garden_paths/quartz-portrait-4k.json
 ~~~
+
+### Specialty compound lenses
+
+Three [original optical designs](data/lenses/README.md) trace rays through spherical, planar and cylindrical glass surfaces. They use the physical camera's `lensMmPerUnit`, `focusDistance`, blade settings, gate width, stop diameter and fixed gain. Omit `lensFile`, `stopZMM` and `pupilSampling`. These designs have a rear stop. Set `spectralTransport = 0` for a 587.5618 nm lens control and RGB scene paths. The default for these three cameras is 1. Older cameras keep their RGB default and older prescription files retain their fixed glass indices.
+
+| `lensModel` | Default gate / stop | Default gain | Optical behavior |
+|---|---|---:|---|
+| `"anamorphic"` | 24 / 3 mm | 545 | Movable cylindrical doublets. The captured image stays squeezed. The central Garden measurement suggests about 1.37× horizontal expansion for viewing. |
+| `"splitDiopter"` | 24 / 3 mm | 423 | Set the far focus normally. `splitPower` sets 0 < power ≤ 10 dioptres, default 1. `splitOffsetMM` moves the edge within ±13 mm and `splitRotation` rotates its normal in degrees. |
+| `"probe"` | 6 / 1.4 mm | 4500 | A 215.17 mm relay and macro objective. The chip study uses 242 mm from the rear stop, leaving 26.83 mm in front of the lens. |
+
+For these models `lensGhosts = 1` samples direct and two-reflection paths, including the additional distances through glass. It defaults to 0. Surfaces are uncoated. Higher orders, diffraction and sensor reflections remain outside the model. No streaks or extra glow are painted onto the image.
+
+The [non-image lens tests and scene generator](docs/specialty-lenses.md) use the Garden's rabbit and tiger opening, then two chips in Fallen Quartz. From the repository root, the following commands check focus, defocus, field transmission, dispersion and ghost energy. The last command also writes three complete camera variants to a fresh directory with a two-worker limit. It does not start the renderer.
+
+```sh
+cmake -S . -B build/quartz-check -DCMAKE_BUILD_TYPE=Release
+cmake --build build/quartz-check --target vxr_specialty_test -j 2
+./build/quartz-check/vxr_specialty_test --write-scenes build/lens-studies
+```
 
 ### Spherical lens files
 

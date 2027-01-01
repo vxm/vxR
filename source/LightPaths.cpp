@@ -1,4 +1,5 @@
 #include "LightPaths.h"
+#include "SpectralPath.h"
 #include "Denoise.h"
 #include "RgbNpy.h"
 #include <algorithm>
@@ -26,7 +27,9 @@ void PathPixel::add(const PathSums &sample, scalar weight)
 {
 	for (unsigned i = 0; i < pathCount; ++i)
 	{
-		const Color c = sample[i].value() * weight;
+		const auto rgb = sample[i].value();
+		const auto *band = SpectralPath::current();
+		const Color c = (band ? band->project(rgb) : rgb) * weight;
 		sums[i].add(c);
 		if (sharp(i))
 		{

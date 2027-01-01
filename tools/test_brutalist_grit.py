@@ -19,6 +19,10 @@ class GritTests(unittest.TestCase):
         counts = {"sand drifts": 0, "venus deposits": 0}
         self.assertEqual(sum('name = "quartz"' in node for node in a), 1)
         for opaque, crystal in zip(a, b):
+            if 'type = "vxCamera"' in opaque:
+                self.assertEqual(grit.spectral_camera(opaque), crystal)
+                self.assertEqual(crystal.count("spectralTransport = 1"), 1)
+                continue
             if 'name = "quartz"' in opaque:
                 self.assertEqual(grit.packed_bed(opaque), crystal)
                 packing = ('    sandGrainRadius = 0.000155\n    sandOptics = "quartzQS550"\n'

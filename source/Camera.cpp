@@ -1,4 +1,5 @@
 #include "Camera.h"
+#include "SpectralPath.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -121,6 +122,7 @@ void Camera::setTriplet(const TripletLens::Settings &settings)
 	if (!std::isfinite(m_vApTan) || !(std::abs(m_vApTan) > 0))
 		throw std::invalid_argument("Triplet needs a finite sensor gate");
 	m_triplet.emplace(settings, m_focusDistance);
+	m_ghosts = settings.ghosts;
 }
 
 Ray Camera::ray(const v2s &coord, Sampler &sampler, scalar *importance) const
@@ -142,7 +144,10 @@ Ray Camera::ray(const v2s &coord, Sampler &sampler, scalar *importance) const
 	{
 		const scalar scale = m_triplet->sensorWidth() / (2*std::abs(m_vApTan));
 		const scalar u = MU::getRand();
-		const auto lens = m_triplet->trace(-compY*scale, -compX*scale, u, MU::getRand());
+		const auto v = MU::getRand();
+		const auto *band = SpectralPath::current();
+		const auto lens = m_triplet->trace(-compY*scale, -compX*scale, u, v,
+										 band ? band->nm : 0, m_ghosts ? MU::getRand() : .5);
 		if (importance) *importance = lens.weight;
 		const scalar k = std::sqrt(.5);
 		auto orient = [k](const v3s &p) {

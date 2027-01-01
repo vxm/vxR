@@ -29,10 +29,12 @@ struct Reflected { double power, moment; };
 // Uniform illumination of a projected disk. Split the first Fresnel event
 // analytically, then follow the transmitted branch until it leaves the sphere.
 template<class Record>
-inline Reflected sample(double scattering, unsigned seed, unsigned count, Record record)
+inline Reflected sample(double scattering, unsigned seed, unsigned count, double n, Record record)
 {
     using namespace vxCore;
-    constexpr double radius = .000155, n = 1.542;
+    constexpr double radius = .000155;
+    if (!(n >= 1 && std::isfinite(n)))
+        throw std::invalid_argument("invalid sand index");
     if (!(scattering > 0 && std::isfinite(scattering)))
         throw std::invalid_argument("expected positive scattering");
     std::mt19937_64 rng(seed);
@@ -82,13 +84,13 @@ inline Reflected sample(double scattering, unsigned seed, unsigned count, Record
 } // namespace detail
 
 // Independent seed, fresh free flights and no fit weights.
-inline Moments check(double absorption, double scattering)
+inline Moments check(double absorption, double scattering, double index = 1.542)
 {
     if (!(absorption >= 0 && std::isfinite(absorption)))
         throw std::invalid_argument("expected nonnegative absorption");
     vxCore::CompensatedSum power, moment;
     constexpr unsigned count = 131072;
-    const auto reflected = detail::sample(scattering, 7351, count, [&](const detail::Flight &p) {
+    const auto reflected = detail::sample(scattering, 7351, count, index, [&](const detail::Flight &p) {
         const double w = p.transmission * std::exp(-absorption * p.length);
         power.add(w);
         moment.add(w * p.cosine);
@@ -100,13 +102,13 @@ inline Moments check(double absorption, double scattering)
 // Opt-in recalibration. Fixed samples make the Newton solve deterministic.
 // N isotropic scatters along total distance L have likelihood proportional
 // to s^N exp(-sL). Reweighting includes the final flight to the interface.
-inline Coefficients fit()
+inline Coefficients fit(double index = 1.542)
 {
     constexpr unsigned count = 1048576;
     constexpr double proposal = 7000;
     std::vector<detail::Flight> paths;
     paths.reserve(count);
-    const auto reflected = detail::sample(proposal, 1729, count, [&](auto p) { paths.push_back(p); });
+    const auto reflected = detail::sample(proposal, 1729, count, index, [&](auto p) { paths.push_back(p); });
     double a = 100, s = proposal;
     for (unsigned k = 0; k < 8; ++k)
     {

@@ -111,6 +111,8 @@ Attribute SceneParser::parseAttribute(const std::string &txt)
 			field == "subsurfaceSandReturn" || field == "sandSurfaceTransport" ||
 			field == "subsurfaceOptics" || field == "sandOptics" || field == "sandStain" ||
 			field == "sandGrainRadius" || field == "sandScatterDistance" ||
+			field == "lensModel" || field == "spectralTransport" || field == "lensGhosts" ||
+			field == "splitPower" || field == "splitOffsetMM" || field == "splitRotation" ||
 			field == "blockVariation" || field == "circleStrength" || field == "circlePattern" ||
 			field == "interiorPalette" || field == "roll")
 			throw std::invalid_argument("Malformed scene attribute: " + field);

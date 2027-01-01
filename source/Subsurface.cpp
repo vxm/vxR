@@ -92,6 +92,9 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 	const auto &bed = *contact.bed;
 	const auto &sand = *contact.shader->ggx();
 	const auto spacing = sand.sandGrainSize;
+	const auto *band = SpectralPath::current();
+	const auto *host = band && sand.sandOptics ? &MineralOptics::spectralSand(band->nm) : sand.sandOptics;
+	const auto bedIor = sand.interfaceIor();
 	const SandPacking::Packing packing{sand.sandGrainRadius/spacing, sand.sandSeed};
 	const auto start = p;
 	const bool connected = walk && sand.sandSurfaceTransport;
@@ -102,7 +105,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		grain = packing.at(gridPoint());
 	if (source)
 	{
-		const auto exit = source->boundary.sampleExit(grain ? sand.ior : 1);
+		const auto exit = source->boundary.sampleExit(grain ? bedIor : 1);
 		if (!(exit.weight > 0)) return false;
 		if (!exit.reflected && !(packing.radius > 0))
 			return source->layer.scatterFromSand(contact, exit, dir, weight);
@@ -141,11 +144,11 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		const auto next = packing.next(origin, velocity/speed, grain);
 		scalar length = next.distance;
 		bool collision = false;
-		if (grain && (sand.sandOptics || sand.sandScatterDistance > 0))
+		if (grain && (host || sand.sandScatterDistance > 0))
 		{
 			// Convert the profile's world metres to lattice units. The
 			// legacy scattering length is already in material coordinates.
-			const scalar flight = sand.sandOptics ? sand.sandOptics->flight(weight)*speed :
+			const scalar flight = host ? host->flight(weight)*speed :
 				-(sand.sandScatterDistance/spacing)*std::log1p(-MU::getRand());
 			if (flight < length)
 			{
@@ -178,7 +181,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 					crossed = true;
 					if (stats) ++stats->neighbours;
 				}
-				if (!sand.sandOptics) pigment = grainPigment(chip, contact, *grain);
+				if (!host) pigment = grainPigment(chip, contact, *grain);
 				stained = sand.sandStain && sand.sandStain->coated(*grain, sand.sandSeed);
 				previous = grain;
 			}
@@ -188,11 +191,15 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 			{
 				const auto shell = sand.sandStain->shellLength(
 					origin-*grain, velocity/speed, distance*speed, packing.radius)/speed;
-				pigmentMetres.add(shell*sand.sandStain->loading);
+				// A single wavelength can absorb immediately, including
+				// before the next roulette decision. RGB defers to exit.
+				const auto d = shell*sand.sandStain->loading;
+				if (band) weight *= std::exp(-band->limoniteRate*d);
+				else pigmentMetres.add(d);
 				if (stats) stats->shellMetres.add(shell);
 			}
-			if (sand.sandOptics)
-				sand.sandOptics->apply(distance, collision && !clipped, dir, weight);
+			if (host)
+				host->apply(distance, collision && !clipped, dir, weight);
 			else
 				weight *= grainTransmission(pigment, (clipped ? p.distance(end)*speed : length)/(2*packing.radius));
 			if (!(weight.r() + weight.g() + weight.b() > 0)) return false;
@@ -240,7 +247,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 			if (!(n.dot(dir) < 0)) return false;
 			const auto frame = interfaceFrame(*dest, *medium, reentry, n, dir.inverted());
 			if (!frame.valid()) return false;
-			const auto event = frame.enter(GgxBrdf::EntryMode::SampleFresnel, grain ? sand.ior : 1);
+			const auto event = frame.enter(GgxBrdf::EntryMode::SampleFresnel, grain ? bedIor : 1);
 			if (!(event.weight > 0)) return false;
 			weight *= event.weight;
 			dir = event.direction;
@@ -262,14 +269,14 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		if (collision)
 		{
 			if (stats) ++stats->scatterings;
-			if (!sand.sandOptics) dir = scatter(dir, 0);
+			if (!host) dir = scatter(dir, 0);
 		}
 		else if (grain && next.beyond)
 			grain = next.beyond; // touching minerals share the sand IOR
 		else if (grain || next.beyond)
 		{
 			const auto n = bed.worldNormal(SandPacking::unrotate(next.normal)).unit();
-			if (transmit(dir, n, grain ? sand.ior : 1/sand.ior))
+			if (transmit(dir, n, grain ? bedIor : 1/bedIor))
 				grain = next.beyond;
 		}
 	}

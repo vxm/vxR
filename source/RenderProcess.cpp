@@ -32,6 +32,7 @@
 #include "PathRng.h"
 #include "PathTrace.h"
 #include "Subsurface.h"
+#include "SpectralPath.h"
 #include "PerfStats.h"
 #include "Pixel.h"
 #include "RenderProcess.h"
@@ -1415,6 +1416,7 @@ std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, uns
 		if (detail) sampler.setSamples(kept);
 		AdaptivePilot pilot;
 		unsigned budget = kept;
+		unsigned stratumShift = 0;
 		scalar weight = 1;
 		for (auto s = 0u; s < budget; s++)
 		{
@@ -1427,6 +1429,21 @@ std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, uns
 			}
 			if (m_stableSamples && !m_pathRng)
 				MU::seedRand(m_seed, (std::uint64_t(s) << 32) | id);
+			// Wavelength belongs to the entire camera tree, including all
+			// recursive branches and the lens. Stratify the pilot and the
+			// conditional fresh budget independently. Randomly rotating the
+			// strata avoids locking wavelength to film or pupil coordinates.
+			std::optional<SpectralPath::Scope> spectrum;
+			if (camera.spectralTransport())
+			{
+				PathRng::Scope branch(PathRng::kWavelength);
+				const auto j = s < pilotCount ? s : s-pilotCount;
+				const auto count = s < pilotCount ? pilotCount : budget-pilotCount;
+				if (j == 0) stratumShift = unsigned(MU::getRand(count));
+				const auto stratum = (std::uint64_t(j) + stratumShift) % count;
+				const scalar u = (stratum + MU::getRand()) / count;
+				spectrum.emplace(SpectralPath::draw(std::min(u, std::nextafter(1., 0.))));
+			}
 			scalar lensWeight = 1;
 			const auto ray = [&] {
 				PathRng::Scope cameraBranch(PathRng::kCamera);
@@ -1511,6 +1528,7 @@ std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, uns
 			if (lensWeight != 1)
 				localColor.set(localColor.r()*lensWeight, localColor.g()*lensWeight,
 							   localColor.b()*lensWeight, localColor.alpha());
+			if (const auto *band = SpectralPath::current()) localColor = band->project(localColor);
 			radiance.add(localColor * weight);
 			if (parts) parts->add(*sample, weight);
 			alpha.add(localColor.alpha() * weight);

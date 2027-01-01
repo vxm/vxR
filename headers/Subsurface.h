@@ -8,6 +8,7 @@
 #include "MathUtils.h"
 #include "MineralOptics.h"
 #include "SandStain.h"
+#include "SpectralPath.h"
 #include "PathRng.h"
 #include "PathTrace.h"
 #include <algorithm>
@@ -227,6 +228,8 @@ inline void transport(const Interior &body, v3s p, v3s dir, Color &weight, Bound
 		scalar field;
 		if (const auto *optics = medium.subsurfaceOptics)
 		{
+			if (const auto *band = SpectralPath::current())
+				optics = &MineralOptics::spectralQuartz(band->nm);
 			// Sample scattering separately from continuous absorption. The
 			// final, unscattered segment to a facet also loses energy.
 			const auto incoming = dir;

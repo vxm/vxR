@@ -1,4 +1,5 @@
-// Non-image tests for millimetre-scale crystals. No camera or light sampling.
+// Non-image tests for millimetre-scale crystals. No scene lighting.
+#include "LightPaths.h"
 #include "MeshInstance.h"
 #include "CompensatedSum.h"
 #include "Scene.h"
@@ -9,6 +10,8 @@
 #include "quartz_sand_fit.h"
 
 #include <array>
+#include <algorithm>
+#include <future>
 #include <cmath>
 #include <iostream>
 #include <iomanip>
@@ -25,6 +28,8 @@ void check(bool ok, const char *message)
 }
 
 #include "quartz_optics_test.h"
+#include "quartz_spectral_test.h"
+#include "spectral_path_test.h"
 #include "sand_stain_fit.h"
 
 void sandFitTest()
@@ -199,7 +204,8 @@ void bedSyntaxTest()
 {
     SceneParser parser("");
     for (const char *text : {"subsurfaceBed = sand drifts", "subsurfaceSandReturn = true", "sandSurfaceTransport = on",
-                             "sandGrainRadius = inf", "sandScatterDistance = missing", "sandStain = limonite"})
+                             "sandGrainRadius = inf", "sandScatterDistance = missing", "sandStain = limonite",
+                             "spectralTransport = yes", "lensGhosts = yes", "splitPower = bad"})
     {
         bool rejected = false;
         try { parser.parseAttribute(text); }
@@ -579,6 +585,32 @@ void connectedTest()
     }
     std::cout << "50 um gap: " << arrivals << " transfers, " << escapes << " escapes in 2048 paths\n";
     check(arrivals && escapes && escapes <= arrivals, "missing transport across a 50 um gap");
+
+    sand.sandStain = &SandStain::limonite();
+    base->setGgx(sand);
+    for (unsigned nm : {450u,550u,650u})
+    {
+        SpectralPath::Scope band(SpectralPath::at(nm));
+        arrivals = escapes = 0;
+        unsigned coatings = 0;
+        for (unsigned i = 0; i < 1024; ++i)
+        {
+            PathRng::beginSample(709, 47, i);
+            PathRng::Scope branch(PathRng::kWalk);
+            Color w(1);
+            stats = {};
+            Subsurface::RoughWalk walk{{a.get(), &crystal, Color(0)}, &pair, detect, &stats};
+            walk.follow({.00998, -.0001, .004}, d, w);
+            if (stats.chipTransfers) ++arrivals;
+            if (stats.shellMetres.value() > 0) ++coatings;
+            check(w.r() == w.g() && w.r() == w.b() && walk.pigmentMetres.value() == 0 &&
+                  SpectralPath::current()->nm == nm, "spectral chip transfer fell back to RGB");
+            PathRng::endSample();
+        }
+        check(arrivals && escapes && coatings, "missing spectral chip transfers or coating encounters");
+        std::cout << "Spectral gap " << nm << " nm: " << arrivals << " transfers, " << escapes
+                  << " escapes, " << coatings << " paths through coatings\n";
+    }
 }
 
 // Follow a unit-weight probe from an exposed facet until absorption or
@@ -639,6 +671,8 @@ struct ConnectedProbes
                            const GgxBrdf &boundary, const GgxBrdf::BoundarySample &event) {
             for (scalar c : {weight.r(), weight.g(), weight.b()})
                 check(c >= 0 && std::isfinite(c), "invalid exit throughput");
+            if (SpectralPath::current())
+                check(weight.r() == weight.g() && weight.r() == weight.b(), "RGB pigment in spectral walk");
             if (auto *bed = dynamic_cast<const TriangleMesh *>(&object))
             {
                 const auto *support = scene.sandSupport(bed);
@@ -839,12 +873,33 @@ public:
             check(reached && escaped, "no path between the actual buried chips");
     }
 
-    MaterialScene() : Scene(nullptr, "bvh")
+    MaterialScene() : Scene(std::make_shared<ImageProperties>(3840,2160), "bvh")
     {
         std::string path = std::string(VXR_SOURCE_DIR) + "/scenes/brutalist/fallen-quartz.vx";
         FileUtils::path = FileUtils::removeLastFileOnRoute(path);
         m_nodeDB = std::make_shared<SceneParser>(path);
         check(m_nodeDB->procesScene() == VS::kSuccess, "quartz scene parse failed");
+        const auto cam = m_nodeDB->getNodeByName("persp");
+        const auto cameraSettings = cam->attributes();
+        auto settings = cameraSettings;
+        settings.erase(std::remove_if(settings.begin(),settings.end(),
+            [](const Attribute &a) { return a.first == "spectralTransport"; }), settings.end());
+        cam->setAttributes(settings);
+        buildCameras();
+        check(!camera()->spectralTransport(), "legacy camera enabled spectral transport");
+        for (const char *invalid : {"spectralTransport = 2", "lensGhosts = 1", "splitPower = 2"})
+        {
+            auto bad = settings;
+            bad.push_back(m_nodeDB->parseAttribute(invalid));
+            cam->setAttributes(bad);
+            bool rejected = false;
+            try { buildCameras(); }
+            catch (const std::invalid_argument &) { rejected = true; }
+            check(rejected, "invalid controls on a legacy camera");
+        }
+        cam->setAttributes(cameraSettings);
+        buildCameras();
+        check(camera()->spectralTransport() && camera()->hasTriplet(), "missing Fallen Quartz physical camera");
         buildDefaultShader();
         const auto bed = m_nodeDB->getNodeByName("quartz");
         const auto original = bed->attributes();
@@ -891,6 +946,48 @@ public:
 
     void checkOptics()
     {
+        // The specialty probe camera aims at the last face of grit-7.ply
+        // (vertices 12,13,14). Check its actual clearance to the dunes and
+        // neighbouring chips with centre-field pupil samples only.
+        const auto target = std::static_pointer_cast<MeshInstance>(m_nodeDB->getNodeByName("stone1869")->node());
+        const auto &tri = target->source().triangles().back();
+        const auto centre = target->transform().transformPoint((tri.p1+tri.p2+tri.p3)/3.);
+        check(target->subsurfaceExposed(centre), "probe target is buried");
+        const auto axis = v3s(.28,-.7,1).unit();
+        const auto right = v3s::constY.cross(axis).unit(), up = axis.cross(right);
+        auto orient = [&](const v3s &p) { return right*p.x()+up*p.y()+axis*p.z(); };
+        TripletLens::Settings settings;
+        settings.specialty = "probe";
+        settings.sensorWidth = 6;
+        settings.stopDiameter = 1.4;
+        settings.mmPerUnit = 1000;
+        settings.blades = 0;
+        const TripletLens lens(settings,.242);
+        for (unsigned nm : {450u,550u,650u})
+        {
+            unsigned reached = 0;
+            for (unsigned i = 0; i < 128; ++i)
+            {
+                const auto s = lens.trace(0,0,(i+.5)/128,((i*73)%128+.5)/128,nm);
+                if (!s.weight) continue;
+                const auto start = centre-axis*.242+orient(s.origin)/1000;
+                const Ray ray(start,orient(s.direction),VisionType::kOpaque);
+                Collision hit;
+                check(sandAccel()->throwRay(ray,hit) && hit.m_geo == target.get(),
+                      "probe optical axis obstructed by another placement");
+                for (const auto &bed : target->subsurfaceBeds())
+                {
+                    Collision surface;
+                    check(!bed->throwRay(ray,surface) ||
+                          start.distance(surface.position()) > start.distance(hit.position()),
+                          "probe optical axis obstructed by sand");
+                }
+                ++reached;
+            }
+            check(reached > 100, "probe centre is heavily vignetted");
+            std::cout << "Probe target " << nm << " nm: " << reached << "/128 rays reached stone1869\n";
+        }
+
         const auto sand = std::static_pointer_cast<Shader>(m_nodeDB->getNodeByName("quartz")->node());
         const auto quartz = std::static_pointer_cast<Shader>(m_nodeDB->getNodeByName("milkyQuartz")->node());
         auto bed = *sand->ggx(), chip = *quartz->ggx();
@@ -913,13 +1010,16 @@ public:
         PathRng::endSample();
         check(std::abs(pores/100000. - .5) < .01, "QS packing porosity");
 
-        auto measure = [&](bool surfaceOnly) {
+        auto measure = [&](bool surfaceOnly, bool spectral = false) {
             ConnectedProbes probe;
+            unsigned site = 0;
             for (const auto &node : m_nodeDB->getNodesByType("vxInstance"))
             {
                 if (!node->attribute("subsurfaceBed") || node->name().find("stone") != 0) continue;
                 const auto instance = std::static_pointer_cast<MeshInstance>(node->node());
                 const auto [p,n] = ProbeCounts::exposedFacet(*instance);
+                std::optional<SpectralPath::Scope> band;
+                if (spectral) band.emplace(SpectralPath::at(450 + 100*(site++ % 3)));
                 probe.run(*instance, p, n, *this, surfaceOnly);
             }
             return probe;
@@ -931,6 +1031,15 @@ public:
         check(probe.paths == 321*64 && probe.crystals.surfaceExits && probe.surface.sandToChip &&
               probe.surface.scatterings && probe.surface.surfaceExits, "incomplete mineral transport");
         closePair(false);
+
+        const auto spectral = measure(false, true);
+        check(spectral.paths == probe.paths && spectral.terrain == probe.terrain &&
+              spectral.crystals.surfaceExits && spectral.surface.sandToChip &&
+              spectral.crystals.shellMetres.value() > 0 && spectral.surface.shellMetres.value() > 0,
+              "missing spectral transport between chips and stained bed");
+        std::cout << "Spectral Fallen Quartz: " << spectral.paths << " chip launches, "
+                  << spectral.crystals.surfaceExits << " sand exits, " << spectral.terrain
+                  << " bed launches, " << spectral.surface.sandToChip << " chip entries\n";
 
         // Same sites and random draws. Only the outgoing spectrum changes.
         bed.sandStain = nullptr;
@@ -1099,6 +1208,24 @@ int main(int argc, char **argv)
     {
         GeoGrid::setBackend(MeshBackend::kBvh);
         PathRng::setEnabled(true);
+        if (argc == 2 && std::string(argv[1]) == "--fit-spectral-sand")
+        {
+            const auto index = MineralOptics::quartzIor(550);
+            const auto &old = MineralOptics::quartzQS550();
+            const auto before = QuartzSandFit::check(old.absorption[0],old.scattering[0],index);
+            const auto fit = QuartzSandFit::fit(index);
+            const auto after = QuartzSandFit::check(fit.absorption,fit.scattering,index);
+            std::cout << std::setprecision(16) << "QS550 at n=" << index << ", rates per metre: "
+                      << fit.absorption << " absorption, " << fit.scattering << " scattering\n"
+                      << "Held-out albedo and cosine before " << before.albedo << " " << before.cosine
+                      << ", after " << after.albedo << " " << after.cosine << '\n';
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--spectral-bed")
+        {
+            sandStainTest(false, 400000);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--fit-stain")
         {
             std::cout << std::setprecision(13);
@@ -1113,9 +1240,12 @@ int main(int argc, char **argv)
             return 0;
         }
         opticsTest();
+        spectralMineralTest();
+        spectralPathTest();
         sandFitTest();
         stainOpticsTest();
         sandStainTest(false);
+        sandStainTest(false, 10000);
         flightTest(.002);
         flightTest(.004);
         bedSyntaxTest();

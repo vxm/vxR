@@ -15,7 +15,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Render Wrangler | In-process CLI queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs, [Studio A/B queue](editor/README.md#render-wrangler) with live additions, variants, reordering and automatic recovery | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
 | [Light-path reconstruction](README.md#garden-light-paths) | Seven camera-side RGB64 layers, separate filtering and detail recovery, a fixed high-sample window and raw reconstruction checks | Per-path guides through reflections and refraction, temporal validation and independent-seed checks for rare highlights |
-| Camera and transforms | Camera and mesh matrices, thin lens, [spherical prescriptions](README.md#spherical-lens-files), curved blades, [internal iris](README.md#internal-iris), barrel clipping, resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, [measured lens calibration, dispersion and distorted reprojection](#physical-lenses-first) |
+| Camera and transforms | Camera and mesh matrices, thin lens, [spherical prescriptions](README.md#spherical-lens-files), [anamorphic, split-diopter and probe cameras](docs/specialty-lenses.md), curved blades, [internal iris](README.md#internal-iris), barrel clipping, resumable EXR dollies and [frame ranges at original speed](README.md#camera-dolly-and-exr-sequences) | Rotation and scale for analytic shapes and grids, [measured lens calibration and distorted reprojection](#physical-lenses-first) |
 | [Quartz sand](#dry-sand-and-quartz) | Seeded surface grains on the bunny. [Sun Court](#sun-court-and-displaced-sand) adds packed grains, transport between chips and wavelength-dependent iron-stain absorption | Validate a single specimen's spectrum and bulk transport, resolve silhouettes and filter moving glints |
 | [Geology](#geological-material-formation) | Stretched three-dimensional veins in a scattering solid, smooth dielectric gemstones and instanced amber | Fracture growth, mineral phases, inclusions, nested boundaries and held-out material histories |
 | Direct lighting | Dome, sun and BRDF MIS, HDR next-event estimation, [stratified mesh sampling and luminous solids](README.md#incandescent-garden), physical rectangular area lights, incandescent temperature, working spot lights | Full-resolution sky distribution, instanced emitters and direct mesh lighting in fog |
@@ -28,7 +28,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 | Subsurface scattering | Heterogeneous random walks, directional phase, rough boundaries, subsurface guides, translucent marble seams and directional stretch | Nested media, measured coefficients and imported volume fields |
 | Denoising and color | OIDN surface and subsurface guides, [temporal reprojection](README.md#temporal-denoising) for camera dollies through static scenes, filmic display and sRGB | Moving objects, reflected and refracted motion, exposure controls and selectable view transforms |
 | Sampling | Worker scheduling, mesh BVH cache, [full-pixel box integration](README.md#pixel-sampling), stable per-sample streams, adaptive sampling with highlight detection and roulette inside scattering solids | Rare indirect paths missed by the pilot, general path roulette and firefly bias tests |
-| Spectral transport | Measured conductor tables integrated into RGB | External spectra, spectral lights and materials, wavelength sampling, XYZ output and reference validation |
+| [Spectral transport](#spectral-data-and-transport) | Sampled wavelengths through specialty lenses, quartz chips and stained sand. Measured conductor tables integrated into RGB | Spectral sources and metals, XYZ output, reference validation and [graded-index optics](#experimental-optics) |
 | Blender | Separate F12 extension, scene camera and limited active camera, viewport references and attribute editing | Blender-authored triangles in memory, persistent scene reuse, compositor passes and previews |
 | Specialized lighting | HDR dome sampling, sun extraction and [optional glass path splitting](README.md#indirect-glass-paths), [sphere targeting](README.md#caustic-sampling), [sphere manifold sampling](README.md#sphere-manifold-sampling) and [glass microfractures](#glass-microfractures) | Mesh caustics, reflective chains and multi-object specular chains |
 | Diffuse research | Lambert and [qualitative Oren–Nayar](README.md#garden-harvest) | EON and Burley comparisons, basalt turntable and layered patina study |
@@ -62,6 +62,8 @@ All four renders retained 1,592,524,800 primary samples each. The seven raw laye
 **Marble and fine detail.** The first completed rows at 192 samples show visible variance in Venus’s hair, face and shoulders. They are unfiltered and the three lenses shift the image slightly. Inspect the raw, subsurface, specular and reconstructed crops at matched framing. Repeat a fixed crop with an independent seed and a higher budget on the same camera. Test whether highlights persist and whether the filter preserves the nose, curls and the boundary of the cast shadow. Keep a separate record of true quartz glints on the central sand bunny.
 
 ### Physical lenses first
+
+**Specialty designs.** [Three new compound cameras](README.md#specialty-compound-lenses) combine exact geometric surface intersections with dispersive glass, wavelength-dependent absorption and optional two-reflection ghosts. The [scene tests](docs/specialty-lenses.md) measured 1.368× central horizontal squeeze in Garden, separate focus at the tiger opening (495 mm) and rabbit (832 mm) with a +0.897 D split attachment, and a probe working distance of 26.83 mm at 0.189× magnification in Fallen Quartz. These are ray measurements. A future image comparison should check edge bokeh, the split transition, flare direction, noise from rare ghost paths and clearance around the physical probe.
 
 **Working prototype.** The [air-spaced triplet](README.md#dry-quartz-and-a-physical-triplet) has a fixed 44.56 mm effective focal length. Rays cross six spherical faces with Snell refraction and Fresnel losses. The rear stop supports a circle, straight blades or circular arcs. Tests cover focus, aperture area and sampling weights, clipping, off-axis attenuation and spherical aberration. The original 4K sand views, prior to opening up the Garden, compared a thin lens and two seven-blade stops. At 192 samples per pixel, reducing the stop from 3 to 2 mm and increasing gain by 2.25× changed mean linear EXR luminance from 0.10614 to 0.10627. More of the stepped tiger and gold raven came into focus. Neither stop clipped rays in this shot. Keep the wider-field clipping test.
 
@@ -108,7 +110,7 @@ An independent reverse-ray check traces 32,768 samples from each film point and 
 2. Test the pupil estimate across more lens designs and aperture sizes. Compare a uniform sky at fixed gain across f-numbers. Separate sensor cosine falloff, optical vignetting and barrel clipping. Measure the error from the paraxial texture footprint at the edge of the field.
 3. Extend the [five-light aperture test](README.md#aperture-calibration) to corners, several focus distances, front and rear defocus and a focus sweep. Record blur diameter, lost energy, highlight shape, distortion and focus shift from spherical aberration. Repeat on the clock rim, engraved rabbit and out-of-focus bronze. Check a focus pull for changes in framing.
 4. Support reprojection through the distorted lens before enabling temporal denoising with this camera. Validate sharp and defocused targets independently. Keep the thin lens as a control.
-5. Once wavelength transport is available, measure axial and lateral colour with dispersive glass prescriptions. Compare a non-dispersive control and a slow dolly for unstable highlights. Evaluate coatings, internal reflections, ghosts and diffraction separately against calibration images. The current triplet omits these effects.
+5. Extend the specialty lenses' lateral colour check to axial focus shifts across the field. Compare the d-line control and a slow dolly for unstable highlights. Evaluate coatings, higher-order ghosts, sensor reflections and diffraction separately against calibration images. The original triplet retains fixed indices.
 
 ### Light paths and the engraved bunny
 
@@ -199,7 +201,9 @@ Extend the solver to finite triangle faces. Start with a parallel slab and prism
 
 ### Wavelength-dependent transport
 
-The current measured conductor tables feed RGB shading. Extend the [spectral work](#spectral-data-and-transport) to sample wavelengths and carry wavelength-dependent refraction and absorption along each path. Use a prism and thickness wedges as controls before testing chromatic caustics, coloured gemstone shadows and real lens dispersion. Measure convergence in XYZ and separate measured spectra from estimates derived from the Garden RGB sky.
+[Fallen Quartz](scenes/brutalist/fallen-quartz.vx) now carries a sampled wavelength through dispersive boundaries, chip scattering, stained sand and chip transfers. In 20,544 chip launches distributed over 450, 550 and 650 nm, 479 exited through sand. Another 5,136 bed launches produced 26 chip entries. These are connectivity counts. The [1.2 million path sand measurement](data/spectra/quartz-transport.md#numerical-checks) gave a red fraction of 0.40236 with standard error 0.00157, close to the 0.404 field endpoint. Keep the RGB results above as separate controls.
+
+Extend the [spectral work](#spectral-data-and-transport) to light sources and metals. Use a prism and thickness wedges as controls before testing chromatic caustics and coloured gemstone shadows. Measure convergence in XYZ and separate measured spectra from estimates derived from the Garden RGB sky.
 
 ### Geological material formation
 
@@ -566,14 +570,46 @@ OIDN uses first-hit albedo and world normals, with optional subsurface guides. T
 
 ## Spectral data and transport
 
-[Measured conductors](README.md#measured-conductors) are implemented for copper, Cu90Sn10 bronze and gold. The [compiled tables and provenance](data/spectra/README.md) cover complex refractive indices, the CIE 1931 2° observer and daylight D65. GGX uses an angular cache of the integrated conductor Fresnel response. Tests check optical references, the cache against direct integration, and a [mixed-grid scene](scenes/ggx_conductors.vx) with an optional HDR dome. Light transport remains binary64 RGB.
+[Measured conductors](README.md#measured-conductors) are implemented for copper, Cu90Sn10 bronze and gold. The [compiled tables and provenance](data/spectra/README.md) cover complex refractive indices, the CIE 1931 2° observer and daylight D65. GGX uses an angular cache of the integrated conductor Fresnel response. Tests check optical references, the cache against direct integration, and a [mixed-grid scene](scenes/ggx_conductors.vx) with an optional HDR dome.
+
+**Sampled transport.** The [wavelength sampler](source/SpectralPath.cpp) covers 380–780 nm in 1 nm steps. The selected wavelength follows one complete camera ray tree. Specialty glass, quartz and the limonite shells use that wavelength directly. The camera projects once with the inverse selection probability. The [tests](tools/spectral_path_test.h) check primary reproduction, attenuation, thread isolation, matching mineral indices and additive light-path reconstruction. RGB sources and other RGB materials still rely on an approximate spectral reconstruction. Accumulation stays binary64.
 
 The next milestones extend the material calculation to wavelength-resolved lighting and paths.
 
 1. **External spectral assets.** Load user-supplied tables of wavelength in nanometres and reflectance, emitted spectral radiance or complex refractive index (`n`, `k`). Record units, source, license, wavelength range, spacing and normalization. Validate finite values, increasing wavelengths, reflectance bounds and nonnegative radiance. Specify interpolation and behavior outside the recorded range.
 2. **Lighting and materials.** Accept illuminant spectra and measured reflectance curves in scene nodes. Evaluate conductor Fresnel at the path wavelength under the actual illuminant. Keep existing RGB scenes reproducible. Label any spectrum reconstructed from an RGB color or HDR panorama as an approximation. Three color channels cannot identify the original spectrum.
-3. **Transport and output.** Sample wavelengths with explicit probability densities. Carry them through the path and account for wavelength selection once when estimating the integral. Combine directional light and BSDF samples using compatible MIS densities. Accumulate CIE XYZ with documented observer data, normalization and compensated binary64 sums, then transform to the chosen linear RGB space for display. Retain a full-precision master.
+3. **Transport and output.** Compare single wavelengths with correlated wavelength packets. Combine spectral light and BSDF proposals with compatible MIS densities. Add explicit XYZ accumulation and spectral diagnostics alongside the signed linear RGB master. Measure colour noise at fixed path count and fixed time.
 4. **Validation.** Compare sampled results to deterministic numerical integration of the same tables. Test a neutral white furnace, narrow spectral lines, two materials that match under one illuminant and diverge under another, and a metal under daylight. Reuse the mixed-density lattice scene to check reflected color in shadow. Require seeded worker-count agreement and bounds on integration error.
+
+## Experimental optics
+
+This is a working order of increasing implementation difficulty for vxR. It can change as the experiments reveal dependencies.
+
+| Order | Subject | Current state and next experiment |
+|---:|---|---|
+| 1 | Spectral rendering | Implemented for selected optics and minerals. Add measured sources and spectral conductor Fresnel. |
+| 2 | Graded-index refraction | Planned. Test a stratified atmosphere and a radial glass rod against known trajectories. |
+| 3 | Compound optical lenses | Spherical, anamorphic, split-diopter and probe designs implemented. Compare to bench measurements and add coatings. |
+| 4 | Fluorescence | Planned. Sample excitation and emission wavelengths jointly with a measured excitation–emission matrix. Account for quantum yield and photon energy. |
+| 5 | Polarization | Planned. Carry Stokes vectors, rotate reference frames at interfaces and test Brewster's angle and crossed polarizers. |
+| 6 | Birefringence | Planned. Resolve the crystal axis and ordinary and extraordinary paths. Measure walk-off through a quartz plate. |
+| 7 | Gravitational lensing | Planned. Integrate null geodesics in a simple static metric. Compare deflection in the weak-field limit. |
+| 8 | Diffraction | Planned. Check a round aperture against the Airy pattern, then evaluate the blade shapes with the lens pupil. |
+| 9 | Coherent wave interference | Planned. Carry phase and optical path differences across mutually coherent paths. Start with two slits and vary coherence length. |
+
+### First graded-index experiment
+
+Above the Sun Court sand, model a continuous atmospheric index n(x, λ) from a temperature profile. With geometric arc length s and unit tangent t, use the [geometric-optics ray equation](https://gge.ext.unb.ca/Pubs/TR262.pdf#page=77)
+
+```
+dx/ds = t
+dt/ds = (∇n − t (t · ∇n)) / n
+d(optical path length)/ds = n
+```
+
+Start with an adaptive embedded Runge–Kutta pair. Bound local error in position and direction and check the unit tangent independently. Retain the straight segment solver for constant index. Use conservative enclosures of the curved segments for acceleration queries, refine the earliest crossing and restart with Snell refraction only at a discontinuity. Accumulate extinction over geometric length. Track optical length separately for later phase work.
+
+Before a mirage study, require straight paths in a constant field, conservation of the tangential component of n t in a layered field, reversible paths, convergence under tighter tolerances and agreement with a reference graded-index rod. A curved shadow path must also find the light endpoint. Test boundary-value connections and the focusing Jacobian before using the model in direct lighting.
 
 ## Later / specialized
 

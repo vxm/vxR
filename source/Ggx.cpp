@@ -1,5 +1,6 @@
 #include "Ggx.h"
 #include "SandPacking.h"
+#include "SpectralPath.h"
 #include "LightPaths.h"
 #include "Conductor.h"
 #include "Mis.h"
@@ -390,6 +391,13 @@ scalar GgxBrdf::smithRoot(const v3s &w, scalar cosine) const
 	return std::sqrt(cosine * cosine + x * x + y * y);
 }
 
+scalar GgxMaterial::interfaceIor() const
+{
+	if (subsurfaceOptics || sandOptics)
+		if (const auto *band = SpectralPath::current()) return band->quartzIor;
+	return ior;
+}
+
 GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 				 const v3s &normal, const v3s &view, const v3s &position,
 				 const Visible *object, scalar curvatureMask, const v3s *geometricNormal, Lobes lobes)
@@ -478,7 +486,7 @@ GgxBrdf::GgxBrdf(const GgxMaterial &material, const Color &base,
 	else
 		m_viewRoot = std::sqrt(a2 + (1 - a2) * m_nv * m_nv);
 
-	const scalar ior = std::max(scalar(1), material.ior);
+	const scalar ior = std::max(scalar(1), material.interfaceIor());
 	const scalar r = (ior - 1) / (ior + 1);
 	const scalar dielectric = r * r;
 	m_matched = ior == 1;

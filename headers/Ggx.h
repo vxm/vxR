@@ -78,6 +78,7 @@ struct GgxMaterial
 	scalar copperPatina = 0;
 	const PatinaReflectance *patinaSpectrum = nullptr;
 	bool hasSand() const { return sandGrainSize > 0; }
+	scalar interfaceIor() const;
 	Color sandPigmentAt(const v3s &point, const Color &base) const;
 	scalar mediumField(const v3s &point) const;
 

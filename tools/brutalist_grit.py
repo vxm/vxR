@@ -177,6 +177,13 @@ def separate(points, radii):
         yield i
 
 
+def spectral_camera(scene):
+    anchor = '    pixelFilter = "box"\n'
+    if scene.count(anchor) != 1:
+        raise ValueError("Expected one box-filtered Sun Court camera")
+    return scene.replace(anchor, anchor + '    spectralTransport = 1\n')
+
+
 def packed_bed(scene):
     """Match the QS diameter and approximately 50% porosity of the dry bed."""
     source = (r'(name = "quartz"\ntype = "vxShader"[^}]*?\n    ior = )1\.54'
@@ -279,7 +286,7 @@ def main():
     prototypes_text = "".join(sources(shapes))
     with (OUT / "fallen-grit.vx").open("w") as opaque, (OUT / "fallen-quartz.vx").open("w") as crystal:
         opaque.write(base + mesh + finishes(False) + prototypes_text)
-        crystal.write(packed_bed(base) + mesh + finishes(True) + prototypes_text)
+        crystal.write(spectral_camera(packed_bed(base)) + mesh + finishes(True) + prototypes_text)
         for placements in (scatter(floor, shapes, floor_rng, ground), scatter(rim, shapes, rim_rng)):
             for control, variant in placements:
                 opaque.write(control)
