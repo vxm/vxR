@@ -17,11 +17,14 @@ void checkRange(int value,int limit) {
 }
 
 MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals &signals,double threshold,
-                                FloorPolicy policy) {
+                                FloorPolicy policy,SpeechLengths lengths) {
     checkRange(timing.maraMs,3000);
     checkRange(timing.beaMs,3000);
     checkRange(timing.ivoEarlyMs,1000);
     checkRange(timing.nicoEarlyMs,1000);
+    if (lengths.requestMs<700 || lengths.requestMs>2100 || lengths.relayMs<1100 || lengths.relayMs>3000 ||
+        lengths.seed<0 || lengths.seed>1'000'000'000)
+        throw std::invalid_argument("Expected 700–2100 ms request, 1100–3000 ms relay and seed 0–1000000000.");
     MeetingTimeline timeline;
     auto &speech=timeline.windows;
     auto delay=[&](int i,int seat) -> Time {
@@ -48,7 +51,11 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
         // First process the final sound on a physics tick, then wait for
         // the agent. A response that has begun runs to completion even if
         // another voice joins. At the deadline the incoming speaker wins.
-        const Time perceived=Clock::ceilTick(speech[i-1].end+delay(i-1,i%4));
+        Time last=speech[i-1].end+delay(i-1,i%4);
+        // A long request can outlast Ivo's interruption. Bea processes
+        // both arrivals before responding, even if Ivo finished first.
+        if (i==6 && speech[4].spoken()) last=std::max(last,speech[4].end+delay(4,2));
+        const Time perceived=Clock::ceilTick(last);
         w.ready=Clock::ceilTick(perceived+ms(reaction));
         w.start=std::min(w.ready,w.deadline);
         w.end=w.start+(w.ready<w.deadline?ms(duration):0);
@@ -76,11 +83,10 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
         if (!policy) return;
         d.choice=policy(d.observation);
         if (!d.choice.wait) return;
-        // Cap at one full long response plus the maximum indoor travel
-        // delay and a one-tick quiet guard. Never wait on a future onset.
+        // Bound the search by the maximum utterance plus indoor sound lag.
         Time now=d.at;
         do { now+=Clock::perTick; }
-        while (now-d.at<ms(2100) && (audible(now) || visible(now)));
+        while (now-d.at<ms(3100) && (audible(now) || visible(now)));
         d.waited=now+Clock::perTick-d.at;
         // Only move the fixed slots. Bea's response follows Ivo's new end.
         for (int k=i;k<8;k+=2) {
@@ -89,11 +95,12 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
             if (k!=i) speech[k].ready+=d.waited;
         }
     };
-    respond(4,timing.maraMs,1200);
+    respond(4,timing.maraMs,lengths.requestMs);
     takeFloor(5,1200,timeline.floor[0]);
-    respond(6,timing.beaMs,2000);
+    respond(6,timing.beaMs,lengths.relayMs);
     takeFloor(7,2000,timeline.floor[1]);
 
+    Time snapshot=0;
     for (int i=0;i<8;++i) {
         auto &w=speech[i];
         const int speaker=i%4;
@@ -135,7 +142,11 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
                 finish=std::max(finish,commit);
             }
         }
-        timeline.events.push_back({finish,MeetingEvent::finish,i,speaker});
+        // A turn snapshot represents the completed prefix of the script.
+        // Long utterances may finish after the speaker who interrupted.
+        // Keep individual arrivals and perception events at their real times.
+        snapshot=std::max(snapshot,finish);
+        timeline.events.push_back({snapshot,MeetingEvent::finish,i,speaker});
     }
     // A sound already in flight may arrive exactly when an incoming
     // speaker checks for a cue. A zero-lag onset follows its own begin.

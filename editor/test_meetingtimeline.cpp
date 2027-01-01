@@ -90,6 +90,32 @@ int main() {
         CHECK(delayed.floor[0].waited==first+3*C::perTick);
         CHECK(delayed.floor[0].observation.elapsed+C::propagation(.020)==held.floor[0].observation.elapsed);
         CHECK(!delayed.windows[4].listeners[2].heard);
+        // Vary production independently. Ivo and Nico still have the
+        // same nominal priors, even with speech longer than their own.
+        MeetingSignals clear{};
+        for (auto &turn:clear) for (auto &signal:turn) signal.snrDb=18;
+        const SpeechLengths longest{2100,3000};
+        auto longTurn=scheduleMeeting({1990,0},clear,6,nullptr,longest);
+        CHECK(longTurn.windows[4].end>longTurn.windows[5].end);
+        CHECK(longTurn.windows[6].start>=longTurn.windows[4].end);
+        int snapshots=0;
+        for (const auto &e:longTurn.events)
+            if (e.kind==MeetingEvent::finish) CHECK(e.turn==snapshots++);
+        CHECK(snapshots==8);
+        auto patient=scheduleMeeting({1990,2790},clear,6,defer,longest);
+        CHECK(patient.floor[0].observation.expected==C::milliseconds(1200));
+        CHECK(patient.floor[1].observation.expected==C::milliseconds(2000));
+        CHECK(patient.floor[1].waited>C::milliseconds(2900));
+        CHECK(patient.windows[7].start>patient.windows[6].end);
+        CHECK(patient.windows[4].listeners[2].heard && patient.windows[6].listeners[0].heard);
+        auto shorter=scheduleMeeting({600,250,500,1000},clear,6,defer,{700,1100});
+        CHECK(shorter.floor[0].waited==0 && shorter.floor[1].waited==0);
+        for (SpeechLengths bad:{SpeechLengths{699},SpeechLengths{2101},SpeechLengths{700,1099},
+                                SpeechLengths{700,3001},SpeechLengths{700,1100,-1}}) {
+            bool rejected=false;
+            try { scheduleMeeting({},clear,6,nullptr,bad); } catch (const std::invalid_argument &) { rejected=true; }
+            CHECK(rejected);
+        }
         for (MeetingTiming bad:{MeetingTiming{-1},MeetingTiming{250,3001},MeetingTiming{250,250,1001}}) {
             bool rejected=false;
             try { plan(bad); } catch (const std::invalid_argument &) { rejected=true; }

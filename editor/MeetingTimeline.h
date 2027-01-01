@@ -16,6 +16,15 @@ struct MeetingTiming {
     }
 };
 
+// Synthetic speech production is separate from the timing controls and
+// the incoming speakers' fixed 1.2 s and 2 s duration estimates.
+struct SpeechLengths {
+    int requestMs=1200, relayMs=2000, seed=47000000;
+    bool operator==(const SpeechLengths &b) const {
+        return requestMs==b.requestMs && relayMs==b.relayMs && seed==b.seed;
+    }
+};
+
 // Detecting a voice does not imply understanding its words.
 inline constexpr double voiceDetectionDb=0.;
 struct SpeechSignal { double snrDb=0, travelSeconds=0; bool visible=false; };
@@ -68,5 +77,5 @@ struct MeetingTimeline {
 
 // Speakers in the validated v1 fixture repeat in seat order twice.
 MeetingTimeline scheduleMeeting(const MeetingTiming &,const MeetingSignals &,double hearingThresholdDb,
-                                FloorPolicy policy=nullptr);
+                                FloorPolicy policy=nullptr,SpeechLengths lengths={});
 } // namespace studio
