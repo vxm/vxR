@@ -1,5 +1,6 @@
 #import "InteractionComparison.h"
 #import "InteractionSeries.h"
+#import "MeetingAudio.h"
 #import "LengthStudy.h"
 #import "StudioIO.h"
 #include <algorithm>
@@ -113,6 +114,7 @@ int main(int argc,const char **argv) {
             InteractionSettings s;
             bool sweep=false, custom=false, policies=false, selected=false;
             bool lengths=false, fixedLengths=false, goals=false;
+            bool voices=false;
             auto out=root()/"images/editor/interactions/logs";
             std::filesystem::path path,memory;
             for (int i=1;i<argc;++i) {
@@ -120,6 +122,7 @@ int main(int argc,const char **argv) {
                 if (flag=="--scheduled") s.onRequest=false;
                 else if (flag=="--timing-study") sweep=true;
                 else if (flag=="--policy-study") policies=true;
+                else if (flag=="--voices") voices=true;
                 else if (flag=="--length-study") lengths=true;
                 else if (flag=="--ivo-intent" && i+1<argc) { s.intentions.ivo=parseIntent(argv[++i]); goals=true; }
                 else if (flag=="--nico-intent" && i+1<argc) { s.intentions.nico=parseIntent(argv[++i]); goals=true; }
@@ -143,6 +146,7 @@ int main(int argc,const char **argv) {
                         "  [--policy rules|yield|repeat|learned|reactive|always-yield|elapsed|anticipate|repair]\n"
                         "  [--ivo-intent neutral|protect|press] [--nico-intent neutral|protect|press] (repair only)\n"
                         "  [--memory series.json] append a distinct speech seed to a repair series\n"
+                        "  [--voices] write the simulated meeting as a local WAV and timing log\n"
                         "  [--request-ms 700..2100] [--relay-ms 1100..3000] [--speech-seed 0..1000000000]\n"
                         "  [--timing-study | --policy-study | --length-study]\n"
                         "  Custom timing: [--mara-ms 0..3000] [--bea-ms 0..3000] "
@@ -151,6 +155,8 @@ int main(int argc,const char **argv) {
                 }
             }
             if (path.empty()) path=root()/"editor/examples/Meeting.v1.jsonl";
+            if (voices && (sweep || policies || lengths))
+                throw std::invalid_argument("--voices requires a single meeting.");
             if (!memory.empty() && (s.policy!=ConversationMode::repair || sweep || policies || lengths))
                 throw std::invalid_argument("--memory requires one --policy repair meeting.");
             if (goals && s.policy!=ConversationMode::repair)
@@ -166,6 +172,11 @@ int main(int argc,const char **argv) {
             if (sweep || policies) { study(trace,s,out,policies); return 0; }
             auto run=[[InteractionComparison alloc] initWithTrace:trace settings:s];
             auto log=[run saveLogIn:ns(out.string())];
+            if (voices) {
+                voice::Mix audio{};
+                auto folder=voice::prepare(run,log,ns(out.string()),[]{return false;},audio);
+                std::cout<<"Audio "<<str(folder)<<"/meeting.wav\n";
+            }
             if (!memory.empty()) {
                 auto series=[[InteractionSeries alloc] initWithTrace:trace path:ns(memory.string())];
                 auto estimates=[series remember:run log:log];
