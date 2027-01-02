@@ -9,11 +9,16 @@ namespace vxCore::SandSampling
 {
 // In a lossless bed the product from leg 16 to k-1 is (80/(k+64))^2.
 // Finite expected work even for trapped rays, without an exponential gain.
-inline scalar survival(unsigned leg, const Color &weight)
+inline scalar survival(unsigned leg, const Color &weight, bool solarFlight = false)
 {
     if (leg < 16) return 1;
     const scalar ratio = (leg+64.)/(leg+65.);
-    return std::min(ratio*ratio, std::max({weight.r(), weight.g(), weight.b()}));
+    // A small phase/PDF ratio is expected on a direction aimed at the
+    // bright disk. Using it as a survival probability would turn most of
+    // those guided paths back into rare unit-weight samples. Retain the
+    // length-based limit until the next scatter randomizes the direction.
+    const auto peak = std::max({weight.r(), weight.g(), weight.b()});
+    return solarFlight && peak > 0 ? ratio*ratio : std::min(ratio*ratio, peak);
 }
 
 struct Cone

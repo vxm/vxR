@@ -129,6 +129,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 	SandPacking::Grain previous;
 	bool crossed = false;
 	bool stained = false;
+	bool solarFlight = false;
 	CompensatedSum localPigment;
 	auto &pigmentMetres = walk ? walk->pigmentMetres : localPigment;
 	// If a reflected ray aimed near the sun can leave the bed through
@@ -177,7 +178,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		// work in lossless grains trapped by total internal reflection.
 		if (leg >= 16)
 		{
-			const scalar q = SandSampling::survival(leg,weight);
+			const scalar q = SandSampling::survival(leg,weight,solarFlight);
 			VXR_RECORD("roulette",weight,leg,q,&bed);
 			if (MU::getRand() >= q) return false;
 			weight = weight / q;
@@ -315,6 +316,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		}
 		if (collision)
 		{
+			solarFlight = false;
 			if (stats) ++stats->scatterings;
 			if (!host) dir = scatter(dir, 0);
 			VXR_RECORD("scatter",weight,leg,0,&bed);
@@ -335,6 +337,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 					if (MU::getRand() < cone.probability)
 						dir = Mis::sampleSphericalCap(cone.axis,cone.cosRadius);
 					const auto density = cone.relativePdf(dir);
+					solarFlight = density > 1;
 					weight = weight / density;
 					VXR_RECORD("guide",weight,density,cone.probability,&bed);
 				}

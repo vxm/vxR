@@ -40,6 +40,13 @@ void sandSamplingTest()
     const Color dim(.2, .3, .1, 1);
     check(survival(15, dim) == 1 && survival(16, dim) == .3 &&
           survival(40, Color(0)) == 0, "Sand roulette ignores threshold or maximum RGB");
+    // A phase / PDF of about 1/313 on leg 34 used to make an otherwise
+    // successful sun connection survive with probability 0.00465.
+    const Color guided(.004653783588838087);
+    const auto guidedQ = survival(34, guided, true);
+    check(guidedQ > .97 && guidedQ < 1 && guided.r()/guidedQ < .005 &&
+          survival(34, guided, false) == guided.r() && survival(34, Color(0), true) == 0,
+          "Path roulette undid solar guiding or ignored a zero weight");
     // A lossless survivor carries the reciprocal of the entire probability.
     // The quadratic tail has a closed form and finite expected path length.
     scalar probability = 1;
