@@ -1,4 +1,4 @@
-"""Remnants of white mineral paint on the first Sun Court bay, in metres."""
+"""Remnants of white mineral paint across the Sun Court bays, in metres."""
 from math import cos, hypot, pi, sin, tau
 from random import Random
 
@@ -9,6 +9,10 @@ def on_facing(points):
     """Keep the complete facet on one panel, clear of chamfers and tie sockets."""
     z, y = zip(*points)
     u0, u1 = min(z)+3.54, max(z)+3.54
+    bay = int(u0//4.8)
+    if not 0 <= bay < 7:
+        return False
+    u0, u1 = u0-4.8*bay, u1-4.8*bay
     v0, v1 = min(y), max(y)
     width, height = 2.17, 1.2
     if not (0 <= u0 < u1 <= 2*width and 0 <= v0 < v1 <= 12):
@@ -34,7 +38,7 @@ def chalk():
         points = [(z, y+.86) for z, y in points]
         if on_facing(points):
             # Separate overlapping swipes by a few micrometres to avoid
-            # coincident faces. The deposit stands about 0.25 mm proud.
+            # coincident faces. The deposit stands less than 0.5 mm proud.
             x = 7.555 - .00023 - layer*.000005
             paint.face(*[(x, y, z) for z, y in points])
 
@@ -83,6 +87,28 @@ def chalk():
                                         (-.88, 2.73, .08), (.46, 3.25, .25)]):
         r = rng.uniform(.003, .007)
         facet(i+15, (z-r, y-length), (z+r, y-length), (z+r, y), (z-r, y))
+
+    # A brush dragged almost dry along the next bay. Interrupt the long
+    # marks at the panel joints, just as on the nearer wall.
+    swipe(20, .137, (1.39, 3.49), (2.88, 2.96), (3.2, 4.88), (5.07, 4.08))
+    swipe(21, .074, (1.94, 3.64), (2.29, 3.83), (4.45, 4.52), (4.74, 3.73))
+    swipe(22, .032, (2.48, 3.17), (4.39, 4.7), (4.18, 4.22), (5.28, 3.92))
+    swipe(23, .103, (2.59, 4.36), (3.76, 3.34), (4.29, 3.85), (4.6, 2.22))
+    swipe(24, .041, (3.38, 3.87), (4.45, 3.65), (3.91, 2.42), (5.33, 1.99))
+    # Lighter trailing fragments, displaced vertically and spaced unevenly.
+    swipe(25, .089, (.8, 1.86), (1.28, 2.1), (1.62, .92), (3.19, 1.55))
+    swipe(26, .046, (1.31, 1.23), (1.88, .98), (2.86, 1.8), (3.55, 1.5))
+    swipe(27, .12, (6.07, 3.61), (7.41, 1.22), (6.74, 4.11), (8.81, 4.86))
+    swipe(28, .052, (6.67, 2.32), (8.38, 1.57), (7.31, 4.06), (9.77, 4.58))
+    swipe(29, .082, (6.93, 3.14), (8.15, 2.81), (7.51, 2.1), (9.19, 3.06))
+    swipe(30, .029, (6.35, 2.26), (6.79, 2.02), (8.2, 4.97), (7.94, 3.62))
+    swipe(31, .141, (10.88, 4.25), (12.96, 2.8), (11.44, 4.55), (14.6, 3.18))
+    for i in range(8):
+        z, y = rng.uniform(6.18, 7.35), rng.uniform(2.3, 3.52)
+        swipe(32+i, rng.uniform(.04, .12), (z, y), (z+.06, y+.15),
+              (z+.54, y+.17), (z+rng.uniform(.7, 1.7), y+rng.uniform(.1, .95)))
+    swipe(40, .065, (-2.94, 4.47), (-2.54, 4.12), (-2.48, 4.82), (-1.27, 4.38))
+    swipe(41, .033, (-2.5, 4.61), (-1.46, 4.54), (-1.76, 4.05), (-.75, 4.19))
 
     paint.save('chalk-paint.ply')
     return (node('limewash', 'Shader', brdf='ggx', roughness=.84, ior=1.49,

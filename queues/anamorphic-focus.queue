@@ -1,0 +1,4 @@
+# Gold in Sand. 145 mm gate, 17.5 mm rear stop and 1.4x desqueeze sampled on film.
+# Only the focus distance changes. Never run the two jobs in parallel.
+scenes/brutalist/scope-juno.vx --res 3840x2160 --samples 64 --threads 2 --seed 271828 --rng path --accel bvh --quiet --out brutalist/anamorphic-focus/juno-4k.png --stats-out images/brutalist/anamorphic-focus/juno-4k.json --checkpoint images/brutalist/anamorphic-focus/juno-4k.vxcp
+scenes/brutalist/scope-venus.vx --res 3840x2160 --samples 64 --threads 2 --seed 271828 --rng path --accel bvh --quiet --out brutalist/anamorphic-focus/venus-4k.png --stats-out images/brutalist/anamorphic-focus/venus-4k.json --checkpoint images/brutalist/anamorphic-focus/venus-4k.vxcp
