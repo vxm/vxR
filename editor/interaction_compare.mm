@@ -115,6 +115,8 @@ int main(int argc,const char **argv) {
             bool sweep=false, custom=false, policies=false, selected=false;
             bool lengths=false, fixedLengths=false, goals=false;
             bool voices=false;
+            bool dividerAB=false;
+            NSString *listener=nil;
             auto out=root()/"images/editor/interactions/logs";
             std::filesystem::path path,memory;
             for (int i=1;i<argc;++i) {
@@ -123,6 +125,8 @@ int main(int argc,const char **argv) {
                 else if (flag=="--timing-study") sweep=true;
                 else if (flag=="--policy-study") policies=true;
                 else if (flag=="--voices") voices=true;
+                else if (flag=="--listen" && i+1<argc) { listener=ns(argv[++i]); voices=true; }
+                else if (flag=="--divider-ab") dividerAB=true;
                 else if (flag=="--length-study") lengths=true;
                 else if (flag=="--ivo-intent" && i+1<argc) { s.intentions.ivo=parseIntent(argv[++i]); goals=true; }
                 else if (flag=="--nico-intent" && i+1<argc) { s.intentions.nico=parseIntent(argv[++i]); goals=true; }
@@ -147,6 +151,7 @@ int main(int argc,const char **argv) {
                         "  [--ivo-intent neutral|protect|press] [--nico-intent neutral|protect|press] (repair only)\n"
                         "  [--memory series.json] append a distinct speech seed to a repair series\n"
                         "  [--voices] write the simulated meeting as a local WAV and timing log\n"
+                        "  [--listen Mara|Ivo|Bea|Nico|all] [--divider-ab] write the same performance at each selected seat\n"
                         "  [--request-ms 700..2100] [--relay-ms 1100..3000] [--speech-seed 0..1000000000]\n"
                         "  [--timing-study | --policy-study | --length-study]\n"
                         "  Custom timing: [--mara-ms 0..3000] [--bea-ms 0..3000] "
@@ -157,6 +162,7 @@ int main(int argc,const char **argv) {
             if (path.empty()) path=root()/"editor/examples/Meeting.v1.jsonl";
             if (voices && (sweep || policies || lengths))
                 throw std::invalid_argument("--voices requires a single meeting.");
+            if (dividerAB && !listener) throw std::invalid_argument("--divider-ab requires --listen.");
             if (!memory.empty() && (s.policy!=ConversationMode::repair || sweep || policies || lengths))
                 throw std::invalid_argument("--memory requires one --policy repair meeting.");
             if (goals && s.policy!=ConversationMode::repair)
@@ -164,6 +170,8 @@ int main(int argc,const char **argv) {
             NSError *error=nil;
             auto trace=[InteractionTrace read:ns(std::filesystem::absolute(path).string()) error:&error];
             if (!trace) throw std::runtime_error(str(error.localizedDescription));
+            if (listener && ![listener isEqual:@"all"] && ![trace.names containsObject:listener])
+                throw std::invalid_argument("Choose --listen Mara, Ivo, Bea, Nico or all.");
             if (lengths && (sweep || policies || selected || fixedLengths))
                 throw std::invalid_argument("--length-study sets its own policies and lengths. Custom reaction timings are allowed.");
             if (lengths) { lengthStudy(trace,s,out); return 0; }
@@ -173,9 +181,18 @@ int main(int argc,const char **argv) {
             auto run=[[InteractionComparison alloc] initWithTrace:trace settings:s];
             auto log=[run saveLogIn:ns(out.string())];
             if (voices) {
-                voice::Mix audio{};
-                auto folder=voice::prepare(run,log,ns(out.string()),[]{return false;},audio);
-                std::cout<<"Audio "<<str(folder)<<"/meeting.wav\n";
+                voice::Cache cache;
+                for (int seat=listener?0:-1;seat<(listener?4:0);++seat) {
+                    if (listener && ![listener isEqual:@"all"] && ![listener isEqual:trace.names[seat]]) continue;
+                    for (int b=0;b<=(dividerAB?1:0);++b) @autoreleasepool {
+                        auto dir=out;
+                        if (listener) dir/=str(trace.names[seat]);
+                        if (dividerAB) dir/=b?"bypass":"divider";
+                        voice::Mix audio{};
+                        auto folder=voice::prepare(run,log,ns(dir.string()),[]{return false;},audio,{},{seat,bool(b)},&cache);
+                        std::cout<<"Audio "<<str(folder)<<"/meeting.wav\n";
+                    }
+                }
             }
             if (!memory.empty()) {
                 auto series=[[InteractionSeries alloc] initWithTrace:trace path:ns(memory.string())];

@@ -1,4 +1,4 @@
-#import "MeetingAudio.h"
+#import "MeetingListener.h"
 #import "StudioIO.h"
 #include "SpeechFit.h"
 #include <algorithm>
@@ -45,7 +45,9 @@ NSString *line(int i,NSDictionary *turn) {
     }
 }
 
-NSData *encode(const std::vector<double> &stereo,double gain) {
+} // namespace
+
+NSData *encodeWave(const std::vector<double> &stereo,double gain) {
     const std::uint32_t bytes=std::uint32_t(stereo.size()*2);
     NSMutableData *out=[NSMutableData dataWithLength:44+bytes];
     auto dst=static_cast<unsigned char *>(out.mutableBytes);
@@ -64,20 +66,23 @@ NSData *encode(const std::vector<double> &stereo,double gain) {
     return out;
 }
 
+namespace {
 NSData *json(NSDictionary *object) {
     NSError *error=nil;
     auto data=[NSJSONSerialization dataWithJSONObject:object options:NSJSONWritingSortedKeys error:&error];
     if (!data) throw std::runtime_error(str(error.localizedDescription));
     return data;
 }
-}
 
-Mix mix(InteractionComparison *run,const Source &source) {
+
+std::shared_ptr<const Performance> record(InteractionComparison *run,const Source &source) {
+    auto take=std::make_shared<Performance>();
+    take->run=run;
     NSArray *turns=run.report[@"branches"][@"both"][@"turns"];
     if (turns.count!=8) throw std::invalid_argument("Select a complete meeting.");
     int total=0;
     for (NSDictionary *t in turns) total=std::max(total,frame(t[@"end"]));
-    std::vector<double> stereo(total*2);
+
     auto records=[NSMutableArray array];
     auto speakers=[NSMutableDictionary dictionary];
     constexpr int fade=sampleRate*4/1000;
@@ -95,13 +100,13 @@ Mix mix(InteractionComparison *run,const Source &source) {
             (!speakers[name] && [speakers.allValues containsObject:clip.voice]))
             throw std::runtime_error("Each seat requires a distinct, consistent voice.");
         speakers[name]=clip.voice;
-        const auto y=fitSpeech(clip.samples,frames);
+        auto &y=take->clips[i];
+        y=fitSpeech(clip.samples,frames);
         double power=0;
         for (double x:y) power+=x*x;
         if (power<1e-12*frames) throw std::runtime_error("Speech service returned silent audio.");
         double rms=std::sqrt(power/frames);
         double pan=std::clamp(run.stage.seats[i%4].x*.5,-.8,.8);
-        const double left=std::sqrt((1.-pan)/2.)/rms, right=std::sqrt((1.+pan)/2.)/rms;
         [entry addEntriesFromDictionary:@{@"voice":clip.voice,@"rate":@(clip.rate),@"sourceFrames":@(clip.samples.size()),
             @"frames":@(frames),@"fittedRms":@(rms),@"pan":@(pan)}];
         // Fit once, then split. The second part continues at the exact
@@ -112,9 +117,7 @@ Mix mix(InteractionComparison *run,const Source &source) {
             [parts addObject:@{@"first":@(a),@"end":@(b),@"offset":@(offset)}];
             for (int f=a;f<b;++f) {
                 double ramp=std::min({f-a,b-1-f,fade})/double(fade);
-                double value=y[offset++]*(ramp*ramp*(3.-2.*ramp));
-                stereo[2*f]+=left*value;
-                stereo[2*f+1]+=right*value;
+                y[offset++]*=ramp*ramp*(3.-2.*ramp);
             }
         };
         if (t[@"pauseStart"]==NSNull.null) add(first,end);
@@ -124,14 +127,55 @@ Mix mix(InteractionComparison *run,const Source &source) {
         }
         if (offset!=frames) throw std::logic_error("Speech budget changed during a pause.");
     }
+    take->report=@{@"format":@"vxRStudio.MeetingAudio.1",@"branch":@"both",
+        @"performance":NSUUID.UUID.UUIDString,@"perspective":@"source stereo",
+        @"script":@"venue action cues v1",@"voices":[speakers copy],@"frames":@(total),
+        @"sampleRate":@(sampleRate),@"clockHz":@(simulationHz),@"unitsPerFrame":@(units),
+        @"fadeFrames":@(fade),@"turns":[records copy]};
+    return take;
+}
+
+Mix sourceMix(const Performance &take) {
+    std::vector<double> stereo([take.report[@"frames"] intValue]*2);
+    for (NSDictionary *t in take.report[@"turns"]) {
+        if (![t[@"spoken"] boolValue]) continue;
+        const auto &y=take.clips[[t[@"turn"] intValue]-1];
+        const double rms=[t[@"fittedRms"] doubleValue],pan=[t[@"pan"] doubleValue];
+        const double left=std::sqrt((1.-pan)/2.)/rms, right=std::sqrt((1.+pan)/2.)/rms;
+        for (NSDictionary *p in t[@"segments"]) {
+            int offset=[p[@"offset"] intValue],end=[p[@"end"] intValue];
+            for (int f=[p[@"first"] intValue];f<end;++f) {
+                const double value=y[offset++];
+                stereo[2*f]+=left*value;
+                stereo[2*f+1]+=right*value;
+            }
+        }
+    }
     double peak=0;
     for (double x:stereo) peak=std::max(peak,std::abs(x));
     if (!std::isfinite(peak) || peak<=0) throw std::runtime_error("Empty or invalid speech mix.");
     double gain=.88/peak;
-    return {encode(stereo,gain),@{@"format":@"vxRStudio.MeetingAudio.1",@"branch":@"both",
-        @"perspective":@"source stereo",@"script":@"venue action cues v1",@"voices":[speakers copy],
-        @"frames":@(total),@"sampleRate":@(sampleRate),@"clockHz":@(simulationHz),@"unitsPerFrame":@(units),
-        @"fadeFrames":@(fade),@"gain":@(gain),@"turns":[records copy]}};
+    NSMutableDictionary *doc=[take.report mutableCopy];
+    doc[@"gain"]=@(gain);
+    return {encodeWave(stereo,gain),[doc copy]};
+}
+}
+
+Mix mix(InteractionComparison *run,const Source &source,Perspective view,Cache *cache) {
+    if (view.listener < -1 || view.listener>=4 || (view.listener<0 && view.bypassDivider))
+        throw std::invalid_argument("Choose a valid listening seat.");
+    Cache local;
+    auto &c=cache?*cache:local;
+    if (!c.take || c.take->run!=run) {
+        c={};
+        c.take=record(run,source);
+    }
+    if (view.listener<0) return sourceMix(*c.take);
+    if (c.seat!=view.listener) {
+        c.pair=listenerMixes(*c.take,view.listener);
+        c.seat=view.listener;
+    }
+    return c.pair[view.bypassDivider?1:0];
 }
 
 NSArray<NSDictionary *> *Mix::active(double seconds) const {
@@ -154,7 +198,7 @@ void logEvent(NSString *folder,NSString *state,double seconds,NSString *message)
 }
 
 NSString *prepare(InteractionComparison *run,NSString *comparisonLog,NSString *parent,
-                  const Cancel &cancel,Mix &result,const Source &source) {
+                  const Cancel &cancel,Mix &result,const Source &source,Perspective view,Cache *cache) {
     const auto dir=std::filesystem::absolute(str(parent))/("voices-"+str(NSUUID.UUID.UUIDString));
     if (!std::filesystem::create_directories(dir)) throw std::runtime_error("Cannot create a fresh voice folder.");
     auto path=ns(dir.string());
@@ -162,7 +206,8 @@ NSString *prepare(InteractionComparison *run,NSString *comparisonLog,NSString *p
     logEvent(path,@"preparing",0.,comparisonPath);
     try {
         if (cancel()) throw std::runtime_error("Voice preparation cancelled.");
-        result=mix(run,source?source:localVoices(cancel));
+        const bool cached=cache && cache->take && cache->take->run==run;
+        result=mix(run,cached || source?source:localVoices(cancel),view,cache);
         if (cancel()) throw std::runtime_error("Voice preparation cancelled.");
         NSMutableDictionary *doc=[result.report mutableCopy];
         doc[@"comparison"]=comparisonPath;

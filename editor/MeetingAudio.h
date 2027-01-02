@@ -1,6 +1,7 @@
 #pragma once
 #import "InteractionComparison.h"
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace studio::voice {
@@ -17,11 +18,23 @@ struct Mix {
     NSDictionary *report;
     NSArray<NSDictionary *> *active(double seconds) const;
 };
-// Render the combined branch at the speakers, before room propagation.
-// Tests can supply a deterministic source without using the speech service.
-Mix mix(InteractionComparison *run,const Source &source);
+struct Perspective {
+    int listener=-1; // -1 is the original source monitor
+    bool bypassDivider=false;
+    bool operator==(const Perspective &b) const {
+        return listener==b.listener && bypassDivider==b.bypassDivider;
+    }
+};
+struct Performance;
+// Bound playback memory to one performance and one listener's A/B pair.
+struct Cache {
+    std::shared_ptr<const Performance> take;
+    int seat=-1;
+    std::array<Mix,2> pair{};
+};
+Mix mix(InteractionComparison *run,const Source &source,Perspective view={},Cache *cache=nullptr);
 Source localVoices(const Cancel &cancel);
 NSString *prepare(InteractionComparison *run,NSString *comparisonLog,NSString *parent,
-                  const Cancel &cancel,Mix &result,const Source &source={});
+                  const Cancel &cancel,Mix &result,const Source &source={},Perspective view={},Cache *cache=nullptr);
 void logEvent(NSString *folder,NSString *state,double seconds,NSString *message);
 }
