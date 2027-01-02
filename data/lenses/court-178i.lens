@@ -1,0 +1,11 @@
+# Sun Court 178i. Garden 44i scaled 4x in length, unchanged glass indices.
+# For a 204 mm gate and 24 mm iris at Z = 22.16 mm. Geometric design.
+# Vertex Z       Signed radius    Index after face     Clear diameter (mm)
+  0.000000000     48.403015552     1.80                46.40
+  5.792515916    125.151923236     1.00                46.40
+ 12.028823372   -133.728267676     1.69                50.80
+ 15.833424112     59.950852468     1.00                50.80
+ 24.150191468   -511.995757188     1.80                72.00
+ 33.739384260    -77.906267008     1.00                72.00
+ 41.795672112     95.754742000     1.52                82.40
+ 63.995242328    118.890805760     1.00                82.40

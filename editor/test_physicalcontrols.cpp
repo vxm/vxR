@@ -187,6 +187,34 @@ void courtStudies(const fs::path &dir) {
     }
 }
 
+void focusComparison(const fs::path &dir) {
+    auto near=load(dir/"gold-juno.vx"),far=load(dir/"gold-venus.vx");
+    const auto camera=activeCamera(far);
+    CHECK(near.set(camera,"focusDistance",far.nodes()[camera].get("focusDistance")));
+    CHECK(near.serialize()==far.serialize());
+    CHECK(near.undo());
+    // Both marks came from the same 640x360 scouting view, before the lens
+    // breathed. Reconstruct its first-order projection, then pick each scan.
+    auto scout=far;
+    const auto reference=load(dir/"relics.vx");
+    scout.set(camera,"focusDistance",reference.nodes()[activeCamera(reference)].get("focusDistance"));
+    const auto view=Camera::from(scout.nodes()[camera],dir);
+    const auto scene=items(scout,dir);
+    for (const auto &item:scene) CHECK(fs::is_regular_file(item.path));
+    CHECK(scene.size()==items(reference,dir).size()+1);
+    for (const auto &link:NodeGraph(scout).links) CHECK(link.issue.empty());
+    for (bool head:{true,false}) {
+        const auto index=find(scout,head?"juno":"venus");
+        const auto obj=std::find_if(scene.begin(),scene.end(),[&](const auto &m){return m.node==index;});
+        CHECK(obj!=scene.end());
+        auto hit=focusHit(view,(head?113.5:379.5)/640,1-(head?250.5:111.5)/360,*obj);
+        CHECK(hit && focusSurface(scout,*hit,dir));
+        double authored=number((head?near:far).nodes()[camera],"focusDistance");
+        CHECK(std::abs(number(scout.nodes()[camera],"focusDistance")-authored)<1e-10);
+        CHECK(scout.undo());
+    }
+}
+
 void instances(const fs::path &path) {
     auto doc=load(path);
     const auto original=doc.serialize();
@@ -219,6 +247,7 @@ int main(int argc,char **argv) {
     camera(dir);
     materials(dir);
     courtStudies(dir);
+    focusComparison(dir);
     instances(root/"editor/examples/Copper-Court.vx");
     std::cout<<"Sun Court focus and physical controls, shared and local materials, overrides and undo passed\n";
 }

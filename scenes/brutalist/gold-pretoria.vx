@@ -1,0 +1,915 @@
+#vxR scene
+#format ascii 1.0
+
+node
+{
+name = "time"
+type = "vxClock"
+active = "true"
+    start = 0
+    end = 1
+    step = 1
+    stableSamples = 1
+}
+
+node
+{
+name = "settings"
+type = "vxRenderSettings"
+active = "true"
+    resolution = 640 360
+    pixelSamples = 64
+    rayDepth = 10
+    giMultiplier = 1
+    numThreads = 2
+}
+
+node
+{
+name = "persp"
+type = "vxCamera"
+active = "true"
+    transform = [0.9171860121776721 0.02888035101323751 0.39741130380371864 0 -0.01500168581489728 0.9991655771946433 -0.037988139886110855 0 -0.3981768055629689 0.02888035101323751 0.9168539452044813 0 -4.58 2.16 -12.3 1]
+    pixelFilter = "box"
+    lensModel = "spherical"
+    lensFile = "../../data/lenses/court-178i.lens"
+    lensMmPerUnit = 1000
+    sensorWidthMM = 204
+    stopDiameterMM = 24
+    stopZMM = 22.16
+    apertureBlades = 7
+    bladeRotation = 12
+    bladeCurvature = 0.8
+    sensorGain = 98.6
+    focusDistance = 13.965566921245248
+    lensSize = 0
+    horizontalAperture = 1.2332671535
+    verticalAperture = 1.8
+    focalLength = 2.58
+    pixelRadius = 1
+}
+
+node
+{
+name = "cement"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.76
+    diffuseSigma = 0.39
+    multipleScattering = 1
+    roughnessVariation = 0.1
+    roughnessScale = 0.26
+    albedoMap = "scoured.ppm"
+    roughnessMap = "scoured-rough.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.22
+    albedoColor = 34 36 35
+    albedoScale = 0.61
+    albedoOctaves = 6
+    albedoSeed = 62
+    bumpStrength = 0.075
+    bumpScale = 0.029
+    bumpSeed = 52
+}
+
+node
+{
+name = "copper"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    conductor = "copper"
+    metallic = 0.82
+    roughness = 0.33
+    multipleScattering = 1
+    roughnessVariation = 0.16
+    roughnessScale = 0.085
+    roughnessSeed = 29
+    bumpStrength = 0.034
+    bumpScale = 0.016
+    bumpSeed = 71
+    curvatureStrength = 0.72
+    curvatureVariation = 0.67
+    curvatureScale = 0.054
+    albedoScale = 0.089
+    albedoSeed = 84
+    curvatureRoughness = 0.26
+    curvatureMetallic = 0.42
+    cavityColor = 18 42 33
+}
+
+node
+{
+name = "quartz"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.54
+    roughness = 0.48
+    multipleScattering = 1
+    diffuseSigma = 0.38
+    sandGrainSize = 0.0021
+    sandQuartzFraction = 0.2
+    sandRelief = 0.34
+    sandSeed = 319
+    albedoVariation = 0.21
+    albedoScale = 0.49
+    albedoSeed = 213
+    albedoColor = 138 75 25
+}
+
+node
+{
+name = "sand"
+type = "vxHeightField"
+active = "true"
+    filePath = "gold-bank.vxh"
+    size = 30 50
+    heightScale = 1
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 0 0 15 1]
+    shader = "quartz"
+    color = 161 98 33
+}
+
+node
+{
+name = "gallery"
+type = "vxGeometry"
+active = "true"
+    filePath = "gallery.ply"
+    shader = "pour_0"
+    color = 102 102 98
+}
+
+node
+{
+name = "piers"
+type = "vxGeometry"
+active = "true"
+    filePath = "piers.ply"
+    shader = "pour_0"
+    color = 82 83 82
+}
+
+node
+{
+name = "stair"
+type = "vxGeometry"
+active = "true"
+    filePath = "stair.ply"
+    shader = "cement"
+    color = 121 117 107
+}
+
+node
+{
+name = "venus"
+type = "vxGeometry"
+active = "true"
+    filePath = "../garden/venus.ply"
+    shader = "copper"
+    transform = [-2.045592865083619 0.3606932136589729 -0.1088587889853231 0 0.367786614551114 2.042091710795471 -0.1448946198361282 0 0.08174861757864108 -0.1617462528802084 -2.072089600669622 0 -2.329566722006687 -2.820833000816086 2.787422893188403 1]
+    smoothAngle = 55
+    color = 37 61 51
+}
+
+node
+{
+name = "sky"
+type = "vxImage"
+active = "true"
+    imagePath = "../../../../HDRI/pretoria_gardens_4k.exr"
+    gain = 0
+    gamma = 1
+}
+
+node
+{
+name = "sunlight"
+type = "vxDome"
+active = "true"
+    imageNode = "sky"
+    lightImageNode = "sky"
+    radius = 1000
+    intensity = 1
+    yaw = 182.7436
+    lightClamp = 0
+}
+
+node
+{
+name = "cast_facing"
+type = "vxGeometry"
+active = "true"
+    prototype = 1
+    filePath = "court-facing.ply"
+    shader = "cement"
+    color = 102 102 98
+}
+
+node
+{
+name = "cast_facing-1"
+type = "vxGeometry"
+active = "true"
+    prototype = 1
+    filePath = "court-facing-1.ply"
+    shader = "cement"
+    color = 102 102 98
+}
+
+node
+{
+name = "cast_facing-2"
+type = "vxGeometry"
+active = "true"
+    prototype = 1
+    filePath = "court-facing-2.ply"
+    shader = "cement"
+    color = 102 102 98
+}
+
+node
+{
+name = "cast_facing-3"
+type = "vxGeometry"
+active = "true"
+    prototype = 1
+    filePath = "court-facing-3.ply"
+    shader = "cement"
+    color = 102 102 98
+}
+
+node
+{
+name = "pour_0"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.79
+    multipleScattering = 1
+    diffuseSigma = 0.39
+    albedoMap = "scoured.ppm"
+    roughnessMap = "scoured-rough.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.85
+    albedoColor = 12 11 8
+    albedoScale = 0.83
+    albedoOctaves = 7
+    albedoSeed = 1103
+    roughnessVariation = 0.19
+    roughnessScale = 0.28
+    roughnessOctaves = 5
+    roughnessSeed = 500
+    bumpStrength = 0.1
+    bumpScale = 0.033
+    bumpOctaves = 4
+    bumpSeed = 74
+}
+
+node
+{
+name = "pour_1"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.79
+    multipleScattering = 1
+    diffuseSigma = 0.39
+    albedoMap = "scoured.ppm"
+    roughnessMap = "scoured-rough.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.85
+    albedoColor = 12 11 8
+    albedoScale = 0.83
+    albedoOctaves = 7
+    albedoSeed = 1140
+    roughnessVariation = 0.19
+    roughnessScale = 0.28
+    roughnessOctaves = 5
+    roughnessSeed = 501
+    bumpStrength = 0.1
+    bumpScale = 0.033
+    bumpOctaves = 4
+    bumpSeed = 75
+}
+
+node
+{
+name = "pour_2"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.79
+    multipleScattering = 1
+    diffuseSigma = 0.39
+    albedoMap = "scoured.ppm"
+    roughnessMap = "scoured-rough.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.85
+    albedoColor = 12 11 8
+    albedoScale = 0.83
+    albedoOctaves = 7
+    albedoSeed = 1177
+    roughnessVariation = 0.19
+    roughnessScale = 0.28
+    roughnessOctaves = 5
+    roughnessSeed = 502
+    bumpStrength = 0.1
+    bumpScale = 0.033
+    bumpOctaves = 4
+    bumpSeed = 76
+}
+
+node
+{
+name = "pour_3"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.79
+    multipleScattering = 1
+    diffuseSigma = 0.39
+    albedoMap = "scoured.ppm"
+    roughnessMap = "scoured-rough.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.85
+    albedoColor = 12 11 8
+    albedoScale = 0.83
+    albedoOctaves = 7
+    albedoSeed = 1214
+    roughnessVariation = 0.19
+    roughnessScale = 0.28
+    roughnessOctaves = 5
+    roughnessSeed = 503
+    bumpStrength = 0.1
+    bumpScale = 0.033
+    bumpOctaves = 4
+    bumpSeed = 77
+}
+
+node
+{
+name = "pour_4"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.79
+    multipleScattering = 1
+    diffuseSigma = 0.39
+    albedoMap = "scoured.ppm"
+    roughnessMap = "scoured-rough.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.85
+    albedoColor = 12 11 8
+    albedoScale = 0.83
+    albedoOctaves = 7
+    albedoSeed = 1251
+    roughnessVariation = 0.19
+    roughnessScale = 0.28
+    roughnessOctaves = 5
+    roughnessSeed = 504
+    bumpStrength = 0.1
+    bumpScale = 0.033
+    bumpOctaves = 4
+    bumpSeed = 78
+}
+
+node
+{
+name = "pour_5"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.79
+    multipleScattering = 1
+    diffuseSigma = 0.39
+    albedoMap = "scoured.ppm"
+    roughnessMap = "scoured-rough.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.85
+    albedoColor = 12 11 8
+    albedoScale = 0.83
+    albedoOctaves = 7
+    albedoSeed = 1288
+    roughnessVariation = 0.19
+    roughnessScale = 0.28
+    roughnessOctaves = 5
+    roughnessSeed = 505
+    bumpStrength = 0.1
+    bumpScale = 0.033
+    bumpOctaves = 4
+    bumpSeed = 79
+}
+
+node
+{
+name = "pour_6"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.79
+    multipleScattering = 1
+    diffuseSigma = 0.39
+    albedoMap = "scoured.ppm"
+    roughnessMap = "scoured-rough.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.85
+    albedoColor = 12 11 8
+    albedoScale = 0.83
+    albedoOctaves = 7
+    albedoSeed = 1325
+    roughnessVariation = 0.19
+    roughnessScale = 0.28
+    roughnessOctaves = 5
+    roughnessSeed = 506
+    bumpStrength = 0.1
+    bumpScale = 0.033
+    bumpOctaves = 4
+    bumpSeed = 80
+}
+
+node
+{
+name = "pour_7"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    ior = 1.47
+    roughness = 0.79
+    multipleScattering = 1
+    diffuseSigma = 0.39
+    albedoMap = "scoured.ppm"
+    roughnessMap = "scoured-rough.ppm"
+    textureFilter = "anisotropic"
+    albedoVariation = 0.85
+    albedoColor = 12 11 8
+    albedoScale = 0.83
+    albedoOctaves = 7
+    albedoSeed = 1362
+    roughnessVariation = 0.19
+    roughnessScale = 0.28
+    roughnessOctaves = 5
+    roughnessSeed = 507
+    bumpStrength = 0.1
+    bumpScale = 0.033
+    bumpOctaves = 4
+    bumpSeed = 81
+}
+
+node
+{
+name = "bay_0_tier_0"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 0 -3.54 1]
+    shader = "pour_1"
+}
+
+node
+{
+name = "bay_0_tier_1"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 2.4 -3.54 1]
+    shader = "pour_4"
+}
+
+node
+{
+name = "bay_0_tier_2"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 4.8 -3.54 1]
+    shader = "pour_7"
+}
+
+node
+{
+name = "bay_0_tier_3"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 7.2 -3.54 1]
+    shader = "pour_3"
+}
+
+node
+{
+name = "bay_0_tier_4"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 9.6 -3.54 1]
+    shader = "pour_6"
+}
+
+node
+{
+name = "bay_1_tier_0"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-1"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 0 1.26 1]
+    shader = "pour_2"
+}
+
+node
+{
+name = "bay_1_tier_1"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-3"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 2.4 1.26 1]
+    shader = "pour_5"
+}
+
+node
+{
+name = "bay_1_tier_2"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-1"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 4.8 1.26 1]
+    shader = "pour_1"
+}
+
+node
+{
+name = "bay_1_tier_3"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-3"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 7.2 1.26 1]
+    shader = "pour_4"
+}
+
+node
+{
+name = "bay_1_tier_4"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-1"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 9.6 1.26 1]
+    shader = "pour_7"
+}
+
+node
+{
+name = "bay_2_tier_0"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 0 6.06 1]
+    shader = "pour_3"
+}
+
+node
+{
+name = "bay_2_tier_1"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 2.4 6.06 1]
+    shader = "pour_6"
+}
+
+node
+{
+name = "bay_2_tier_2"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 4.8 6.06 1]
+    shader = "pour_2"
+}
+
+node
+{
+name = "bay_2_tier_3"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 7.2 6.06 1]
+    shader = "pour_5"
+}
+
+node
+{
+name = "bay_2_tier_4"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 9.6 6.06 1]
+    shader = "pour_1"
+}
+
+node
+{
+name = "bay_3_tier_0"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 0 10.86 1]
+    shader = "pour_4"
+}
+
+node
+{
+name = "bay_3_tier_1"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 2.4 10.86 1]
+    shader = "pour_7"
+}
+
+node
+{
+name = "bay_3_tier_2"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 4.8 10.86 1]
+    shader = "pour_3"
+}
+
+node
+{
+name = "bay_3_tier_3"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 7.2 10.86 1]
+    shader = "pour_6"
+}
+
+node
+{
+name = "bay_3_tier_4"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 9.6 10.86 1]
+    shader = "pour_2"
+}
+
+node
+{
+name = "bay_4_tier_0"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-1"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 0 15.66 1]
+    shader = "pour_5"
+}
+
+node
+{
+name = "bay_4_tier_1"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-3"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 2.4 15.66 1]
+    shader = "pour_1"
+}
+
+node
+{
+name = "bay_4_tier_2"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-1"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 4.8 15.66 1]
+    shader = "pour_4"
+}
+
+node
+{
+name = "bay_4_tier_3"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-3"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 7.2 15.66 1]
+    shader = "pour_7"
+}
+
+node
+{
+name = "bay_4_tier_4"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-1"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 9.6 15.66 1]
+    shader = "pour_3"
+}
+
+node
+{
+name = "bay_5_tier_0"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 0 20.46 1]
+    shader = "pour_6"
+}
+
+node
+{
+name = "bay_5_tier_1"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 2.4 20.46 1]
+    shader = "pour_2"
+}
+
+node
+{
+name = "bay_5_tier_2"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 4.8 20.46 1]
+    shader = "pour_5"
+}
+
+node
+{
+name = "bay_5_tier_3"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 7.2 20.46 1]
+    shader = "pour_1"
+}
+
+node
+{
+name = "bay_5_tier_4"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 9.6 20.46 1]
+    shader = "pour_4"
+}
+
+node
+{
+name = "bay_6_tier_0"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 0 25.26 1]
+    shader = "pour_7"
+}
+
+node
+{
+name = "bay_6_tier_1"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 2.4 25.26 1]
+    shader = "pour_3"
+}
+
+node
+{
+name = "bay_6_tier_2"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 4.8 25.26 1]
+    shader = "pour_6"
+}
+
+node
+{
+name = "bay_6_tier_3"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing-2"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 7.2 25.26 1]
+    shader = "pour_2"
+}
+
+node
+{
+name = "bay_6_tier_4"
+type = "vxInstance"
+active = "true"
+    source = "cast_facing"
+    transform = [1 0 0 0 0 1 0 0 0 0 1 0 7.6 9.6 25.26 1]
+    shader = "pour_5"
+}
+
+node
+{
+name = "oxidised_steel"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    metallic = 0.56
+    roughness = 0.47
+    multipleScattering = 1
+    roughnessVariation = 0.18
+    roughnessScale = 0.08
+    albedoVariation = 0.33
+    albedoColor = 28 19 15
+    albedoScale = 0.24
+    albedoSeed = 52
+}
+
+node
+{
+name = "handrail"
+type = "vxGeometry"
+active = "true"
+    filePath = "court-rail.ply"
+    shader = "oxidised_steel"
+    smoothAngle = 44
+    color = 67 35 21
+}
+
+node
+{
+name = "worn_gold"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    conductor = "gold"
+    metallic = 1
+    multipleScattering = 1
+    roughness = 0.345
+    roughnessVariation = 0.075
+    roughnessScale = 0.042
+    roughnessSeed = 47
+    bumpStrength = 0.017
+    bumpScale = 0.007
+    bumpSeed = 71
+    curvatureStrength = 0.78
+    curvatureScale = 0.024
+    curvatureRoughness = 0.12
+    curvatureVariation = 0.58
+}
+
+node
+{
+name = "juno"
+type = "vxGeometry"
+active = "true"
+    filePath = "../garden/juno.ply"
+    smoothAngle = 58
+    transform = [-0.7619494472006094 -0.405135707525814 1.556823078708125 0 -0.7377369837482108 1.618802164859217 0.06019712499119106 0 -1.42953740165159 -0.6194712338233885 -0.8608589941125963 0 0.2088684918741054 0.8205989175703915 -7.395098562495596 1]
+    shader = "worn_gold"
+    color = 116 89 54
+}
+
+node
+{
+name = "dancing_dogs"
+type = "vxGeometry"
+active = "true"
+    filePath = "../garden/colima.ply"
+    smoothAngle = 48
+    transform = [-1.093855876194708 0.464314272007545 0.1670077211520786 0 0.4466472665318707 1.104324857895451 -0.1448199831991423 0 -0.2097273024999725 -0.06984887289208999 -1.179464112867276 0 -4.623323633265936 0.3378375710522745 -1.908590008400429 1]
+    shader = "worn_gold"
+    color = 116 89 54
+}
+
+node
+{
+name = "tower_concrete"
+type = "vxShader"
+active = "true"
+    brdf = "ggx"
+    roughness = 0.79
+    diffuseSigma = 0.35
+    albedoVariation = 0.27
+    albedoScale = 1.2
+    albedoOctaves = 6
+    albedoSeed = 56
+}
+
+node
+{
+name = "outer_tower"
+type = "vxGeometry"
+active = "true"
+    filePath = "court-tower.ply"
+    shader = "tower_concrete"
+    color = 96 91 83
+}
