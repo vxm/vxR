@@ -1,4 +1,5 @@
 #import "ABTrial.h"
+#include "SceneFile.h"
 #import <CommonCrypto/CommonDigest.h>
 #include <chrono>
 #include <cstdlib>
@@ -543,6 +544,22 @@ void run() {
     trial.prediction = @"Softer highlights on both spheres";
     trial.roughness = .48;
     trial.prepare();
+    // A binary scene with the same unsaved edit must give the renderer
+    // identical text and asset paths, including the local binding control.
+    const auto binarySource=root()/"scene.vxb";
+    const auto binaryBytes=encodeSceneFile(binarySource,text);
+    writeFile(binarySource,binaryBytes);
+    auto loaded=decodeSceneFile(binarySource,readFile(binarySource));
+    loaded.createGroup("Pair",{2,3});
+    auto binary=ABTrial::pin(loaded,binarySource,loaded.groupIndices(0));
+    binary.roughness=trial.roughness;
+    const auto digest=binary.prepareQueued();
+    auto reopened=ABTrial::openQueued(binary.directory/"trial.json",digest);
+    check(reopened.source==binarySource && reopened.scene.serialize()==doc.serialize() &&
+          readFile(binarySource)==binaryBytes,"Queued comparison changed its binary source or lost the pin");
+    for (const auto *file:{"pinned.vx","A.vx","Binding.vx","B.vx"})
+        check(readFile(binary.directory/file)==readFile(trial.directory/file),
+              "Binary and text A/B pins yielded different renderer snapshots");
     const auto recipe = trial.directory/"trial.json";
     trial.saveMarks(@[@[@0,@0], @[@639,@359], @[@32,@128]]);
     reject([&]{ trial.saveMarks(@[@[@640,@359]]); }, "Accepted out-of-range marker");
