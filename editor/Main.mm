@@ -9,6 +9,8 @@
 #import "InteractionWindow.h"
 #include "InstanceBake.h"
 #include "NodeGraph.h"
+#include "Workspace.h"
+#include "SceneFile.h"
 #import "LiveRenderView.h"
 #import "RenderSetup.h"
 #import "RenderInspector.h"
@@ -33,6 +35,27 @@
 using namespace studio;
 namespace fs=std::filesystem;
 namespace {
+Document loadSceneFile(const fs::path &path) {
+    return Document::parse(decodeSceneFile(path,readFile(path)));
+}
+// The same conversion as Save a Copy, usable without AppKit or OpenGL.
+// Publish a complete file without replacing an existing destination.
+void convertScene(const fs::path &from,const fs::path &to) {
+    if (!isBinaryScene(to) && to.extension()!=".vx")
+        throw std::invalid_argument("Choose a .vx or .vxb output path.");
+    const auto doc=loadSceneFile(from);
+    const auto text=copyInDirectory(doc,from.parent_path(),to.parent_path());
+    const auto encoded=encodeSceneFile(to,text);
+    const auto staged=to.parent_path()/(".studio-"+str(NSUUID.UUID.UUIDString));
+    writeFile(staged,encoded);
+    std::error_code ec,cleanup;
+    fs::create_hard_link(staged,to,ec);
+    fs::remove(staged,cleanup);
+    if (ec) throw std::runtime_error("Could not create "+to.string()+". "+ec.message());
+    if (cleanup) throw std::runtime_error("Converted, but could not remove "+staged.string());
+    std::cout<<doc.nodes().size()<<" nodes, "<<doc.groups().size()<<" groups, "
+             <<encoded.size()<<" bytes at "<<to.string()<<"\n";
+}
 NSString *coordinateString(double x) {
     char buffer[64];
     auto result=std::to_chars(buffer,buffer+sizeof(buffer),x);
@@ -170,7 +193,9 @@ NSString *symbol(const std::string &type) {
 @implementation Studio {
     NSWindow *_window;
     Viewport *_viewport;
-    NSSegmentedControl *_tools, *_inspectorTabs;
+    NSSegmentedControl *_tools, *_inspectorTabs, *_workspaces;
+    NSView *_actions;
+    NSPopUpButton *_scope;
     SceneList *_tree;
     NSSearchField *_search;
     NSScrollView *_properties;
@@ -220,33 +245,17 @@ NSString *symbol(const std::string &type) {
     [app addItemWithTitle:@"Quit vxR Studio" action:@selector(terminate:) keyEquivalent:@"q"];
     auto file=group(@"File");
     [file addItemWithTitle:@"Open…" action:@selector(openScene:) keyEquivalent:@"o"].target=self;
-    [file addItemWithTitle:@"Add PLY Mesh…" action:@selector(addMesh:) keyEquivalent:@"i"].target=self;
-    [file addItemWithTitle:@"Add Sphere" action:@selector(addSphere:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Save" action:@selector(saveAction:) keyEquivalent:@"s"].target=self;
     [file addItemWithTitle:@"Save a Copy…" action:@selector(saveCopy:) keyEquivalent:@"S"].target=self;
-    _renderItem=[file addItemWithTitle:@"Render Preview" action:@selector(render:) keyEquivalent:@"r"];
-    _renderItem.target=self;
-    _pauseItem=[file addItemWithTitle:@"Pause Render Preview" action:@selector(togglePreviewPause:) keyEquivalent:@""];
-    _pauseItem.target=self;
-    _pauseItem.hidden=YES;
-    auto previews=[file addItemWithTitle:@"Resume Paused Preview" action:nil keyEquivalent:@""];
-    _pausedPreviews=[[NSMenu alloc] initWithTitle:previews.title];
-    _pausedPreviews.delegate=self;
-    previews.submenu=_pausedPreviews;
+    [file addItemWithTitle:@"Save Binary Copy (.vxb)…" action:@selector(binaryCopy:) keyEquivalent:@""].target=self;
+    [file addItemWithTitle:@"Save Text Copy (.vx)…" action:@selector(textCopy:) keyEquivalent:@""].target=self;
     [file addItem:[NSMenuItem separatorItem]];
     [file addItemWithTitle:@"Open Copper Court" action:@selector(openCourt:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Open Sun Court" action:@selector(openSunCourt:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Open Sun Court — Formwork" action:@selector(openFormwork:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Open Sun Court — Gold in Sand" action:@selector(openRelics:) keyEquivalent:@""].target=self;
-    [file addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@"b"].target=self;
-    [file addItemWithTitle:@"Render Wrangler…" action:@selector(showWrangler:) keyEquivalent:@"j"].target=self;
-    [file addItemWithTitle:@"Sweep Contact Sheet…" action:@selector(lastSweep:) keyEquivalent:@"J"].target=self;
-    [file addItemWithTitle:@"Open A/B Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
-    [file addItemWithTitle:@"Reopen Last A/B Trial" action:@selector(lastTrial:) keyEquivalent:@"B"].target=self;
-    auto trials=[file addItemWithTitle:@"Paused A/B Trials" action:nil keyEquivalent:@""];
-    _pausedTrials=[[NSMenu alloc] initWithTitle:trials.title];
-    _pausedTrials.delegate=self;
-    trials.submenu=_pausedTrials;
+    [file addItemWithTitle:@"Open Gold in Sand — Anamorphic" action:@selector(openAnamorphic:) keyEquivalent:@""].target=self;
+    [file addItem:[NSMenuItem separatorItem]];
     [file addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     auto edit=group(@"Edit");
     [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"].target=self;
@@ -261,22 +270,211 @@ NSString *symbol(const std::string &type) {
     [edit addItemWithTitle:@"New Mesh Instance" action:@selector(newInstance:) keyEquivalent:@"D"].target=self;
     [edit addItemWithTitle:@"New Group from Selection…" action:@selector(newGroup:) keyEquivalent:@"g"].target=self;
     [edit addItemWithTitle:@"Delete Node…" action:@selector(remove:) keyEquivalent:@"\x7f"].target=self;
+    auto scene=group(@"Scene");
+    [scene addItemWithTitle:@"Add PLY Mesh…" action:@selector(addMesh:) keyEquivalent:@"i"].target=self;
+    [scene addItemWithTitle:@"Add Sphere" action:@selector(addSphere:) keyEquivalent:@""].target=self;
+    [scene addItemWithTitle:@"New Shader…" action:@selector(newShader:) keyEquivalent:@""].target=self;
+    [scene addItemWithTitle:@"Assign Shader…" action:@selector(assignMaterialMenu:) keyEquivalent:@""].target=self;
+    [scene addItemWithTitle:@"Node Editor…" action:@selector(showNodes:) keyEquivalent:@"n"].target=self;
+    [scene addItem:[NSMenuItem separatorItem]];
+    [scene addItemWithTitle:@"Particle Lab…" action:@selector(showParticles:) keyEquivalent:@"p"].target=self;
+    [scene addItemWithTitle:@"Crowd Lab…" action:@selector(showCrowd:) keyEquivalent:@"P"].target=self;
+    [scene addItemWithTitle:@"Interaction Lab…" action:@selector(showInteractions:) keyEquivalent:@"K"].target=self;
     auto render=group(@"Render");
+    _renderItem=[render addItemWithTitle:@"Render Preview" action:@selector(render:) keyEquivalent:@"r"];
+    _renderItem.target=self;
     [render addItemWithTitle:@"Render Setup…" action:@selector(renderSetup:) keyEquivalent:@"R"].target=self;
+    _pauseItem=[render addItemWithTitle:@"Pause Render Preview" action:@selector(togglePreviewPause:) keyEquivalent:@""];
+    _pauseItem.target=self;
+    _pauseItem.hidden=YES;
+    auto previews=[render addItemWithTitle:@"Resume Paused Preview" action:nil keyEquivalent:@""];
+    _pausedPreviews=[[NSMenu alloc] initWithTitle:previews.title];
+    _pausedPreviews.delegate=self;
+    previews.submenu=_pausedPreviews;
+    [render addItem:[NSMenuItem separatorItem]];
     [render addItemWithTitle:@"Camera Inspector" action:@selector(showCameraInspector:) keyEquivalent:@""].target=self;
     [render addItemWithTitle:@"Pick Focus on Surface" action:@selector(pickFocus:) keyEquivalent:@""].target=self;
     [render addItemWithTitle:@"Material Inspector" action:@selector(showMaterialInspector:) keyEquivalent:@""].target=self;
     [render addItemWithTitle:@"Inspect RGB64…" action:@selector(openMasters:) keyEquivalent:@"u"].target=self;
     [render addItem:[NSMenuItem separatorItem]];
-    [render addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@""].target=self;
-    [render addItemWithTitle:@"Render Wrangler…" action:@selector(showWrangler:) keyEquivalent:@""].target=self;
-    [render addItemWithTitle:@"Sweep Contact Sheet…" action:@selector(lastSweep:) keyEquivalent:@""].target=self;
-    auto scene=group(@"Scene");
-    [scene addItemWithTitle:@"Node Editor…" action:@selector(showNodes:) keyEquivalent:@"n"].target=self;
-    [scene addItemWithTitle:@"Particle Lab…" action:@selector(showParticles:) keyEquivalent:@"p"].target=self;
-    [scene addItemWithTitle:@"Crowd Lab…" action:@selector(showCrowd:) keyEquivalent:@"P"].target=self;
-    [scene addItemWithTitle:@"Interaction Lab…" action:@selector(showInteractions:) keyEquivalent:@"K"].target=self;
+    [render addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@"b"].target=self;
+    [render addItemWithTitle:@"Render Wrangler…" action:@selector(showWrangler:) keyEquivalent:@"j"].target=self;
+    [render addItemWithTitle:@"Sweep Contact Sheet…" action:@selector(lastSweep:) keyEquivalent:@"J"].target=self;
+    [render addItemWithTitle:@"Open A/B Trial…" action:@selector(openTrial:) keyEquivalent:@""].target=self;
+    [render addItemWithTitle:@"Reopen Last A/B Trial" action:@selector(lastTrial:) keyEquivalent:@"B"].target=self;
+    auto trials=[render addItemWithTitle:@"Paused A/B Trials" action:nil keyEquivalent:@""];
+    _pausedTrials=[[NSMenu alloc] initWithTitle:trials.title];
+    _pausedTrials.delegate=self;
+    trials.submenu=_pausedTrials;
+    auto spaces=group(@"Workspace");
+    for (NSInteger i=0;i<NSInteger(workspaceNames.size());++i) {
+        auto entry=[spaces addItemWithTitle:ns(workspaceNames[i]) action:@selector(workspaceMenu:)
+                             keyEquivalent:[NSString stringWithFormat:@"%ld",long(i+1)]];
+        entry.tag=i; entry.target=self;
+    }
     NSApp.mainMenu=main;
+}
+
+- (void)buildActions {
+    for (NSView *view in _actions.subviews.copy) [view removeFromSuperview];
+    const auto workspace=Workspace(_workspaces.selectedSegment);
+    CGFloat x=14;
+    auto command=[&](NSString *name,CGFloat width,SEL selector,NSString *hint,NSInteger tag=0) {
+        auto b=button(_actions,name,NSMakeRect(x,7,width,31),self,selector);
+        b.toolTip=hint; b.tag=tag;
+        if (x==14) b.bezelColor=rgb(0x324c4b);
+        x+=width+5;
+    };
+    auto scope=[&](NSString *name,CGFloat width,Scope filter) {
+        command(name,width,@selector(filterScope:),@"Show matching nodes in the scene list",NSInteger(filter));
+    };
+    switch (workspace) {
+        case Workspace::scene:
+            command(@"New instance",120,@selector(newInstance:),@"Create a linked placement of the selected mesh");
+            command(@"Group…",88,@selector(newGroup:),@"Save the selected placements as a named group");
+            command(@"Pick focus",103,@selector(pickFocus:),@"Click a surface to focus the saved camera");
+            command(@"Node editor",109,@selector(showNodes:),@"Connect scene nodes");
+            command(@"Binary copy…",122,@selector(binaryCopy:),@"Save and open a separate Studio .vxb scene");
+            break;
+        case Workspace::shaders:
+            command(@"New shader…",121,@selector(newShader:),@"Start from a physical material and optionally bind the selection");
+            command(@"Assign…",86,@selector(assignMaterialMenu:),@"Bind an existing shader to all selected surfaces");
+            command(@"Edit material",117,@selector(showMaterialInspector:),@"Inspect the selected object’s current shader");
+            scope(@"All shaders",104,Scope::shaders);
+            command(@"Node editor",107,@selector(showNodes:),@"Inspect shader links and inheritance");
+            command(@"Pin A",76,@selector(pinA:),@"Compare the selected surface or group");
+            break;
+        case Workspace::nodes:
+            command(@"Open node editor",148,@selector(showNodes:),@"Wire inputs or locate unresolved connections");
+            command(@"New shader…",120,@selector(newShader:),@"Add a material node");
+            scope(@"Lights & images",137,Scope::light);
+            scope(@"Atmosphere",116,Scope::environment);
+            scope(@"All nodes",96,Scope::all);
+            break;
+        case Workspace::render:
+            command(@"Render setup…",133,@selector(renderSetup:),@"Choose resolution, samples, paths and output");
+            command(@"Camera",86,@selector(showCameraInspector:),@"Inspect the active lens");
+            command(@"Pick focus",96,@selector(pickFocus:),@"Click a surface to set the focal plane");
+            command(@"Pin A",76,@selector(pinA:),@"Start an A/B comparison");
+            command(@"Wrangler",99,@selector(showWrangler:),@"Manage queued comparisons and sweeps");
+            command(@"Contact sheet",117,@selector(lastSweep:),@"Open the last sweep");
+            command(@"RGB64…",94,@selector(openMasters:),@"Inspect scene-linear values from .npy files");
+            break;
+        case Workspace::crowds:
+            command(@"Crowd Lab",103,@selector(showCrowd:),@"Set traffic, compare steering and bake placements");
+            command(@"Particle Lab",112,@selector(showParticles:),@"Simulate and bake particle placements");
+            command(@"New instance",123,@selector(newInstance:),@"Make a linked instance from a mesh");
+            scope(@"Instances",99,Scope::instances);
+            command(@"Show source",120,@selector(showPrototype:),@"Select the prototype behind an instance");
+            command(@"Select family",118,@selector(selectInstances:),@"Select all visible placements of the same mesh");
+            break;
+        case Workspace::agents:
+            command(@"Room",90,@selector(agentSection:),@"Arrange the room and divider",0);
+            command(@"Agents",93,@selector(agentSection:),@"Inspect a speaker or listener",1);
+            command(@"Timing",93,@selector(agentSection:),@"Adjust reactions and speech timing",2);
+            command(@"Memory",96,@selector(agentSection:),@"Explore beliefs across meetings",3);
+            command(@"Crowd Lab",106,@selector(showCrowd:),@"Compare physical steering and yielding");
+            break;
+    }
+    [self updateActions];
+}
+- (void)updateActions {
+    const BOOL selected=[self hasSelection];
+    const auto type=selected?_doc.nodes()[_selection].type:std::string();
+    for (NSButton *b in _actions.subviews) {
+        if (b.action==@selector(newGroup:)) b.enabled=[self canSaveGroup];
+        else if (b.action==@selector(newInstance:))
+            b.enabled=!_group && (type=="vxGeometry" || type=="vxInstance") && _doc.nodes()[_selection].active();
+        else if (b.action==@selector(showPrototype:)) b.enabled=!_group && type=="vxInstance";
+        else if (b.action==@selector(selectInstances:)) b.enabled=!_group && (type=="vxGeometry" || type=="vxInstance");
+        else if (b.action==@selector(assignMaterialMenu:)) b.enabled=selected && type!="vxShader";
+        else if (b.action==@selector(binaryCopy:) || b.action==@selector(newShader:) ||
+                 b.action==@selector(pickFocus:) || b.action==@selector(renderSetup:)) b.enabled=!_path.empty();
+    }
+}
+- (void)workspaceMenu:(NSMenuItem *)item {
+    [_window makeKeyAndOrderFront:nil];
+    _workspaces.selectedSegment=item.tag;
+    [self changeWorkspace:_workspaces];
+}
+- (void)changeWorkspace:(NSSegmentedControl *)tabs {
+    if (![_window makeFirstResponder:_viewport]) { tabs.selectedSegment=tabs.tag; return; }
+    tabs.tag=tabs.selectedSegment;
+    const auto workspace=Workspace(tabs.selectedSegment);
+    [self buildActions];
+    if (workspace==Workspace::shaders) [self setInspectorTab:2];
+    else if (workspace==Workspace::render) [self setInspectorTab:1];
+    else [self setInspectorTab:0];
+    if (workspace==Workspace::nodes) [self showNodes:nil];
+}
+- (void)filterScope:(NSButton *)sender {
+    if (![_window makeFirstResponder:_viewport]) return;
+    [_scope selectItemAtIndex:sender.tag]; _search.stringValue=@"";
+    [self reloadList];
+}
+- (void)changeScope:(NSPopUpButton *)sender { [self reloadList]; }
+- (void)agentSection:(NSButton *)sender {
+    if (![_window makeFirstResponder:_viewport]) return;
+    [self showInteractions:nil];
+    [_interactions showSection:sender.tag];
+}
+- (void)newShader:(id)sender {
+    if (_path.empty() || ![_window makeFirstResponder:_viewport]) return;
+    NSAlert *dialog=[NSAlert new];
+    dialog.messageText=@"New shader";
+    dialog.informativeText=@"Choose a starting surface. Fine-tune the parameters in Material.";
+    auto form=[[NSView alloc] initWithFrame:NSMakeRect(0,0,326,101)];
+    auto preset=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,69,326,29) pullsDown:NO];
+    for (auto p:surfaces) [preset addItemWithTitle:ns(p.label)];
+    preset.accessibilityLabel=@"Shader preset";
+    auto name=[[NSTextField alloc] initWithFrame:NSMakeRect(2,38,322,25)];
+    name.placeholderString=@"Shader name (automatic if blank)";
+    name.accessibilityLabel=@"Shader name";
+    auto targets=[self materialSelection];
+    auto assign=[NSButton checkboxWithTitle:[NSString stringWithFormat:@"Assign to selection (%zu)",targets.size()]
+                                    target:nil action:nil];
+    assign.frame=NSMakeRect(2,3,322,26);
+    if (!targets.empty()) {
+        const NodeGraph graph(_doc);
+        const auto &sockets=graph.inputs.at(targets.front());
+        assign.enabled=std::any_of(sockets.begin(),sockets.end(),[&](auto i){return graph.links[i].key=="shader";});
+    } else assign.enabled=NO;
+    assign.state=assign.enabled?NSControlStateValueOn:NSControlStateValueOff;
+    [form addSubview:preset]; [form addSubview:name]; [form addSubview:assign]; dialog.accessoryView=form;
+    [dialog addButtonWithTitle:@"Create"]; [dialog addButtonWithTitle:@"Cancel"];
+    if ([dialog runModal]!=NSAlertFirstButtonReturn) return;
+    try {
+        const auto i=size_t(preset.indexOfSelectedItem);
+        const auto title=name.stringValue.length?str(name.stringValue):suggestion(_doc,surfaces[i].name);
+        if (!assign.state) targets.clear();
+        const auto shader=addMaterial(_doc,shaderBlock(title,i),targets);
+        if (targets.empty()) { _selection=shader; _group=nil; _search.stringValue=@""; }
+        _inspectorTabs.selectedSegment=2;
+        _viewport.pickingFocus=NO;
+        [self sync:NO];
+        _feedback.stringValue=[@"Created  ·  " stringByAppendingString:ns(title)];
+    } catch (const std::exception &e) { alert(ns(e.what())); }
+}
+- (void)assignMaterialMenu:(id)sender {
+    if (![_window makeFirstResponder:_viewport] || ![self hasSelection]) return;
+    auto menu=[NSMenu new];
+    const NodeGraph graph(_doc);
+    for (size_t i=0;i<_doc.nodes().size();++i) if (graph.accepts(i,"shader")) {
+        auto row=[menu addItemWithTitle:ns(_doc.nodes()[i].name) action:@selector(applyExistingShader:) keyEquivalent:@""];
+        row.target=self; row.tag=i;
+    }
+    if (!menu.numberOfItems) { alert(@"Create an active shader first."); return; }
+    auto anchor=[sender isKindOfClass:NSButton.class]?(NSView *)sender:_actions;
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,0) inView:anchor];
+}
+- (void)applyExistingShader:(NSMenuItem *)sender {
+    try {
+        if (assignMaterial(_doc,[self materialSelection],sender.tag)) {
+            _viewport.pickingFocus=NO;
+            _inspectorTabs.selectedSegment=2;
+            [self sync:NO];
+        }
+    } catch (const std::exception &e) { alert(ns(e.what())); }
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -284,40 +482,53 @@ NSString *symbol(const std::string &type) {
     [self menu];
     const auto available=NSScreen.mainScreen.visibleFrame;
     CGFloat w=std::min(1440.,available.size.width-48), h=std::min(916.,available.size.height-80);
-    CGFloat left=213, right=293, bar=54, base=34, mid=w-left-right;
+    CGFloat left=213, right=293, bar=98, base=34, mid=w-left-right;
     _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,w,h)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
-    _window.delegate=self; _window.releasedWhenClosed=NO; _window.minSize=NSMakeSize(1180,640);
+    _window.delegate=self; _window.releasedWhenClosed=NO; _window.contentMinSize=NSMakeSize(1190,610);
     auto host=_window.contentView;
     background(host,0x1c2026);
     const auto top=NSViewMinYMargin, bottom=NSViewMaxYMargin, trailing=NSViewMinXMargin;
     auto header=[[NSView alloc] initWithFrame:NSMakeRect(0,h-bar,w,bar)];
-    background(header,0x252a31); header.autoresizingMask=top|NSViewWidthSizable; [host addSubview:header];
-    auto logo=label(header,@"vxR",NSMakeRect(17,14,46,29),22,YES);
+    background(header,0x22272e);
+    header.autoresizingMask=top|NSViewWidthSizable; [host addSubview:header];
+    auto logo=label(header,@"vxR",NSMakeRect(16,bar-41,46,29),22,YES);
     logo.textColor=rgb(0x75dec4);
-    label(header,@"STUDIO",NSMakeRect(65,17,80,19),12,YES);
-    button(header,@"Open…",NSMakeRect(141,10,72,32),self,@selector(openScene:));
-    button(header,@"Save",NSMakeRect(211,10,63,32),self,@selector(saveAction:));
-    button(header,@"Save a Copy…",NSMakeRect(273,10,114,32),self,@selector(saveCopy:));
-    _undo=button(header,@"Undo",NSMakeRect(402,10,64,32),self,@selector(undo:));
-    _redo=button(header,@"Redo",NSMakeRect(465,10,64,32),self,@selector(redo:));
-    _feedback=label(header,@"",NSMakeRect(545,16,w-1095,20),12);
-    _feedback.autoresizingMask=NSViewWidthSizable;
-    auto setup=button(header,@"Setup…",NSMakeRect(w-545,9,83,34),self,@selector(renderSetup:));
-    setup.autoresizingMask=trailing;
-    setup.toolTip=@"Render settings, light paths and scene controls (⇧⌘R)";
-    auto graph=button(header,@"Nodes…",NSMakeRect(w-460,9,83,34),self,@selector(showNodes:));
-    graph.autoresizingMask=trailing;
-    graph.toolTip=@"Inspect and edit scene connections (⌘N)";
-    auto queue=button(header,@"Wrangler…",NSMakeRect(w-375,9,104,34),self,@selector(showWrangler:));
-    queue.autoresizingMask=trailing;
-    queue.toolTip=@"View and run the A/B queue (⌘J)";
-    auto ab=button(header,@"A/B   ·   Pin A",NSMakeRect(w-269,9,111,34),self,@selector(pinA:));
-    ab.autoresizingMask=trailing;
-    ab.toolTip=@"Compare roughness on the selected geometry or group (⌘B)";
-    _render=button(header,@"Render Preview",NSMakeRect(w-155,9,141,34),self,@selector(render:));
+    label(header,@"STUDIO",NSMakeRect(64,bar-37,65,19),12,YES);
+    auto icon=[&](NSString *symbol,NSString *title,CGFloat x,SEL action) {
+        auto b=button(header,title,NSMakeRect(x,bar-43,39,32),self,action);
+        b.image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:title];
+        b.imagePosition=NSImageOnly; b.toolTip=title; b.accessibilityLabel=title;
+        return b;
+    };
+    icon(@"folder",@"Open scene (⌘O)",133,@selector(openScene:));
+    icon(@"square.and.arrow.down",@"Save (⌘S)",173,@selector(saveAction:));
+    icon(@"doc.on.doc",@"Save a copy (⇧⌘S)",213,@selector(saveCopy:));
+    NSMutableArray *names=[NSMutableArray array];
+    for (auto name:workspaceNames) [names addObject:ns(name)];
+    _workspaces=[NSSegmentedControl segmentedControlWithLabels:names trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                        target:self action:@selector(changeWorkspace:)];
+    _workspaces.frame=NSMakeRect((w-560)/2,bar-42,560,32);
+    _workspaces.autoresizingMask=NSViewMinXMargin|NSViewMaxXMargin;
+    _workspaces.segmentDistribution=NSSegmentDistributionFillEqually;
+    _workspaces.selectedSegment=0;
+    _workspaces.accessibilityLabel=@"Workspace";
+    for (NSInteger i=0;i<_workspaces.segmentCount;++i)
+        [_workspaces setToolTip:[NSString stringWithFormat:@"%@  (⌘%ld)",names[i],long(i+1)] forSegment:i];
+    [header addSubview:_workspaces];
+    _undo=icon(@"arrow.uturn.backward",@"Undo (⌘Z)",w-245,@selector(undo:));
+    _redo=icon(@"arrow.uturn.forward",@"Redo (⇧⌘Z)",w-205,@selector(redo:));
+    _undo.autoresizingMask=trailing; _redo.autoresizingMask=trailing;
+    _render=button(header,@"Render Preview",NSMakeRect(w-155,bar-44,141,34),self,@selector(render:));
     _render.bezelColor=rgb(0x227a67); _render.autoresizingMask=trailing;
+    _render.toolTip=@"Render the saved camera with current edits (⌘R)";
+    _actions=[[NSView alloc] initWithFrame:NSMakeRect(0,0,w,44)];
+    _actions.autoresizingMask=NSViewWidthSizable;
+    background(_actions,0x191e24); [header addSubview:_actions];
+    _feedback=label(header,@"",NSMakeRect(w-354,12,337,19),12);
+    _feedback.alignment=NSTextAlignmentRight; _feedback.autoresizingMask=trailing;
+    [self buildActions];
 
     label(host,@"SCENE",NSMakeRect(16,h-bar-34,82,20),11,YES).autoresizingMask=top;
     _count=label(host,@"",NSMakeRect(98,h-bar-34,99,20),11);
@@ -325,10 +536,16 @@ NSString *symbol(const std::string &type) {
     _search=[[NSSearchField alloc] initWithFrame:NSMakeRect(12,h-bar-66,left-24,25)];
     _search.placeholderString=@"Filter nodes"; _search.delegate=self; _search.autoresizingMask=top;
     [host addSubview:_search];
+    _scope=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(10,h-bar-98,left-20,28) pullsDown:NO];
+    for (auto name:scopeNames) [_scope addItemWithTitle:ns(name)];
+    _scope.target=self; _scope.action=@selector(changeScope:); _scope.autoresizingMask=top;
+    _scope.accessibilityLabel=@"Scene list category";
+    _scope.toolTip=@"Filter the scene list without hiding geometry in the viewport";
+    [host addSubview:_scope];
     _groupsView=[[SavedGroupsView alloc] initWithFrame:NSMakeRect(0,base+48,left,60) editor:self];
     [host addSubview:_groupsView];
     CGFloat listY=NSMaxY(_groupsView.frame);
-    NSScrollView *list=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,listY,left,h-bar-78-listY)];
+    NSScrollView *list=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,listY,left,h-bar-105-listY)];
     list.autoresizingMask=NSViewHeightSizable;
     list.hasVerticalScroller=YES; list.drawsBackground=NO;
     _tree=[[SceneList alloc] initWithFrame:list.bounds];
@@ -438,7 +655,7 @@ NSString *symbol(const std::string &type) {
     _feedback.stringValue=@"Opening scene…";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         try {
-            auto loaded=std::make_shared<Document>(Document::parse(readFile(path)));
+            auto loaded=std::make_shared<Document>(loadSceneFile(path));
             dispatch_async(dispatch_get_main_queue(),^{
                 if (request==self->_initialRequest && self->_path.empty() && !self->_closed)
                     [self showDocument:std::move(*loaded) path:path];
@@ -447,7 +664,7 @@ NSString *symbol(const std::string &type) {
             NSString *message=ns(e.what());
             dispatch_async(dispatch_get_main_queue(),^{
                 if (request!=self->_initialRequest || !self->_path.empty() || self->_closed) return;
-                self->_feedback.stringValue=@"Use Open to select a .vx scene";
+                self->_feedback.stringValue=@"Open a .vx or .vxb scene";
                 self->_feedback.toolTip=message;
             });
         }
@@ -468,15 +685,19 @@ NSString *symbol(const std::string &type) {
     NSMutableIndexSet *selected=[NSMutableIndexSet indexSet];
     NSInteger row=-1;
     auto search=_search.stringValue;
+    const auto scope=Scope(_scope.indexOfSelectedItem);
     for (size_t i=0;i<_doc.nodes().size();++i) {
         const auto &n=_doc.nodes()[i];
+        if (!matchesScope(n,scope)) continue;
         if (search.length && ![ns(n.name) localizedCaseInsensitiveContainsString:search] &&
-            ![ns(n.type) localizedCaseInsensitiveContainsString:search]) continue;
+            ![ns(n.type) localizedCaseInsensitiveContainsString:search] &&
+            ![ns(n.get("shader")) localizedCaseInsensitiveContainsString:search] &&
+            ![ns(n.get("conductor")) localizedCaseInsensitiveContainsString:search]) continue;
         if (_selection==NSInteger(i)) row=_rows.size();
         if (_selection==NSInteger(i) || [_group containsIndex:i]) [selected addIndex:_rows.size()];
         _rows.push_back(i);
     }
-    _count.stringValue=[NSString stringWithFormat:@"%zu nodes",_rows.size()];
+    _count.stringValue=[NSString stringWithFormat:@"%zu / %zu",_rows.size(),_doc.nodes().size()];
     [_tree reloadData];
     [_tree selectRowIndexes:selected byExtendingSelection:NO];
     if (row>=0) [_tree scrollRowToVisible:row];
@@ -516,8 +737,11 @@ NSString *symbol(const std::string &type) {
     _selection=nodes.count ? NSInteger([nodes containsIndex:primary]?primary:nodes.lastIndex) : -1;
     _viewport.selectionIndexes=nodes;
     if (update) {
-        if (_search.stringValue.length && _selection>=0 &&
-            std::find(_rows.begin(),_rows.end(),_selection)==_rows.end()) _search.stringValue=@"";
+        if ([self hasSelection] && std::find(_rows.begin(),_rows.end(),_selection)==_rows.end()) {
+            _search.stringValue=@"";
+            if (!matchesScope(_doc.nodes()[_selection],Scope(_scope.indexOfSelectedItem)))
+                [_scope selectItemAtIndex:0];
+        }
         [self reloadList];
     }
     [self syncSolo];
@@ -811,6 +1035,7 @@ NSString *symbol(const std::string &type) {
 }
 - (void)inspector {
     _inspectorTabs.tag=_inspectorTabs.selectedSegment;
+    [self updateActions];
     [self refreshSceneTools];
     _building=true;
     [self refreshGroups];
@@ -883,10 +1108,16 @@ NSString *symbol(const std::string &type) {
         label(v,ns(field.key),NSMakeRect(15,y,width,17),12);
         if (field.key=="shader") {
             auto shaders=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(11,y+16,width+7,30) pullsDown:NO];
-            for (const auto &s:_doc.nodes())
-                if (s.type=="vxShader" && s.active()) [shaders addItemWithTitle:ns(s.name)];
+            const NodeGraph graph(_doc);
+            for (size_t i=0;i<_doc.nodes().size();++i) if (graph.accepts(i,"shader")) {
+                [shaders addItemWithTitle:ns(_doc.nodes()[i].name)];
+                shaders.lastItem.tag=i;
+            }
             const auto current=ns(unquote(field.value));
-            if (![shaders itemWithTitle:current]) [shaders addItemWithTitle:current];
+            if (![shaders itemWithTitle:current]) {
+                [shaders addItemWithTitle:current];
+                shaders.lastItem.tag=-1;
+            }
             [shaders selectItemWithTitle:current];
             shaders.target=self;
             shaders.action=@selector(assignShader:);
@@ -903,6 +1134,8 @@ NSString *symbol(const std::string &type) {
 - (void)sync:(BOOL)reset {
     if (reset) { _group=nil; _preferredGroup=nil; }
     if (_selection>=NSInteger(_doc.nodes().size())) _selection=NSInteger(_doc.nodes().size())-1;
+    if (reset || ([self hasSelection] && !matchesScope(_doc.nodes()[_selection],Scope(_scope.indexOfSelectedItem))))
+        [_scope selectItemAtIndex:0];
     [_viewport load:_doc directory:_path.parent_path() reset:reset];
     if (_group) {
         auto valid=[NSMutableIndexSet indexSet];
@@ -1038,11 +1271,15 @@ NSString *symbol(const std::string &type) {
     alert(@"This scene has no active camera.");
 }
 - (void)assignShader:(NSPopUpButton *)button {
-    if (![_window makeFirstResponder:_viewport]) {
-        [button selectItemWithTitle:ns(unquote(_doc.nodes()[_selection].get("shader")))];
-        return;
+    if (![self hasSelection]) return;
+    const auto provider=button.selectedItem.tag;
+    if (provider>=0 && [_window makeFirstResponder:_viewport]) {
+        try {
+            if (connectNode(_doc,_selection,"shader",provider)) [self sync:NO];
+            return;
+        } catch (const std::exception &e) { alert(ns(e.what())); }
     }
-    [self change:"shader" to:"\""+str(button.titleOfSelectedItem)+"\""];
+    [button selectItemWithTitle:ns(unquote(_doc.nodes()[_selection].get("shader")))];
 }
 - (void)shader:(id)sender {
     if (![_window makeFirstResponder:_viewport]) return;
@@ -1078,6 +1315,10 @@ NSString *symbol(const std::string &type) {
     [self changeHistory:YES];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action==@selector(workspaceMenu:))
+        item.state=item.tag==_workspaces.selectedSegment?NSControlStateValueOn:NSControlStateValueOff;
+    if (item.action==@selector(saveCopy:) || item.action==@selector(textCopy:) || item.action==@selector(binaryCopy:))
+        return !_path.empty();
     if (item.action==@selector(lastTrial:))
         return [NSUserDefaults.standardUserDefaults stringForKey:@"lastABTrial"]!=nil;
     if (item.action==@selector(newGroup:)) return [self canSaveGroup];
@@ -1200,8 +1441,9 @@ NSString *symbol(const std::string &type) {
 }
 
 - (void)showDocument:(Document &&)next path:(const fs::path &)path {
-        _inspectorTabs.selectedSegment=0;
+        _inspectorTabs.selectedSegment=_workspaces.selectedSegment==int(Workspace::shaders)?2:0;
         _path=path; _doc=std::move(next); _saved=_doc.serialize();
+        _draftRecipe=RenderRecipe::previewFor(_doc);
         _selection=0;
         for (size_t i=0;i<_doc.nodes().size();++i) {
             const auto &n=_doc.nodes()[i];
@@ -1209,13 +1451,13 @@ NSString *symbol(const std::string &type) {
         }
         _search.stringValue=@"";
         [self sync:YES];
-        _feedback.stringValue=@"OpenGL  •  Modeling preview";
+        _feedback.stringValue=isBinaryScene(_path)?@"Studio binary  ·  VXB 1":@"Text scene  ·  VX 1.0";
         [_window makeFirstResponder:_viewport];
 }
 - (void)openPath:(NSString *)file {
     try {
         fs::path path=fs::absolute(str(file)).lexically_normal();
-        [self showDocument:Document::parse(readFile(path)) path:path];
+        [self showDocument:loadSceneFile(path) path:path];
     } catch(const std::exception &e) {
         if (self.smoke) { std::cerr<<e.what()<<'\n'; exit(2); }
         alert(ns(e.what()));
@@ -1224,10 +1466,10 @@ NSString *symbol(const std::string &type) {
 - (BOOL)save {
     if (![_window makeFirstResponder:_viewport]) return NO;
     try {
-        if (_path.empty() || readFile(_path)!=_saved)
+        if (_path.empty() || readFile(_path)!=encodeSceneFile(_path,_saved))
             throw std::runtime_error("The original has changed on disk. Use Save a Copy to keep both versions.");
         auto text=_doc.serialize();
-        writeFile(_path,text); _saved=std::move(text);
+        writeFile(_path,encodeSceneFile(_path,text)); _saved=std::move(text);
         [self status]; _feedback.stringValue=@"Saved"; return YES;
     } catch(const std::exception &e) { alert(ns(e.what())); return NO; }
 }
@@ -1249,9 +1491,9 @@ NSString *symbol(const std::string &type) {
         else [_workspace showWindow:nil];
         auto a=[NSAlert new];
         a.messageText=@"Pause the render before quitting?";
-        a.informativeText=_wrangler.running?@"This pauses the entire queue. Continue from File → Render Wrangler.":
-            _task?@"Recover this preview from File → Resume Paused Preview.":
-            @"Recover this comparison from File → Paused A/B Trials. Completed stages will be kept.";
+        a.informativeText=_wrangler.running?@"This pauses the entire queue. Continue from Render → Render Wrangler.":
+            _task?@"Recover this preview from Render → Resume Paused Preview.":
+            @"Recover this comparison from Render → Paused A/B Trials. Completed stages will be kept.";
         [a addButtonWithTitle:@"Keep Rendering"];
         [a addButtonWithTitle:@"Pause and Quit"];
         if ([a runModal]!=NSAlertSecondButtonReturn) return NO;
@@ -1287,15 +1529,19 @@ NSString *symbol(const std::string &type) {
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
 - (void)openScene:(id)sender {
-    auto panel=[NSOpenPanel openPanel]; panel.allowedFileTypes=@[@"vx"];
+    auto panel=[NSOpenPanel openPanel]; panel.allowedFileTypes=@[@"vx",@"vxb"];
     panel.directoryURL=[NSURL fileURLWithPath:ns((root()/"scenes").string())];
     if ([panel runModal]==NSModalResponseOK && [self mayClose]) [self openPath:panel.URL.path];
 }
-- (void)saveCopy:(id)sender {
+- (void)saveCopy:(id)sender { [self saveCopyAsBinary:isBinaryScene(_path)]; }
+- (void)binaryCopy:(id)sender { [self saveCopyAsBinary:YES]; }
+- (void)textCopy:(id)sender { [self saveCopyAsBinary:NO]; }
+- (void)saveCopyAsBinary:(BOOL)binary {
     if (_path.empty()) return;
     if (![_window makeFirstResponder:_viewport]) return;
-    auto panel=[NSSavePanel savePanel]; panel.allowedFileTypes=@[@"vx"];
-    panel.nameFieldStringValue=ns(_path.stem().string()+"-copy.vx");
+    auto panel=[NSSavePanel savePanel]; panel.allowedFileTypes=@[binary?@"vxb":@"vx"];
+    panel.title=binary?@"Save Studio binary copy":@"Save vxR text copy";
+    panel.nameFieldStringValue=ns(_path.stem().string()+(binary?"-copy.vxb":"-copy.vx"));
     panel.directoryURL=[NSURL fileURLWithPath:ns(_path.parent_path().string())];
     if ([panel runModal]!=NSModalResponseOK) return;
     try {
@@ -1305,7 +1551,8 @@ NSString *symbol(const std::string &type) {
         auto copy=Document::parse(text);
         auto selected=[self selectionIndexes];
         const auto primary=_selection;
-        writeFile(path,text);
+        if (isBinaryScene(path)!=bool(binary)) throw std::invalid_argument("Check the file extension.");
+        writeFile(path,encodeSceneFile(path,text));
         [self showDocument:std::move(copy) path:path];
         [self selectNodes:selected primary:primary updateList:YES];
         _feedback.stringValue=@"Editing the saved copy";
@@ -1329,6 +1576,9 @@ NSString *symbol(const std::string &type) {
 - (void)openRelics:(id)sender {
     if (![self mayClose]) return;
     [self openPath:ns((root()/"scenes/brutalist/relics.vx").string())];
+}
+- (void)openAnamorphic:(id)sender {
+    if ([self mayClose]) [self openPath:ns((root()/"scenes/brutalist/scope-venus.vx").string())];
 }
 - (NSString *)selectedPrototype {
     if (_group || ![self hasSelection]) return nil;
@@ -1731,7 +1981,7 @@ NSString *symbol(const std::string &type) {
     [self startPreview:paused interaction:nil];
 }
 - (void)startPreview:(NSString *)paused interaction:(NSString *)interaction {
-    [self startPreview:paused interaction:interaction recipe:RenderRecipe{}];
+    [self startPreview:paused interaction:interaction recipe:(interaction||paused)?RenderRecipe{}:RenderRecipe::previewFor(_doc)];
 }
 - (void)startPreview:(NSString *)paused interaction:(NSString *)interaction recipe:(RenderRecipe)recipe {
     if (_wrangler.running) { [_wrangler showWindow:nil]; return; }
@@ -1862,7 +2112,7 @@ NSString *symbol(const std::string &type) {
                     [self->_resultPanel orderFront:nil];
                 } else if (parked) {
                     self->_previewPath=marker;
-                    self->_feedback.stringValue=@"Paused • File → Resume Paused Preview";
+                    self->_feedback.stringValue=@"Paused • Render → Resume Paused Preview";
                 } else {
                     self->_previewPath=log;
                     self->_feedback.stringValue=storageError ?: (self->_pausing?@"Could not save pause record. See the preview folder.":
@@ -1907,6 +2157,13 @@ NSString *symbol(const std::string &type) {
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
+        if (argc>1 && !strcmp(argv[1],"--convert-scene")) {
+            try {
+                if (argc!=4) throw std::invalid_argument("Usage: vxRStudio --convert-scene input.vx output.vxb");
+                convertScene(fs::absolute(argv[2]).lexically_normal(),fs::absolute(argv[3]).lexically_normal());
+                return 0;
+            } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }
+        }
         const bool resume=argc>1 && !strcmp(argv[1],"--resume-ab");
         if (argc>1 && (resume || !strcmp(argv[1],"--replay-ab"))) {
             try {

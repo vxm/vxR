@@ -48,6 +48,8 @@ public:
     // One undo step. A clone, if given, appends an edited copy of an existing
     // block. All indices and field offsets refer to the same input document.
     bool setBatch(const std::vector<NodeEdit> &changes, std::optional<NodeEdit> clone = {});
+    // Append a new definition and rebind its consumers in one undo step.
+    std::size_t appendAndSet(const std::string &block, const std::vector<NodeEdit> &changes);
     void validate(std::size_t index, const std::string &key, const std::string &rawValue) const;
     std::size_t append(const std::string &block);
     // Append all blocks as one undo step, returning the final node index.
@@ -88,6 +90,7 @@ private:
     void applyChange(const Change &change, bool forward);
     Edit prepare(std::size_t index, const std::vector<std::pair<std::string, std::string>> &changes) const;
     Batch prepareAppend(const std::vector<std::string> &blocks) const;
+    Batch prepareBatch(const std::vector<NodeEdit> &changes) const;
     void apply(const Batch &batch, bool forward);
     void applyOne(const Edit &edit, bool forward);
     void applyAppend(const Batch &batch, bool forward);

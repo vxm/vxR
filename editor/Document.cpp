@@ -354,7 +354,7 @@ bool Document::setMany(std::size_t index,
     return true;
 }
 
-bool Document::setBatch(const std::vector<NodeEdit> &changes, std::optional<NodeEdit> clone) {
+Document::Batch Document::prepareBatch(const std::vector<NodeEdit> &changes) const {
     Batch batch;
     batch.reserve(changes.size());
     std::unordered_set<std::size_t> indices;
@@ -364,8 +364,18 @@ bool Document::setBatch(const std::vector<NodeEdit> &changes, std::optional<Node
         auto edit = prepare(change.index, change.fields);
         if (edit.before != edit.after) batch.push_back(std::move(edit));
     }
-    if (batch.empty() && !clone) return false;
     std::sort(batch.begin(), batch.end(), [](const Edit &a, const Edit &b) { return a.index < b.index; });
+    return batch;
+}
+
+std::size_t Document::appendAndSet(const std::string &block,const std::vector<NodeEdit> &changes) {
+    commit(prepareBatch(changes), {}, prepareAppend({block}));
+    return nodes_.size()-1;
+}
+
+bool Document::setBatch(const std::vector<NodeEdit> &changes, std::optional<NodeEdit> clone) {
+    auto batch=prepareBatch(changes);
+    if (batch.empty() && !clone) return false;
     Batch appended;
     if (clone) appended = prepareAppend({prepare(clone->index, clone->fields).after});
     commit(std::move(batch), {}, std::move(appended));

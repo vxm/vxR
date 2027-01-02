@@ -70,8 +70,9 @@ void wire(NSPoint a,NSPoint b,unsigned color,bool hot,double scale) {
     NodeGraph _graph;
     std::vector<Card> _cards;
     std::vector<size_t> _order;
-    size_t _selected;
-    BOOL _focused,_fitted;
+    size_t _selected,_receiver;
+    NodeScope _scope;
+    BOOL _fitted;
     CGFloat _scale;
     NSPoint _origin,_start,_original,_cursor;
     Drag _drag;
@@ -79,7 +80,7 @@ void wire(NSPoint a,NSPoint b,unsigned color,bool hot,double scale) {
 }
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
-    _selected=none;
+    _selected=_receiver=none;
     _scale=1;
     self.accessibilityLabel=@"Scene node graph";
     return self;
@@ -87,18 +88,41 @@ void wire(NSPoint a,NSPoint b,unsigned color,bool hot,double scale) {
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
-- (void)showDocument:(const Document &)doc selection:(NSInteger)index focused:(BOOL)focused {
+- (const NodeGraph &)graph { return _graph; }
+- (NSUInteger)receiver { return _receiver; }
+- (void)showDocument:(const Document &)doc selection:(NSInteger)index scope:(NodeScope)scope {
     _drag=Drag::idle;
     _graph=NodeGraph(doc);
     auto &nodes=doc.nodes();
     size_t selected=(size_t)index<nodes.size()?index:none;
-    focused=focused && selected!=none;
-    bool reset=_cards.size()!=nodes.size() || _focused!=focused || (focused && selected!=_selected);
+    if (scope==NodeScopeConnected && selected==none) scope=NodeScopeAll;
+    bool reset=_cards.size()!=nodes.size() || _scope!=scope || (scope==NodeScopeConnected && selected!=_selected);
     _selected=selected;
-    _focused=focused;
+    _scope=scope;
+    // Browsing other shaders keeps this surface in reach. Drop the pin
+    // on structural edits instead of silently picking a different object.
+    if (selected==none || nodes[selected].type!="vxShader") {
+        _receiver=none;
+        if (selected!=none) for (auto l:_graph.inputs[selected])
+            if (_graph.links[l].key=="shader") _receiver=selected;
+    } else if (_receiver>=nodes.size() || _receiver>=_cards.size() ||
+               _cards[_receiver].name!=nodes[_receiver].name || _cards[_receiver].type!=nodes[_receiver].type) {
+        _receiver=none;
+    }
     _cards.resize(nodes.size());
-    std::vector<bool> visible(nodes.size(),!focused);
-    if (focused) {
+    std::vector<bool> visible(nodes.size(),scope==NodeScopeAll);
+    if (scope==NodeScopeShaders) {
+        // Keep the receiver available as a drop target without showing
+        // thousands of sibling placements that happen to share its shader.
+        for (size_t i=0;i<nodes.size();++i) visible[i]=nodes[i].type=="vxShader";
+        if (_receiver!=none) {
+            visible[_receiver]=true;
+            for (auto l:_graph.inputs[_receiver]) {
+                const auto &link=_graph.links[l];
+                if (link.key=="source" && link.provider) visible[*link.provider]=true;
+            }
+        }
+    } else if (scope==NodeScopeConnected) {
         visible[selected]=true;
         // Include a prototype's inherited material and a grid's shader.
         for (auto l:_graph.inputs[selected]) if (auto parent=_graph.links[l].provider) {
@@ -170,7 +194,8 @@ void wire(NSPoint a,NSPoint b,unsigned color,bool hot,double scale) {
     [self fit];
     // A large placement set can shrink text to a few pixels. Open near
     // the selection in that case. An explicit Fit still shows everything.
-    if (_scale<.52 && !_order.empty()) [self centerOn:_selected==none?_order.front():_selected];
+    if (_scale<.52 && !_order.empty())
+        [self centerOn:_selected!=none && _cards[_selected].visible?_selected:_order.front()];
 }
 - (void)fit {
     if (_order.empty() || NSIsEmptyRect(self.bounds)) { self.needsDisplay=YES; return; }
@@ -199,7 +224,7 @@ void wire(NSPoint a,NSPoint b,unsigned color,bool hot,double scale) {
     self.needsDisplay=YES;
 }
 - (void)revealSelection {
-    if (_selected==none) [self fit];
+    if (_selected==none || !_cards[_selected].visible) [self fit];
     else [self centerOn:_selected];
 }
 - (NSPoint)world:(NSPoint)p { return {(p.x-_origin.x)/_scale,(p.y-_origin.y)/_scale}; }
@@ -366,7 +391,8 @@ void wire(NSPoint a,NSPoint b,unsigned color,bool hot,double scale) {
     NSRectClip(self.bounds);
     [ink(0x151b23) setFill]; NSRectFill(dirty);
     if (_order.empty() || !(_scale>0)) {
-        label(@"No nodes in this scene",NSMakeRect(20,20,250,24),14,muted);
+        label(_scope==NodeScopeShaders?@"No shaders in this scene":@"No nodes in this scene",
+              NSMakeRect(20,20,250,24),14,muted);
         return;
     }
     CGFloat step=24*_scale;

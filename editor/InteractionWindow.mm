@@ -160,6 +160,10 @@ struct Plan {
     NSTextField *_heightValue;
     NSTextField *_heading,*_signal,*_distance,*_status;
     NSTextView *_detail;
+    NSSegmentedControl *_sections;
+    NSView *_pages[4];
+    NSButton *_hearListener,*_remember,*_nextSeed,*_copyMemory,*_freshMemory;
+    NSTextField *_memoryState,*_goalHint;
     NSUInteger _preferred;
 }
 - (instancetype)init {
@@ -176,11 +180,12 @@ struct Plan {
     window.backgroundColor=ink(0x19232e);
     [window center];
     auto v=window.contentView;
+    NSView *page=nil;
     constexpr auto top=NSViewMinYMargin, side=NSViewMinXMargin, bottom=NSViewMaxYMargin;
     auto add=[&](NSView *view,double x,double y,double width,double height,NSAutoresizingMaskOptions mask) {
-        view.frame=NSMakeRect(x,h-y-height,width,height);
+        view.frame=NSMakeRect(x,(page?NSHeight(page.bounds):h)-y-height,width,height);
         view.autoresizingMask=mask;
-        [v addSubview:view];
+        [(page ?: v) addSubview:view];
     };
     auto label=[&](NSString *s,double x,double y,double width,double size,unsigned color,NSAutoresizingMaskOptions mask) {
         auto field=[NSTextField labelWithString:s];
@@ -242,7 +247,10 @@ struct Plan {
     _fromTurn=[NSButton checkboxWithTitle:@"From selected turn" target:nil action:NULL];
     _fromTurn.toolTip=@"Begin the next playback 150 ms before the selected turn. The saved WAV always contains the full meeting.";
     add(_fromTurn,w-168,114,150,24,top|side);
-    _heading=label(@"",22,144,354,17,white,top);
+    _heading=label(@"",22,144,250,16,white,top);
+    _hearListener=button(@"Hear listener",@selector(hearListener:),274,139,121,top);
+    _hearListener.enabled=NO;
+    _hearListener.toolTip=@"Use this seat for the next playback. Changing the inspected turn later keeps the listening seat fixed.";
     _listener=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     _listener.target=self; _listener.action=@selector(listen:);
     _listener.toolTip=@"Inspect this seat on the selected turn. Hear as controls audio for the entire meeting.";
@@ -259,41 +267,67 @@ struct Plan {
     _signal=label(@"",22,473,598,14,white,bottom|NSViewWidthSizable);
     _signal.toolTip=@"The percentage measures the whole projected head. The plan shows rays at eye height only.";
     _distance=label(@"",22,496,598,12,grey,bottom|NSViewWidthSizable);
+    _sections=segments(@[@"Room",@"Agents",@"Timing",@"Memory"],@selector(sectionChanged:));
+    _sections.accessibilityLabel=@"Meeting setup";
+    add(_sections,18,523,588,32,bottom);
+    for (int i=0;i<4;++i) {
+        _pages[i]=[NSView new];
+        add(_pages[i],18,560,588,132,bottom);
+        _pages[i].hidden=i!=0;
+    }
+    page=_pages[0];
     _divider=[NSButton checkboxWithTitle:@"Divider" target:self action:@selector(refresh:)];
-    add(_divider,22,527,86,26,bottom);
+    add(_divider,4,5,80,26,top);
     _height=[NSSlider sliderWithValue:178 minValue:90 maxValue:178 target:self action:@selector(heightChanged:)];
     _height.toolTip=@"Release to rerun all eight turns with this top edge above the floor.";
+    _height.accessibilityLabel=@"Divider height in centimetres";
     _height.continuous=NO;
-    add(_height,110,527,166,26,bottom);
-    _heightValue=label(@"",284,531,61,12,white,bottom);
-    button(@"Eye level",@selector(heightChanged:),348,524,90,bottom);
+    add(_height,87,5,159,26,top);
+    _heightValue=label(@"",254,9,59,12,white,top);
+    button(@"Eye level",@selector(heightChanged:),314,2,98,top);
     _noise=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     for (int n=0;n<=24;++n) [_noise addItemWithTitle:[NSString stringWithFormat:@"Noise   +%d dB",n]];
     _noise.target=self; _noise.action=@selector(refresh:);
     _noise.toolTip=@"Increase the noise floor equally for every seat in all four trials.";
-    add(_noise,445,525,143,30,bottom);
+    add(_noise,426,3,162,30,top);
+    label(@"Bea relays",4,48,100,13,white,top);
     _policy=segments(@[@"On request",@"Scheduled"],@selector(refresh:));
     _policy.toolTip=@"Bea relays a notice she holds on turn 7, either after hearing Mara ask or automatically.";
-    add(_policy,18,558,227,32,bottom);
-    _trolley=[NSButton checkboxWithTitle:@"Trolley" target:self action:@selector(refresh:)];
+    add(_policy,104,41,245,32,top);
+    _trolley=[NSButton checkboxWithTitle:@"Trolley noise at Mara’s seat" target:self action:@selector(refresh:)];
     _trolley.toolTip=@"Mask Nico’s first report at Mara’s seat with trolley noise.";
     _trolley.state=NSControlStateValueOn;
-    add(_trolley,261,561,92,26,bottom);
+    add(_trolley,363,44,225,26,top);
+    label(@"Select a listener on the map to inspect that seat’s evidence.",4,84,578,12,grey,top);
+    label(@"To compare sound paths, enable the divider and choose a seat under Hear as.",4,105,578,12,grey,top);
+
+    page=_pages[1];
+    label(@"Floor policy",4,10,106,13,white,top);
     _strategy=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [_strategy addItemsWithTitles:@[@"Original rules",@"Learned yielding",@"Learned requests",
                                     @"Both learned",@"Always respond",@"Always yield",
                                     @"Elapsed only",@"Predict endings",@"Give floor back"]];
     _strategy.target=self; _strategy.action=@selector(strategyChanged:);
     _strategy.toolTip=@"Give floor back checks for continuing speech after an early start. Intent shows what each observer infers. Agents shows the assigned goals.";
-    add(_strategy,357,559,231,30,bottom);
-    _camera=segments(@[@"Overview",@"Eye level"],@selector(refresh:));
-    add(_camera,18,596,227,32,bottom);
-    _edit=button(@"Edit Stage…",@selector(output:),263,595,135,bottom);
-    _preview=button(@"Raytrace Turn",@selector(output:),404,595,178,bottom);
-    _preview.bezelColor=ink(0x157467);
-    _preview.toolTip=@"Freeze this turn and render a 640 × 360 preview with two CPU workers.";
-    _edit.toolTip=@"Open a separate editable copy in Studio. You can save any current edits first.";
-    auto timing=[&](NSString *name,double x,bool early) {
+    _strategy.accessibilityLabel=@"Floor policy";
+    add(_strategy,116,3,230,30,top);
+    label(@"Private goals",4,49,106,13,white,top);
+    auto intent=[&](NSString *name,double x) {
+        auto popup=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        for (NSString *goal in @[@"Neutral",@"Protect turn",@"Press ahead"])
+            [popup addItemWithTitle:[NSString stringWithFormat:@"%@   ·   %@",name,goal]];
+        popup.target=self; popup.action=@selector(strategyChanged:);
+        popup.accessibilityLabel=[name stringByAppendingString:@" private goal"];
+        popup.toolTip=@"Give floor back only. This private goal changes how long the speaker needs evidence before stopping. Other agents cannot see it.";
+        add(popup,x,42,230,30,top);
+        return popup;
+    };
+    _ivoIntent=intent(@"Ivo",116); _nicoIntent=intent(@"Nico",356);
+    _goalHint=label(@"",4,84,578,12,grey,top);
+    label(@"Use Timing to edit each speaker’s delays, early starts and speech lengths.",4,105,578,12,grey,top);
+
+    page=_pages[2];
+    auto timing=[&](NSString *name,double x,double y,bool early) {
         auto popup=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
         for (int ms=0;ms<=(early?1000:3000);ms+=50) {
             [popup addItemWithTitle:[NSString stringWithFormat:@"%@ %@   %d ms",name,early?@"early":@"delay",ms]];
@@ -302,39 +336,55 @@ struct Plan {
         popup.target=self; popup.action=@selector(timingChanged:);
         popup.toolTip=early?@"Advance the planned start. Yielding moves the entire turn later.":
                            @"Wait after the previous voice finishes at this seat.";
-        add(popup,x,631,182,30,bottom);
+        popup.accessibilityLabel=[name stringByAppendingString:early?@" early start":@" response delay"];
+        add(popup,x,y,194,30,top);
         return popup;
     };
-    _mara=timing(@"Mara",18,false); _bea=timing(@"Bea",202,false);
-    _ivo=timing(@"Ivo",386,true); _nico=timing(@"Nico",570,true);
+    _mara=timing(@"Mara",0,3,false); _bea=timing(@"Bea",197,3,false);
+    _ivo=timing(@"Ivo",0,36,true); _nico=timing(@"Nico",197,36,true);
     [self setTiming:MeetingTiming{}];
-    button(@"Reset timing",@selector(resetTiming:),756,630,122,bottom);
-    button(@"Try overlap",@selector(tryOverlap:),884,630,128,bottom).toolTip=
-        @"Use a 142 cm divider, masked report, 600 ms response and 500 ms early interruption. Follow Bea on turn 5.";
+    button(@"Reset timing",@selector(resetTiming:),401,1,187,top).toolTip=@"Restore response delays and early starts only.";
     auto length=[&](NSString *name,int turn,double x,NSArray<NSNumber *> *durations) {
         auto popup=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
         for (NSNumber *ms in durations) {
             [popup addItemWithTitle:[NSString stringWithFormat:@"%@ speaks   %@ ms",name,ms]];
             popup.lastItem.tag=ms.integerValue;
         }
-        popup.target=self; popup.action=@selector(strategyChanged:);
+        popup.target=self; popup.action=@selector(timingChanged:);
         popup.toolTip=[NSString stringWithFormat:@"Change %@’s speech length on turn %d while keeping the reaction delay fixed.",name,turn];
-        add(popup,x,663,182,30,bottom);
+        popup.accessibilityLabel=[name stringByAppendingString:@" speech length"];
+        add(popup,x,69,194,30,top);
         return popup;
     };
-    _requestLength=length(@"Mara",5,18,@[@700,@1000,@1200,@1550,@2100]);
-    _relayLength=length(@"Bea",7,202,@[@1100,@1600,@2000,@2350,@3000]);
+    _requestLength=length(@"Mara",5,0,@[@700,@1000,@1200,@1550,@2100]);
+    _relayLength=length(@"Bea",7,197,@[@1100,@1600,@2000,@2350,@3000]);
     [self resetLengths];
-    auto intent=[&](NSString *name,double x) {
-        auto popup=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-        for (NSString *goal in @[@"Neutral",@"Protect turn",@"Press ahead"])
-            [popup addItemWithTitle:[NSString stringWithFormat:@"%@   ·   %@",name,goal]];
-        popup.target=self; popup.action=@selector(strategyChanged:);
-        popup.toolTip=@"Give floor back only. This private goal changes how long the speaker needs evidence before stopping. Other agents cannot see it.";
-        add(popup,x,663,182,30,bottom);
-        return popup;
-    };
-    _ivoIntent=intent(@"Ivo",386); _nicoIntent=intent(@"Nico",570);
+    button(@"Reset lengths",@selector(restoreDurations:),401,67,187,top).toolTip=@"Restore both speech lengths and keep the same speech seed.";
+    label(@"Turns 5–6 pair Mara with Ivo. Turns 7–8 pair Bea with Nico.",4,105,578,12,grey,top);
+
+    page=_pages[3];
+    _remember=button(@"Remember this meeting",@selector(rememberMeeting:),0,1,194,top);
+    _remember.bezelColor=ink(0x157467);
+    _nextSeed=button(@"Try next speech seed",@selector(nextSeed:),197,1,194,top);
+    button(@"Open memory…",@selector(openMemory:),394,1,194,top);
+    _copyMemory=button(@"Copy memory path",@selector(copyMemory:),0,40,194,top);
+    _freshMemory=button(@"Start fresh memory",@selector(startMemory:),197,40,194,top);
+    _freshMemory.toolTip=@"Leave the current series on disk and begin with a fresh prior.";
+    _remember.enabled=_nextSeed.enabled=_copyMemory.enabled=_freshMemory.enabled=NO;
+    _memoryState=label(@"",4,84,578,12,grey,top);
+    label(@"Only Remember this meeting updates the saved series. Each seed counts once.",4,105,578,12,grey,top);
+
+    page=nil;
+    _camera=segments(@[@"Overview",@"Eye level"],@selector(refresh:));
+    _camera.font=font(12);
+    add(_camera,right,630,171,32,side|bottom);
+    _edit=button(@"Edit Stage…",@selector(output:),right+172,630,109,side|bottom);
+    _preview=button(@"Raytrace Turn",@selector(output:),right+281,630,129,side|bottom);
+    _preview.bezelColor=ink(0x157467);
+    _preview.toolTip=@"Freeze this turn and render a 640 × 360 preview with two CPU workers.";
+    _edit.toolTip=@"Open a separate editable copy in Studio. You can save any current edits first.";
+    button(@"Try overlap",@selector(tryOverlap:),right+281,662,129,side|bottom).toolTip=
+        @"Use a 142 cm divider, masked report, 600 ms response and 500 ms early interruption. Follow Bea on turn 5.";
     auto replay=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
     [replay addItemWithTitle:@"Replay missed notice…"];
     for (const auto &miss:misses) {
@@ -355,7 +405,7 @@ struct Plan {
     command(@"Copy memory path",@selector(copyMemory:));
     command(@"Start fresh memory",@selector(startMemory:));
     replay.toolTip=@"Replay a missed notice or manage a series. Only Remember this meeting updates beliefs. Each speech seed counts once.";
-    add(replay,756,663,256,30,bottom);
+    add(replay,right,663,276,30,side|bottom);
     _status=label(@"",22,696,w-44,12,grey,bottom|NSViewWidthSizable);
     _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing",@"Agents",@"Intent"],@selector(inspect:));
     _inspector.font=font(11);
@@ -379,6 +429,31 @@ struct Plan {
     scroll.documentView=_detail;
     [self populateLogs];
     return self;
+}
+- (void)selectSection:(NSInteger)section {
+    if (section<0 || section>=_sections.segmentCount) return;
+    _sections.selectedSegment=section;
+    for (NSInteger i=0;i<_sections.segmentCount;++i) _pages[i].hidden=i!=section;
+}
+- (void)sectionChanged:(id)sender {
+    // Navigate the existing report without altering the trial or audio clock.
+    static constexpr NSInteger panel[]={0,5,4,6};
+    const auto section=_sections.selectedSegment;
+    if (section<0 || section>=_sections.segmentCount) return;
+    [self selectSection:section];
+    _inspector.selectedSegment=panel[section];
+    [self inspect:nil];
+}
+- (void)showSection:(NSInteger)section {
+    if (section<0 || section>=_sections.segmentCount) return;
+    _sections.selectedSegment=section;
+    [self sectionChanged:nil];
+    [self showWindow:nil];
+}
+- (void)hearListener:(id)sender {
+    if (!_moment || _hearAs.indexOfSelectedItem==NSInteger(_moment.listener)+1) return;
+    [_hearAs selectItemAtIndex:_moment.listener+1];
+    [self audioPerspectiveChanged:nil];
 }
 - (void)updateAudioRoute {
     int cm=_comparison?_comparison.settings.dividerCm:0;
@@ -497,8 +572,8 @@ struct Plan {
     }];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if (item.action==@selector(rememberMeeting:) || item.action==@selector(nextSeed:))
-        return _moment && _comparison.settings.policy==ConversationMode::repair;
+    if (item.action==@selector(rememberMeeting:)) return _remember.enabled;
+    if (item.action==@selector(nextSeed:)) return _nextSeed.enabled;
     if (item.action==@selector(copyMemory:) || item.action==@selector(startMemory:))
         return _series.meetings.count>0;
     if (item.action==@selector(openMemory:) || item.action==@selector(replayMiss:) ||
@@ -506,6 +581,7 @@ struct Plan {
     return YES;
 }
 - (void)showMemory:(NSString *)message {
+    [self selectSection:3];
     _inspector.selectedSegment=6;
     if (_timeline.selectedSegment<4) _timeline.selectedSegment=5;
     [self refresh:nil];
@@ -581,11 +657,18 @@ struct Plan {
     [self setTiming:MeetingTiming{}];
     [self timingChanged:nil];
 }
-- (void)resetLengths {
+- (void)setDefaultLengths {
     const SpeechLengths defaults{};
-    _speechSeed=defaults.seed;
     [_requestLength selectItemWithTag:defaults.requestMs];
     [_relayLength selectItemWithTag:defaults.relayMs];
+}
+- (void)resetLengths {
+    _speechSeed=SpeechLengths{}.seed;
+    [self setDefaultLengths];
+}
+- (void)restoreDurations:(id)sender {
+    [self setDefaultLengths];
+    [self timingChanged:nil];
 }
 - (void)replayMiss:(NSMenuItem *)sender { [self replaySeed:sender.tag dividerTest:NO]; }
 - (void)replayDivider:(id)sender { [self replaySeed:99500042 dividerTest:YES]; }
@@ -607,6 +690,7 @@ struct Plan {
         _speechSeed=miss.speech.seed;
         _timeline.selectedSegment=miss.request?4:6;
         _preferred=miss.request?2:0; // Bea hearing the question or Mara hearing the reply.
+        [self selectSection:hearing?0:1];
         _inspector.selectedSegment=hearing?0:6;
         [self refresh:nil];
         [self updateAudioRoute];
@@ -614,6 +698,7 @@ struct Plan {
     }
 }
 - (void)tryOverlap:(id)sender {
+    [self selectSection:2];
     [_noise selectItemAtIndex:0];
     _policy.selectedSegment=0;
     _trolley.state=_divider.state=NSControlStateValueOn;
@@ -632,6 +717,12 @@ struct Plan {
 - (void)refresh:(id)sender {
     const auto mode=static_cast<ConversationMode>(_strategy.indexOfSelectedItem);
     _ivoIntent.enabled=_nicoIntent.enabled=mode==ConversationMode::repair;
+    _goalHint.stringValue=_ivoIntent.enabled?
+        @"Agents shows assigned goals. Intent shows what observers infer from the exchange.":
+        @"Choose Give floor back to vary how long each interrupter waits for evidence.";
+    _copyMemory.enabled=_freshMemory.enabled=_series.meetings.count>0;
+    _remember.enabled=_nextSeed.enabled=_hearListener.enabled=NO;
+    _memoryState.stringValue=@"Load a meeting to inspect or save beliefs.";
     if (!_trace) return;
     try {
         FloorIntentions goals{};
@@ -665,6 +756,15 @@ struct Plan {
         return;
     }
     auto m=_moment;
+    _hearListener.enabled=YES;
+    _hearListener.title=[@"Hear as " stringByAppendingString:m.name];
+    const bool recorded=[[_series.meetings valueForKey:@"seed"] containsObject:@(_speechSeed)];
+    _nextSeed.enabled=mode==ConversationMode::repair;
+    _remember.enabled=_nextSeed.enabled && !recorded;
+    _memoryState.stringValue=!_nextSeed.enabled?
+        @"Choose Give floor back under Agents or replay a missed notice to record this seed.":
+        [NSString stringWithFormat:@"%lu saved meetings    ·    Speech seed %d    ·    %@",
+         _series.meetings.count,_speechSeed,recorded?@"Already remembered":@"Preview only"];
     [_listener removeAllItems];
     for (NSUInteger i=0;i<_trace.names.count;++i) {
         if (i==NSUInteger(m.stage.speaker)) continue;

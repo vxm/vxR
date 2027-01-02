@@ -32,5 +32,7 @@ private:
 // Successful edits are single steps in the document's existing undo history.
 bool connectNode(Document &doc, std::size_t consumer, const std::string &key, std::size_t provider);
 bool inheritShader(Document &doc, std::size_t instance);
+bool assignMaterial(Document &,const std::vector<std::size_t> &selection,std::size_t provider);
+std::size_t addMaterial(Document &,const std::string &block,const std::vector<std::size_t> &selection);
 
 } // namespace studio

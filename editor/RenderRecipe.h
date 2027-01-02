@@ -1,8 +1,15 @@
 #pragma once
 #import "StudioIO.h"
 #include <cstdint>
+#include <sstream>
 
 namespace studio {
+
+struct FrameSize { unsigned width,height; const char *name; };
+inline constexpr FrameSize frames[] = {
+    {640,360,"Preview"}, {1280,720,"HD"}, {1920,1080,"Full HD"}, {3840,2160,"4K UHD"},
+    {640,268,"Scope preview"}, {2048,858,"2K Scope"}, {4096,1716,"4K Scope"}
+};
 
 // A paused job owns its settings. Paths always come from the current
 // preview directory, never from an argument list in the recovery record.
@@ -14,9 +21,23 @@ struct RenderRecipe {
     bool paths=false, stats=false, splitGlass=false, pathRng=false;
     unsigned caustics=0; // 0 off, 1 sphere cone, 2 sphere cone with manifold.
 
+    static RenderRecipe previewFor(const Document &doc) {
+        RenderRecipe result;
+        for (const auto &node:doc.nodes()) if (node.active() && node.type=="vxRenderSettings") {
+            std::istringstream stream(node.get("resolution"));
+            unsigned w=0,h=0;
+            if (stream>>w>>h) {
+                for (auto f:frames) if (w==f.width && h==f.height && w>2*h) result.height=268;
+            }
+            break;
+        }
+        return result;
+    }
+
     void validate() const {
-        if (!((width==640 && height==360) || (width==1280 && height==720) ||
-              (width==1920 && height==1080) || (width==3840 && height==2160)))
+        bool supported=false;
+        for (auto f:frames) if (width==f.width && height==f.height) supported=true;
+        if (!supported)
             throw std::invalid_argument("Choose a supported preview resolution.");
         if (!samples || samples>4096) throw std::invalid_argument("Use 1 to 4096 samples per pixel.");
         if (!workers || workers>8) throw std::invalid_argument("Use 1 to 8 render workers.");

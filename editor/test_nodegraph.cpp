@@ -1,4 +1,5 @@
 #include "NodeGraph.h"
+#include "Workspace.h"
 #include "Scene.h"
 
 #include <iostream>
@@ -151,12 +152,38 @@ void fieldRemoval() {
 }
 } // namespace
 
+void palette() {
+    using namespace studio;
+    const auto original=header+node("matte","vxShader")+node("ball","vxSphere","shader = \"matte\"\n")+
+        mesh("stone","shader = \"matte\"\n")+instance("chip","source = \"stone\"\n")+
+        node("window","vxGeometry","glassAbsorption = 0.2 0.3 0.1\n");
+    auto doc=Document::parse(original);
+    check(matchesScope(doc.nodes()[0],Scope::shaders) && matchesScope(doc.nodes()[3],Scope::instances)
+        && !matchesScope(doc.nodes()[3],Scope::shapes),"Outliner scopes");
+    check(suggestion(doc,"matte")=="matte_2","Unique preset name");
+    for (size_t i=0;i<std::size(surfaces);++i) {
+        const auto block=shaderBlock("study",i);
+        reject(doc,[&]{ addMaterial(doc,block,{1,4}); });
+        const auto index=addMaterial(doc,block,{1,3});
+        check(index==5 && doc.nodes()[3].get("shader")=="\"study\"" &&
+            doc.nodes()[2].get("shader")=="\"matte\"","Unexpected assignment");
+        const auto bound=doc.serialize();
+        check(doc.undo() && doc.serialize()==original && doc.redo() && doc.serialize()==bound,"Atomic palette undo");
+        reject(doc,[&]{ assignMaterial(doc,{1,4},index); });
+        reject(doc,[&]{ addMaterial(doc,block,{}); });
+        check(assignMaterial(doc,{1,3},0) && doc.undo() && doc.serialize()==bound,"Undo shared assignment");
+        check(doc.undo() && doc.serialize()==original,"Undo new shader");
+    }
+    reject(doc,[&]{ shaderBlock("bad\nnode",0); });
+}
+
 int main() {
     try {
         wiring();
         placements();
         repair();
         fieldRemoval();
+        palette();
         std::cout << "Scene node graph checks passed\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

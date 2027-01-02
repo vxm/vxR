@@ -5,6 +5,7 @@
 - (void)selectGraphNode:(NSUInteger)index;
 - (void)connectOutput:(NSUInteger)provider input:(NSUInteger)consumer field:(NSString *)field;
 - (void)inspectGraphNode:(id)sender;
+- (void)showMaterialInspector:(id)sender;
 - (void)undo:(id)sender;
 - (void)redo:(id)sender;
 @end

@@ -25,6 +25,17 @@ void verify() {
         CHECK(restored.width==r.width && restored.height==r.height);
     }
     CHECK([r.arguments(scene,png,live,journal) isEqual:previewArguments(scene,png,true,live,journal)]);
+    const auto scope=Document::parse("#vxR scene\n#format ascii 1.0\nnode\n{\nname = \"settings\"\n"
+         "type = \"vxRenderSettings\"\nresolution = 4096 1716\n}\n");
+    auto quick=RenderRecipe::previewFor(scope);
+    CHECK(quick.width==640 && quick.height==268 && quick.workers==2);
+    for (auto frame:frames) {
+        quick.width=frame.width; quick.height=frame.height;
+        const auto saved=RenderRecipe::decode(quick.encode());
+        CHECK(saved.width==quick.width && saved.height==quick.height);
+        CHECK([saved.arguments(scene,png,live,journal) containsObject:
+            ns(std::to_string(quick.width)+"x"+std::to_string(quick.height))]);
+    }
 
     r.denoise=r.mis=false;
     r.seed=0;

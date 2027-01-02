@@ -137,10 +137,10 @@ NodeGraph::NodeGraph(const Document &doc) {
     }
 }
 
-bool connectNode(Document &doc, Index consumer, const std::string &key, Index provider) {
+static void checkConnection(const Document &doc,const NodeGraph &graph,Index consumer,
+                            const std::string &key,Index provider) {
     const auto &node = doc.nodes().at(consumer);
     const auto &target = doc.nodes().at(provider);
-    const NodeGraph graph(doc); // Recheck after inspector edits, undo or a scene reload.
     input(graph, consumer, key);
     if (duplicate(node, key)) throw std::invalid_argument("Resolve the duplicate " + key + " field first.");
     if (!graph.accepts(provider, key))
@@ -157,7 +157,39 @@ bool connectNode(Document &doc, Index consumer, const std::string &key, Index pr
         if (glass(node) && !dielectric(target))
             throw std::invalid_argument("Glass needs a dielectric shader with positive indices.");
     }
-    return doc.set(consumer, key, "\"" + target.name + "\"");
+}
+
+bool connectNode(Document &doc, Index consumer, const std::string &key, Index provider) {
+    checkConnection(doc,NodeGraph(doc),consumer,key,provider);
+    return doc.set(consumer, key, "\"" + doc.nodes().at(provider).name + "\"");
+}
+
+bool assignMaterial(Document &doc, const std::vector<Index> &selection, Index provider) {
+    if (selection.empty()) throw std::invalid_argument("Select one or more surfaces first.");
+    const auto &name=doc.nodes().at(provider).name;
+    const NodeGraph graph(doc);
+    std::vector<NodeEdit> edits;
+    for (auto i:selection) {
+        checkConnection(doc,graph,i,"shader",provider);
+        edits.push_back({i,{{"shader","\""+name+"\""}}});
+    }
+    return doc.setBatch(edits);
+}
+
+Index addMaterial(Document &doc,const std::string &block,const std::vector<Index> &selection) {
+    // Check against the same graph as drag-to-connect before the document changes.
+    auto candidate=Document::parse(doc.serialize());
+    const auto index=candidate.append(block);
+    const auto &shader=candidate.nodes().at(index);
+    const NodeGraph graph(candidate);
+    if (shader.type!="vxShader" || !graph.accepts(index,"shader"))
+        throw std::invalid_argument("Choose a unique shader name.");
+    std::vector<NodeEdit> edits;
+    for (auto i:selection) {
+        checkConnection(candidate,graph,i,"shader",index);
+        edits.push_back({i,{{"shader","\""+shader.name+"\""}}});
+    }
+    return doc.appendAndSet(block,edits);
 }
 
 bool inheritShader(Document &doc, Index instance) {

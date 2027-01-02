@@ -302,8 +302,8 @@ struct DoorView {
     NSTextField *_name,*_status,*_counts[2],*_readout[4],*_time,*_seed;
     NSSlider *_timeline,*_controls[4];
     NSSegmentedControl *_mode;
-    NSPopUpButton *_model;
-    NSButton *_play,*_place,*_placeB,*_find,*_preset,*_opposing,*_run,*_logButton,*_eye;
+    NSPopUpButton *_model,*_agent;
+    NSButton *_play,*_place,*_placeB,*_find,*_opposing,*_run,*_logButton,*_eye;
     std::unique_ptr<LabLog> _log;
     NSTask *_planner;
     // Keep one small replay per oMLX mode, independent of model lifetime.
@@ -382,13 +382,24 @@ struct DoorView {
         [v addSubview:_opposing];
         _eye=button(v,@"Agent view",NSMakeRect(360,592,115,35),@selector(agentView:));
         _eye.toolTip=@"Inspect the selected agent in B and hear the simulated footsteps.";
-        _preset=button(v,@"Bottleneck",NSMakeRect(554,592,113,35),@selector(bottleneck:));
-        _preset.toolTip=@"Load a 64-agent single or opposing traffic test with seed 271828.";
+        auto presets=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(551,594,115,31) pullsDown:YES];
+        [presets addItemWithTitle:@"Presets"];
+        auto preset=[&](NSString *title,NSInteger tag) {
+            auto item=[presets.menu addItemWithTitle:title action:@selector(trafficPreset:) keyEquivalent:@""];
+            item.target=self; item.tag=tag;
+        };
+        preset(@"Bottleneck · 64 one way",0);
+        preset(@"Crossing · 64 opposing",1);
+        preset(@"Wide door · 64 opposing",2);
+        preset(@"Light flow · 16 one way",3);
+        presets.toolTip=@"Reset the crowd, steering, and seed to compare a reproducible traffic setup at two seconds.";
+        presets.accessibilityLabel=@"Crowd presets";
+        [v addSubview:presets];
         _find=button(v,@"Find yield",NSMakeRect(667,592,111,35),@selector(findYield:));
         _find.toolTip=@"Locate the first cooperative action, or the first early brake in a slowdown trial.";
         _placeB=button(v,@"Bake B",NSMakeRect(886,592,89,35),@selector(place:));
         _opposing.autoresizingMask=_eye.autoresizingMask=top|right;
-        _preset.autoresizingMask=_find.autoresizingMask=_placeB.autoresizingMask=top|right;
+        presets.autoresizingMask=_find.autoresizingMask=_placeB.autoresizingMask=top|right;
         _place.toolTip=@"Place the A (rules) agents as static instances, without the wall.";
         _placeB.toolTip=@"Place the B (neural) agents as static instances, without the wall.";
     }
@@ -397,10 +408,19 @@ struct DoorView {
     fill(side,0x232933);
     side.autoresizingMask=top;
     [v addSubview:side];
-    label(side,_crowd?@"OVERLAY":@"EMISSION",NSMakeRect(17,436,213,19),11,mint);
+    label(side,_crowd?@"INSPECT":@"EMISSION",NSMakeRect(17,436,75,19),11,mint);
+    if (_crowd) {
+        _agent=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(87,431,149,30) pullsDown:NO];
+        _agent.target=self;
+        _agent.action=@selector(agentChanged:);
+        _agent.accessibilityLabel=@"Inspect agent in both trials";
+        _agent.toolTip=@"Choose a stable ID in both trials or select All agents for the aggregate loss plot.";
+        [side addSubview:_agent];
+    }
     _mode=[NSSegmentedControl segmentedControlWithLabels:_crowd?@[@"Velocity",@"Agent IDs"]:@[@"Stream",@"Burst"]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(change:)];
     _mode.selectedSegment=0;
+    _mode.accessibilityLabel=_crowd?@"Agent overlay":@"Emission mode";
     _mode.frame=NSMakeRect(12,397,224,32);
     _mode.toolTip=_crowd?@"Show velocity scaled by 0.3 seconds or each agent’s stable ID.":
         @"Stream emits 60 per second. Burst emits the full count at tick zero.";
@@ -412,9 +432,20 @@ struct DoorView {
     auto &e=_preview->emitter;
     auto control=[&](int i,NSString *text,double lo,double hi,double initial) {
         const double y=358-i*(_crowd?55:67);
-        label(side,text,NSMakeRect(17,y,120,21),13,white);
-        auto f=label(side,@"",NSMakeRect(136,y,95,21),13,amber);
+        label(side,text,NSMakeRect(17,y,110,21),13,white);
+        auto f=[NSTextField textFieldWithString:@""];
+        f.frame=NSMakeRect(131,y,64,23);
+        f.font=[NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightMedium];
+        f.textColor=ink(amber);
+        f.delegate=self;
+        f.tag=i;
+        f.accessibilityLabel=text;
         f.alignment=NSTextAlignmentRight;
+        f.toolTip=[NSString stringWithFormat:@"%@   ·   %g to %g   ·   %@",text,lo,hi,
+                   i?@"Up to two decimal places":@"Whole numbers"];
+        [side addSubview:f];
+        NSString *unit=_crowd?@[@"",@"u/s",@"u",@"u"][i]:@[@"",@"u/s²",@"",@"u"][i];
+        label(side,unit,NSMakeRect(200,y,39,21),12);
         _readout[i]=f;
         auto s=[NSSlider sliderWithValue:initial minValue:lo maxValue:hi target:self action:@selector(change:)];
         s.continuous=YES;
@@ -457,6 +488,7 @@ struct DoorView {
         _model=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(12,19,224,32) pullsDown:NO];
         [_model addItemsWithTitles:@[@"Slowdown · With history",@"Slowdown · No history",
             @"Cooperate",@"oMLX · Group",@"oMLX · Eyes + ears"]];
+        _model.accessibilityLabel=@"Trial B steering";
         _model.target=self;
         _model.action=@selector(change:);
         [side addSubview:_model];
@@ -672,18 +704,25 @@ struct DoorView {
     _preview->selected=agent;
     [self evaluate];
 }
-- (void)bottleneck:(id)sender {
+- (void)agentChanged:(NSPopUpButton *)sender {
+    if (sender.indexOfSelectedItem>=0) [self inspectAgent:sender.indexOfSelectedItem];
+}
+- (void)trafficPreset:(NSMenuItem *)sender {
     [self.window makeFirstResponder:nil];
     [self pause];
     _badSeed=NO;
     _preview->emitter.seed=271828;
     _seed.stringValue=@(_preview->emitter.seed).stringValue;
-    _controls[0].doubleValue=64;
+    const bool opposing=sender.tag==1 || sender.tag==2;
+    _opposing.state=opposing?NSControlStateValueOn:NSControlStateValueOff;
+    [_model selectItemAtIndex:opposing?2:0];
+    _controls[0].doubleValue=sender.tag==3?16:64;
     _controls[1].doubleValue=1.4;
-    _controls[2].doubleValue=_opposing.state?1.05:.9;
+    _controls[2].doubleValue=sender.tag==2?2.8:sender.tag==3?1.6:opposing?1.05:.9;
     _controls[3].doubleValue=.14;
     _preview->selected=0;
     _tick=2*simulationHz;
+    _log->note("preset",str(sender.title));
     [self change:sender];
 }
 - (void)findYield:(id)sender {
@@ -700,7 +739,7 @@ struct DoorView {
             return;
         }
         _status.stringValue=policy==CrowdPolicy::Planned?_planInfo[[self planSlot]]:
-            @"No cooperative yield in this run. Try Opposing and Crossing.";
+            @"No cooperative yield in this run. Choose Crossing under Presets.";
         return;
     }
     for (int t=1;t<=lastTick;++t) {
@@ -714,11 +753,23 @@ struct DoorView {
             }
         }
     }
-    _status.stringValue=@"No early yield for this setup in five seconds. Try Bottleneck or narrow the door.";
+    _status.stringValue=@"No early yield in five seconds. Choose Bottleneck under Presets or narrow the door.";
 }
 - (void)evaluateTrials {
     auto &c=*_preview->crowd;
     if (_preview->selected>c.count) _preview->selected=0;
+    if (!_preview->selected && _observer.visible) {
+        [_sound stop];
+        [_observer orderOut:nil];
+    }
+    if (NSUInteger(_agent.numberOfItems)!=c.count+1) {
+        [_agent removeAllItems];
+        [_agent addItemWithTitle:@"All agents"];
+        for (std::size_t i=1;i<=c.count;++i)
+            [_agent addItemWithTitle:[NSString stringWithFormat:@"Agent %zu",i]];
+    }
+    if (NSUInteger(_agent.indexOfSelectedItem)!=_preview->selected)
+        [_agent selectItemAtIndex:_preview->selected];
     if (c.seed!=_preview->emitter.seed) {
         c.seed=_preview->emitter.seed;
         for (auto &trial:_preview->trials) trial.reset();
@@ -768,18 +819,8 @@ struct DoorView {
 }
 - (void)evaluate {
     auto &e=_preview->emitter;
-    if (_crowd) {
-        auto &c=*_preview->crowd;
-        _readout[0].stringValue=@(c.count).stringValue;
-        _readout[1].stringValue=[NSString stringWithFormat:@"%.2f  u/s",c.speed];
-        _readout[2].stringValue=[NSString stringWithFormat:@"%.2f  u",c.gap];
-        _readout[3].stringValue=[NSString stringWithFormat:@"%.2f  u",c.radius];
-    } else {
-        _readout[0].stringValue=@(e.count).stringValue;
-        _readout[1].stringValue=[NSString stringWithFormat:@"%.2f  u/s²",e.gravity];
-        _readout[2].stringValue=[NSString stringWithFormat:@"%.2f",e.restitution];
-        _readout[3].stringValue=[NSString stringWithFormat:@"%.2f  u",e.radius];
-    }
+    for (int i=0;i<4;++i) if (!_readout[i].currentEditor)
+        _readout[i].stringValue=[self parameterText:i];
     _timeline.integerValue=_tick;
     _time.stringValue=[NSString stringWithFormat:@"Tick %d / %d     %.3f s",_tick,lastTick,double(_tick)/simulationHz];
     try {
@@ -833,7 +874,6 @@ struct DoorView {
     if (_crowd) {
         _preview->vectors=_mode.selectedSegment==0;
         if (sender==_opposing) {
-            _preset.title=_opposing.state?@"Crossing":@"Bottleneck";
             if (_opposing.state && _model.indexOfSelectedItem<2) [_model selectItemAtIndex:2];
         }
         if (sender==_model) _preview->trials[1].reset();
@@ -857,7 +897,38 @@ struct DoorView {
     e.radius=std::round(100*_controls[3].doubleValue)/100;
     [self evaluate];
 }
+- (NSString *)parameterText:(NSInteger)i {
+    const double x=_controls[i].doubleValue;
+    return i?[NSString stringWithFormat:@"%.2f",std::round(100*x)/100]:@(std::lround(x)).stringValue;
+}
+- (void)controlTextDidBeginEditing:(NSNotification *)notification {
+    [self pause];
+}
+- (void)controlTextDidEndEditing:(NSNotification *)notification {
+    NSTextField *field=notification.object;
+    if (field==_seed) return;
+    const NSInteger i=field.tag;
+    if (i<0 || i>=4 || field!=_readout[i]) return;
+    auto slider=_controls[i];
+    // Keep the same hundredth-unit resolution as slider edits. A partial or
+    // invalid value must never change the simulation, its seed or the log.
+    NSString *text=[field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([text isEqualToString:[self parameterText:i]]) return;
+    auto scanner=[NSScanner scannerWithString:[text stringByReplacingOccurrencesOfString:@"," withString:@"."]];
+    double x=0;
+    const double factor=i?100.:1.;
+    if ([scanner scanDouble:&x] && scanner.atEnd && std::isfinite(x) &&
+        x>=slider.minValue && x<=slider.maxValue && std::abs(x*factor-std::round(x*factor))<1e-9) {
+        slider.doubleValue=x;
+        [self change:slider];
+    } else {
+        _status.textColor=ink(amber);
+        _status.stringValue=field.toolTip;
+    }
+    field.stringValue=[self parameterText:i];
+}
 - (void)controlTextDidChange:(NSNotification *)notification {
+    if (notification.object!=_seed) return;
     NSString *text=_seed.stringValue;
     const char *s=text.UTF8String;
     const char *end=s+[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];

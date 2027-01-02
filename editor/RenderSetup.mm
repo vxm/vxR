@@ -4,7 +4,6 @@
 
 using namespace studio;
 namespace {
-constexpr unsigned widths[]={640,1280,1920,3840};
 unsigned integer(NSTextField *box,const char *error) {
     const auto s=str(box.stringValue);
     unsigned result=0;
@@ -25,6 +24,7 @@ unsigned integer(NSTextField *box,const char *error) {
     NSArray<NSString *> *_names;
     NSString *_invalid;
     BOOL _heated;
+    RenderRecipe _defaults;
 }
 
 - (instancetype)initWithDocument:(const Document &)doc name:(NSString *)name recipe:(RenderRecipe)recipe {
@@ -74,8 +74,10 @@ unsigned integer(NSTextField *box,const char *error) {
     label(@"RENDER STILL",23,487,121,true);
     label(name,152,487,264).alignment=NSTextAlignmentRight;
     label(@"Frame",24,445,90);
-    _resolution=menu(@[@"640 × 360   ·   Preview",@"1280 × 720   ·   HD",
-                       @"1920 × 1080   ·   Full HD",@"3840 × 2160   ·   4K"],110,440,308,@selector(update:));
+    _defaults=RenderRecipe::previewFor(doc);
+    auto sizes=[NSMutableArray array];
+    for (auto f:frames) [sizes addObject:[NSString stringWithFormat:@"%u × %u   ·   %s",f.width,f.height,f.name]];
+    _resolution=menu(sizes,110,440,308,@selector(update:));
     _resolution.accessibilityLabel=@"Output resolution";
     label(@"Samples",24,409,83);
     _samples=field(114,406,87,@"Samples per pixel, 1 to 4096");
@@ -159,7 +161,8 @@ unsigned integer(NSTextField *box,const char *error) {
 }
 
 - (void)display:(RenderRecipe)r {
-    for (int i=0;i<4;++i) if (widths[i]==r.width) [_resolution selectItemAtIndex:i];
+    for (size_t i=0;i<std::size(frames);++i)
+        if (frames[i].width==r.width && frames[i].height==r.height) [_resolution selectItemAtIndex:i];
     [_workers selectItemAtIndex:r.workers-1];
     _samples.stringValue=@(r.samples).stringValue;
     _seed.stringValue=@(r.seed).stringValue;
@@ -171,7 +174,7 @@ unsigned integer(NSTextField *box,const char *error) {
     [_caustics selectItemAtIndex:r.caustics];
     [self update:nil];
 }
-- (void)reset:(id)sender { [self display:RenderRecipe{}]; }
+- (void)reset:(id)sender { [self display:_defaults]; }
 - (void)loadRecipe:(id)sender {
     auto panel=[NSOpenPanel openPanel];
     panel.allowedFileTypes=@[@"plist"];
@@ -199,7 +202,8 @@ unsigned integer(NSTextField *box,const char *error) {
     _split.enabled=_caustics.enabled=_mis.state;
     if (!_mis.state) { _split.state=NO; [_caustics selectItemAtIndex:0]; }
     RenderRecipe r;
-    r.width=widths[_resolution.indexOfSelectedItem]; r.height=r.width*9/16;
+    auto frame=frames[_resolution.indexOfSelectedItem];
+    r.width=frame.width; r.height=frame.height;
     r.workers=unsigned(_workers.indexOfSelectedItem+1);
     r.denoise=_denoise.state; r.mis=_mis.state; r.stats=_stats.state; r.paths=_paths.state;
     r.caustics=unsigned(_caustics.indexOfSelectedItem); r.splitGlass=_split.state; r.pathRng=_rng.state;
