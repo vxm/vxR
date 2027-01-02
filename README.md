@@ -611,6 +611,14 @@ python3 -B tools/brutalist_drift.py
 
 The [queue](queues/brutalist-drift.queue) renders six 512 × 288 studies and then the 3840 × 2160 view from the foot of the statue. The four-sample previews are for composition. The eight-sample 4K photograph also has a resumable checkpoint. The generator writes additional camera trials alongside the selected scenes under `images/brutalist/heat/`.
 
+With the generated scenes in place, run the [six remaining views in 4K](queues/brutalist-drift-4k.queue). The Wrangler starts with the [Venus close-up](scenes/brutalist/drift.html#brow) at 32 samples per pixel, then renders the other five at 16 each. Each job uses eight render threads and runs on its own.
+
+```sh
+./build/vxR --queue queues/brutalist-drift-4k.queue --resume
+```
+
+Repeat that command with the same build and unchanged inputs to resume. Each view has a separate checkpoint. The `scree-drift-<view>-4k` files preserve the original previews and the finished `glimpse` photograph. Reload the contact sheet to see completed views in 4K alongside any remaining previews.
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.

@@ -7,7 +7,8 @@
 *{box-sizing:border-box}
 body{margin:0 auto;padding:clamp(16px,4vw,60px);max-width:1280px;background:#151513;color:#eee7de;font:16px/1.55 system-ui}
 header,footer,.links{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.5em 1em}
-header{border-bottom:1px solid #58534b;padding-bottom:1.4rem;margin-bottom:2rem}
+header{border-bottom:1px solid #58534b;padding-bottom:1.4rem}
+#index{display:flex;flex-wrap:wrap;gap:.5rem 1.4rem;margin:1rem 0 2rem;font-size:.9em}
 small,.spec{font-size:12px;letter-spacing:.09em;color:#cbbfae}
 small{text-transform:uppercase}
 h1,h2{font:normal clamp(40px,5vw,70px)/1.2 Georgia,serif;margin:.12em 0}
@@ -30,25 +31,35 @@ footer{margin-top:2.5rem;border-top:1px solid #58534b;padding:1.3em 0;color:#b9b
  <div><small>Sun Court &nbsp; / &nbsp; vxR</small><h1>Fallen Venus</h1></div>
  <p>One sky, two lenses. The light and the figure stay still as the camera moves from the stair landing to the sand.</p>
 </header>
+<nav id="index">
+ <a href="#brow">Venus close-up</a>
+ <span id="count">Checking local images…</span>
+ <a id="refresh" href="">Reload finished frames</a>
+</nav>
 <p id="setup">Render the local frames using the <a href="../../README.md#photographing-fallen-venus">Sun Court instructions</a> to see the missing images.</p>
 <main>
 </main>
 <footer>
- <span>All studies use the same HDR sky. The smaller 512 × 288 frames are four-sample composition tests.</span>
+ <span>All studies use the same HDR sky. Each frame links to the EXR and raw array at the resolution shown.</span>
  <a href="compare.html#bed-line">Sand junction study</a>
 </footer>
 <script>
 const root = '../../images/brutalist/heat/scree-drift-';
 const studies = [
-  ["glimpse","Between the piers","From the foot of the figure, one slope of sand hides the lower body. Follow the line of the folds toward the light on the face.","Court 178i · 174 mm gate · 4K"],
+  ["glimpse","Between the piers","From the foot of the figure, one slope of sand hides the lower body. Follow the line of the folds toward the light on the face.","Court 178i · 174 mm gate"],
   ["doorway","From the doorway","The near wall cuts off the right side. Beyond it, a strip of sunlight runs from the steps to the copper.","Garden 44i · 51 mm gate"],
   ["landing","The other side","From the stairs, the sand catches most of the light. A few reflections trace the back of the figure.","Court 178i · 126 mm gate"],
-  ["bank","The sunlit bank","Two pools of light, one across the knees and another under the face. This view keeps the framing of the sand study.","Garden 44i · 51 mm gate"],
-  ["cast","The broken edge","The plane of focus moves to sand caught on the casting. The copper folds drift out of focus behind it.","Court 178i · 158 mm gate"],
   ["low","From the sand","The camera drops to 1.24 m in scene coordinates. A small piece of concrete anchors the right edge.","Court 178i · 148 mm gate"],
+  ["bank","The sunlit bank","Two pools of light, one across the knees and another under the face. This view keeps the framing of the sand study.","Garden 44i · 51 mm gate"],
+  ["cast","The broken edge","Focus falls on a dusting of sand across the broken slab. The copper folds soften behind it.","Court 178i · 158 mm gate"],
   ["brow","The last reflection","Green patina breaks up the reflection along the hair. The shadow below the cheek follows the slope of the dune.","Court 178i · 124 mm gate"]
 ];
-const selected = 'glimpse';
+let ready=0;
+function updateCount() {
+  document.querySelector('#count').textContent=ready+' of '+studies.length+' views in 4K';
+  document.querySelector('#refresh').hidden=ready===studies.length;
+}
+updateCount();
 function add(parent,tag,content) {
   const node=document.createElement(tag);
   if(content) node.textContent=content;
@@ -61,27 +72,48 @@ function link(parent,text,url) {
   return a;
 }
 for (const [name,title,blurb,spec] of studies) {
-  const large=name===selected;
-  const extension=large?'4k':'print';
-  const stem=root+name+'-'+extension;
+  const full=root+name+'-4k';
+  const study=root+name+'-print';
+  const samples=name==='brow'?32:name==='glimpse'?8:16;
   const frame=add(document.querySelector('main'),'figure');
   frame.id=name;
-  if(large) frame.className='hero';
-  const img=add(link(frame,null,stem+'.png'),'img');
+  if(['glimpse','low','brow'].includes(name)) frame.className='hero';
+  const photo=add(frame,'a');
+  const img=add(photo,'img');
   img.alt=title;
-  img.onerror=()=>document.querySelector('#setup').style.display='block';
-  img.src=stem+'.png';
   const caption=add(frame,'figcaption');
   const copy=add(caption,'div');
-  add(copy,'small',spec);
+  const details=add(copy,'small',spec);
   add(copy,'h2',title);
   add(copy,'p',blurb);
   const links=add(caption,'nav');
   links.className='links';
-  link(links,large?'4K PNG':'Preview',stem+'.png');
-  link(links,'EXR',stem+'.exr');
-  link(links,'Raw RGB64',stem+'.npy');
-  link(links,'Scene',root+name+'-rgb.vx');
+  function show(stem) {
+    const large=stem===full;
+    photo.href=stem+'.png';
+    details.textContent=spec+(large?' · 4K · '+samples+' spp':' · 512 × 288 · 4 spp');
+    link(links,large?'4K PNG':'Preview',photo.href);
+    link(links,'EXR',stem+'.exr');
+    link(links,'Raw RGB64',stem+'.npy');
+    link(links,'Scene',root+name+'-rgb.vx');
+    if(large) {
+      ready++;
+      updateCount();
+      if(name!=='glimpse') {
+        const preview=new Image();
+        preview.onload=()=>link(links,'Original study',study+'.png');
+        preview.src=study+'.png';
+      }
+    }
+  }
+  function fallback() {
+    img.onerror=()=>document.querySelector('#setup').style.display='block';
+    img.onload=()=>show(study);
+    img.src=study+'.png';
+  }
+  img.onerror=fallback;
+  img.onload=()=>img.naturalWidth===3840 && img.naturalHeight===2160 ? show(full) : fallback();
+  img.src=full+'.png';
 }
 </script>
 </html>
