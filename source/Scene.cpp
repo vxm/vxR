@@ -1595,6 +1595,15 @@ static std::optional<GgxMaterial> readGgx(const Node &node)
 	}
 	if (material.sandStain && !material.sandOptics)
 		throw std::invalid_argument(node.name() + ": sandStain requires sandOptics");
+	if (node.attribute("sandStainMap") || node.attribute("sandStainOrigin") || node.attribute("sandStainSize"))
+	{
+		const auto *path = node.attribute("sandStainMap");
+		const auto *origin = node.attribute("sandStainOrigin"), *size = node.attribute("sandStainSize");
+		if (!material.sandStain || !path || path->valueType != ValueType::kString || path->asString().empty() ||
+			!origin || origin->valueType != ValueType::kVector2d || !size || size->valueType != ValueType::kVector2d)
+			throw std::invalid_argument(node.name() +
+				": expected sandStain, sandStainMap, sandStainOrigin X Z and sandStainSize X Z");
+	}
 	if (material.subsurfaceOptics || material.sandOptics)
 	{
 		if ((!model.empty() && model != "ggx" && model != "GGX") ||
@@ -1666,6 +1675,9 @@ void Scene::buildShaders()
 		if (const auto ggx = readGgx(*node))
 		{
 			shader->setGgx(*ggx);
+			if (const auto *path = node->attribute("sandStainMap"))
+				shader->sandStainMap = std::make_shared<SandStainMap>(FileUtils::resolve(path->asString()),
+					node->attribute("sandStainOrigin")->asVector2d(), node->attribute("sandStainSize")->asVector2d());
 			for (const auto &[key, value] : node->attributes())
 				if (key == "textureFilter")
 				{

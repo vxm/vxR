@@ -244,7 +244,16 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 					if (stats) ++stats->neighbours;
 				}
 				if (!host) pigment = grainPigment(chip, contact, *grain);
-				stained = sand.sandStain && sand.sandStain->coated(*grain, sand.sandSeed);
+				if (sand.sandStain)
+				{
+					auto stain = *sand.sandStain;
+					if (const auto &map = contact.shader->sandStainMap)
+					{
+						const auto centre = bed.transform().transformPoint(SandPacking::unrotate(*grain)*spacing);
+						stain.fraction = map->fractionAt(centre, stain.fraction);
+					}
+					stained = stain.coated(*grain, sand.sandSeed);
+				}
 				previous = grain;
 			}
 			const bool clipped = returning || stop == SandEnd::Surface;

@@ -45,12 +45,24 @@ class GritTests(unittest.TestCase):
                 bed = "venus deposits" if 'name = "grain' in opaque else "sand drifts"
                 self.assertIn(f'subsurfaceBed = "{bed}"', crystal)
                 counts[bed] += 1
-                color = re.search(r'color = (\d+) (\d+) (\d+)', crystal)
-                self.assertTrue(all(240 <= int(c) < 256 for c in color.groups()))
+                color = re.search(r'color = (.*)', crystal)[1].split()
+                self.assertEqual(len(color), 3)
+                self.assertTrue(all(240 <= float(c) < 256 for c in color))
                 self.assertEqual(placement(opaque), placement(crystal))
             else:
                 self.assertEqual(opaque, crystal)
         self.assertEqual(counts, {"sand drifts": 321, "venus deposits": 1493})
+
+    def test_sub_integer_tints(self):
+        points = np.array([[.1, .2, .3, 0., 0., .02]])
+        shapes = grit.prototypes()
+        for seed in range(8):
+            opaque, glass = next(grit.scatter(points, shapes, np.random.default_rng(seed)))
+            for text in (opaque, glass):
+                color = np.fromstring(re.search(r'color = (.*)', text)[1], sep=" ")
+                self.assertEqual(len(color), 3)
+                self.assertTrue(np.all(color != np.rint(color)))
+                self.assertTrue(np.array_equal(color, np.ldexp(np.ldexp(color, -8), 8)))
 
     def test_diagonals(self):
         # Short AD, short BC and a tie (AD). Probe both halves of the cell.

@@ -110,6 +110,7 @@ Attribute SceneParser::parseAttribute(const std::string &txt)
 			field == "emissionCurvatureScale" || field == "meshLightSamples" || field == "subsurfaceBed" ||
 			field == "subsurfaceSandReturn" || field == "sandSurfaceTransport" ||
 			field == "subsurfaceOptics" || field == "sandOptics" || field == "sandStain" ||
+			field == "sandStainMap" || field == "sandStainOrigin" || field == "sandStainSize" ||
 			field == "sandGrainRadius" || field == "sandScatterDistance" ||
 			field == "lensModel" || field == "spectralTransport" || field == "lensGhosts" ||
 			field == "terrain" || field == "ambientC" || field == "surfaceC" ||

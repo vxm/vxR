@@ -73,6 +73,7 @@ public:
 	/// \brief vxShader
 	///
 	Shader();
+	std::shared_ptr<const class SandStainMap> sandStainMap;
 	std::shared_ptr<const SurfaceTexture> albedoMap, roughnessMap;
 	int textureTaps = 0;
 	const std::optional<GgxMaterial> &ggx() const { return m_ggx; }

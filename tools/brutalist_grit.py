@@ -54,7 +54,7 @@ def refine(a):
     return a
 
 
-def margins(vertices, faces, ground):
+def margins(vertices, faces, ground, directory=OUT):
     # Preserve the pockets from the control. Reproject at half the spacing
     # so fine ridges split the deposits along real folds.
     x0, z0, metal, settled = fallen.settled_surface(vertices, faces)
@@ -80,7 +80,7 @@ def margins(vertices, faces, ground):
     # Stop the mesh inside the bed, keeping a buried overlap at the seam.
     bed = ground(x[None, :], z[:, None])
     used = (h > solid) & (h > bed-.03)
-    mesh = fallen.surface_mesh(x, z, solid, h, used, OUT, "grit-sand")
+    mesh = fallen.surface_mesh(x, z, solid, h, used, directory, "grit-sand") if directory else None
     return mesh, x, z, top, h, wind
 
 
@@ -251,8 +251,10 @@ def scatter(points, shapes, rng, ground=None):
         transform[3,:3] = x, y, z
         tint = (189, 164, 129) if crystal else palette[rng.integers(len(palette))]
         tone = rng.uniform(.76, 1.13)
-        color = tuple(np.rint(np.array(tint)*tone).astype(int))
-        matrix = " ".join(f"{v:.15g}" for v in transform.ravel())
+        # .vx pigment units are linear multiples of 1/256, not bytes.
+        # Python float strings round-trip, including fractional channel values.
+        color = tuple(float(c*tone) for c in tint)
+        matrix = " ".join(f"{v:.17g}" for v in transform.ravel())
         name = "grain" if rim else "stone"
         attrs = dict(source=f"clast{prototype}", shader="milkyQuartz" if crystal else "gravel",
                      color=color, transform=matrix)
@@ -261,14 +263,14 @@ def scatter(points, shapes, rng, ground=None):
             # Retain the original tint for comparisons with the legacy walk.
             # The physical profile replaces RGB survival per collision.
             loss = (1.13-tone)/.37
-            attrs["color"] = tuple(round(c-k*loss) for c, k in zip((254,253,251), (3,5,9)))
+            attrs["color"] = tuple(float(c-k*loss) for c, k in zip((254,253,251), (3,5,9)))
             attrs["subsurfaceBed"] = "venus deposits" if rim else "sand drifts"
         yield control, node(f"{name}{count}", "Instance", **attrs) if crystal else control
         count += 1
     print("Rim" if rim else "Floor", count-crystals, "stones,", crystals, "quartz chips")
 
 
-def main():
+def prepare(directory=OUT):
     scene = (OUT / "fallen.vx").read_text()
     base, old = scene.rsplit('\nnode\n', 1)
     if 'name = "deposits"' not in old:
@@ -276,18 +278,24 @@ def main():
     matrix = re.search(r'name = "venus"[^}]*?transform = \[(.*?)\]', base)[1]
     vertices, faces = fallen.mesh(np.fromstring(matrix, sep=" ").reshape(4,4))
     ground = floor_patch()
-    mesh, x, z, top, sand, wind = margins(vertices, faces, ground)
+    mesh, x, z, top, sand, wind = margins(vertices, faces, ground, directory)
     shapes = prototypes()
     floor_rng = np.random.default_rng(758)
     rim_rng = np.random.default_rng(551)
     floor = candidates(floor_rng, ground, x, z, top)
     support = grain_support(vertices, faces, x, z)
     rim = loose_grains(support, sand > top, wind, ground, rim_rng)
+    placements = (scatter(floor, shapes, floor_rng, ground), scatter(rim, shapes, rim_rng))
+    return base, mesh, shapes, placements
+
+
+def main():
+    base, mesh, shapes, groups = prepare()
     prototypes_text = "".join(sources(shapes))
     with (OUT / "fallen-grit.vx").open("w") as opaque, (OUT / "fallen-quartz.vx").open("w") as crystal:
         opaque.write(base + mesh + finishes(False) + prototypes_text)
         crystal.write(spectral_camera(packed_bed(base)) + mesh + finishes(True) + prototypes_text)
-        for placements in (scatter(floor, shapes, floor_rng, ground), scatter(rim, shapes, rim_rng)):
+        for placements in groups:
             for control, variant in placements:
                 opaque.write(control)
                 crystal.write(variant)

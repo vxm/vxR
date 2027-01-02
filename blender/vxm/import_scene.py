@@ -75,7 +75,8 @@ def import_scene(context, path):
             if kind == "vxGridGeometry":
                 obj["vxr_grid"] = node.get("grid", "")
             if "color" in node:
-                color = [max(0.0, min(1.0, float(x) / 255)) for x in node["color"].split()]
+                # Match Node::getColor. A .vx channel is linear and may be fractional.
+                color = [max(0.0, min(1.0, float(x) / 256)) for x in node["color"].split()]
                 if len(color) == 3:
                     obj.color = (*color, 1)
             for owner in list(obj.users_collection):

@@ -2,6 +2,8 @@
 
 #include "Color.h"
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace vxCore
 {
@@ -21,5 +23,17 @@ struct SandStain
 	// Origin relative to the grain centre, unit direction, and length
 	// already clipped to the nearest scatter, surface, chip or contact.
 	scalar shellLength(const v3s &origin, const v3s &dir, scalar length, scalar radius) const;
+};
+
+// Fraction of coated sites in world XZ. All depths and both directions
+// through a grain use one coating decision. The field is read once at load.
+class SandStainMap
+{
+	v2s origin, size;
+	size_t nx{}, nz{};
+	std::vector<scalar> fractions;
+public:
+	SandStainMap(const std::string &path, v2s origin, v2s size);
+	scalar fractionAt(const v3s &centre, scalar fallback) const;
 };
 }

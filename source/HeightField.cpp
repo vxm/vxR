@@ -10,12 +10,13 @@
 
 #include "FileUtils.h"
 #include "Node.h"
+#include "SandStain.h"
 
 namespace vxCore
 {
 namespace
 {
-// VXH1 stores signed, linear displacements. No display transfer or normalization.
+// VXH1 stores binary64 samples. No display transfer or normalization.
 std::vector<scalar> readSamples(const std::string &path, size_t &nx, size_t &nz, scalar scale)
 {
 	static_assert(sizeof(scalar) == 8 && std::numeric_limits<scalar>::is_iec559);
@@ -52,6 +53,29 @@ std::vector<scalar> readSamples(const std::string &path, size_t &nx, size_t &nz,
 	}
 	return heights;
 }
+}
+
+SandStainMap::SandStainMap(const std::string &path, v2s first, v2s extent)
+	: origin(first), size(extent)
+{
+	if (!(size.x() > 0 && size.y() > 0) || !std::isfinite(origin.x()) || !std::isfinite(origin.y()) ||
+		!std::isfinite(origin.x()+size.x()) || !std::isfinite(origin.y()+size.y()))
+		throw std::invalid_argument("Expected finite sandStainOrigin and positive sandStainSize");
+	fractions = readSamples(path, nx, nz, 1);
+	for (const auto f : fractions)
+		if (f < 0 || f > 1)
+			throw std::invalid_argument("sandStainMap fractions must be in [0,1]: " + path);
+}
+
+scalar SandStainMap::fractionAt(const v3s &centre, scalar fallback) const
+{
+	const scalar u = (centre.x()-origin.x())/size.x(), v = (centre.z()-origin.y())/size.y();
+	if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return fallback;
+	const scalar x = u*(nx-1), z = v*(nz-1);
+	const auto i = std::min(size_t(x), nx-2), j = std::min(size_t(z), nz-2);
+	const scalar fx = x-i, fz = z-j;
+	const auto *p = fractions.data() + j*nx + i;
+	return (1-fz)*((1-fx)*p[0] + fx*p[1]) + fz*((1-fx)*p[nx] + fx*p[nx+1]);
 }
 
 void TriangleMesh::setHeightLayout(size_t nx, size_t nz)

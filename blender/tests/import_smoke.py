@@ -10,6 +10,7 @@ assert bpy.ops.vxm.import_scene() == {'FINISHED'}
 group = bpy.data.collections["vxM • ggx_materials.vx"]
 assert len(group.objects) == 8
 sphere = group.objects["ceramic_1_sphere"]
+assert tuple(sphere.color) == (4/256, 53/256, 96/256, 1)
 assert (sphere.location - __import__('mathutils').Vector((3, -1.7, .8))).length < 1e-5
 bpy.context.scene.vxm.scene_file = str(root / "scenes/reef.vx")
 assert bpy.ops.vxm.import_scene() == {'FINISHED'}

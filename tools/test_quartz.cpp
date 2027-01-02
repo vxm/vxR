@@ -12,11 +12,15 @@
 
 #include <array>
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <future>
 #include <cmath>
 #include <iostream>
 #include <iomanip>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 
 using namespace vxCore;
@@ -325,8 +329,21 @@ void bedTest(MeshBackend mode)
 void bedSyntaxTest()
 {
     SceneParser parser("");
+    Node pigment;
+    pigment.addAttribute(parser.parseAttribute("color = 102 102 98"));
+    const auto gallery = pigment.getColor("color");
+    check(gallery.r() == .3984375 && gallery.g() == .3984375 && gallery.b() == .3828125,
+          "scene colour scale changed");
+    std::ostringstream tint;
+    tint << "color = " << std::setprecision(std::numeric_limits<scalar>::max_digits10)
+         << std::nextafter(102., 103.) << ' ' << std::nextafter(102., 101.) << " 9.8000000000000014e1";
+    pigment.setAttributes({parser.parseAttribute(tint.str())});
+    const auto precise = pigment.getColor("color");
+    check(precise.r() == std::nextafter(gallery.r(), 1.) && precise.g() == std::nextafter(gallery.g(), 0.) &&
+          precise.b() == std::nextafter(gallery.b(), 1.), "scene parser lost a binary64 colour step");
     for (const char *text : {"subsurfaceBed = sand drifts", "subsurfaceSandReturn = true", "sandSurfaceTransport = on",
                              "sandGrainRadius = inf", "sandScatterDistance = missing", "sandStain = limonite",
+                             "sandStainMap = unquoted", "sandStainOrigin = bad", "sandStainSize = bad",
                              "spectralTransport = yes", "lensGhosts = yes", "splitPower = bad"})
     {
         bool rejected = false;
@@ -334,6 +351,52 @@ void bedSyntaxTest()
         catch (const std::invalid_argument &) { rejected = true; }
         check(rejected, "malformed bed setting silently dropped");
     }
+}
+
+// Tiny VXH fixtures in a private directory. The renderer owns all the
+// coefficients after loading, so the file can go away immediately.
+std::shared_ptr<const SandStainMap> stainMap(std::array<double,4> samples, v2s extent = {4,6})
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / ("vxr-stain-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(fs::create_directory(root), "cannot create stain fixture directory");
+    struct Fixture {
+        fs::path path;
+        ~Fixture() {
+            std::error_code ec;
+            fs::remove(path, ec);
+            fs::remove(path.parent_path(), ec);
+        }
+    } fixture{root / "test.vxh"};
+    std::ofstream file(fixture.path, std::ios::binary);
+    file << "VXH1 2 2\n";
+    const std::uint16_t one = 1;
+    for (auto &x : samples)
+    {
+        auto p = reinterpret_cast<char *>(&x);
+        if (!*reinterpret_cast<const unsigned char *>(&one)) std::reverse(p, p+sizeof(x));
+        file.write(p, sizeof(x));
+    }
+    file.close();
+    return std::make_shared<SandStainMap>(fixture.path.string(), v2s(-2,-3), extent);
+}
+
+void stainMapTest()
+{
+    const auto map = stainMap({0,.25,.75,1});
+    check(map->fractionAt({-2, 9,-3}, .42) == 0 && map->fractionAt({2,-9,3}, .42) == 1 &&
+          map->fractionAt({-1, 5,0}, .42) == .4375 && map->fractionAt({-1,-5,0}, .42) == .4375 &&
+          map->fractionAt({2.01,0,0}, .42) == .42, "stain position, interpolation or boundary");
+    for (double invalid : {-.01, 1.01, std::numeric_limits<double>::infinity()})
+    {
+        bool rejected = false;
+        try { stainMap({0,invalid,.25,1}); } catch (const std::invalid_argument &) { rejected = true; }
+        check(rejected, "invalid stain coverage");
+    }
+    bool rejected = false;
+    try { stainMap({0,1,0,1}, {0,1}); } catch (const std::invalid_argument &) { rejected = true; }
+    check(rejected, "zero stain map size");
 }
 
 void returnTest()
@@ -747,6 +810,26 @@ void connectedTest()
 
     sand.sandStain = &SandStain::limonite();
     base->setGgx(sand);
+    // Reuse identical chip flights through a clean, then fully stained
+    // support. Coating coverage must affect the physical walk itself.
+    for (double cover : {0.,1.})
+    {
+        base->sandStainMap = stainMap({cover,cover,cover,cover});
+        unsigned stained = 0;
+        for (unsigned i = 0; i < 128; ++i)
+        {
+            PathRng::beginSample(709, 47, i);
+            PathRng::Scope branch(PathRng::kWalk);
+            Color w(1);
+            stats = {};
+            Subsurface::RoughWalk walk{{a.get(), &crystal, Color(0)}, &pair, detect, &stats};
+            walk.follow({.00998, -.0001, .004}, d, w);
+            if (walk.pigmentMetres.value() > 0) ++stained;
+            PathRng::endSample();
+        }
+        check((stained > 0) == (cover > 0), "mapped fraction missing in the grain walk");
+    }
+    base->sandStainMap.reset();
     for (unsigned nm : {450u,550u,650u})
     {
         SpectralPath::Scope band(SpectralPath::at(nm));
@@ -1087,6 +1170,8 @@ public:
                  "sandSurfaceTransport = 1"},
                 {"sandStain = \"unknown\"", "sandOptics = \"quartzQS550\"", "sandGrainSize = 0.001",
                  "sandGrainRadius = 0.0005", "sandSurfaceTransport = 1"},
+                {"sandStainMap = \"field.vxh\""},
+                {"sandStainOrigin = 0 0", "sandStainSize = 1 1"},
                 {"sandOptics = \"quartzQS550\"", "sandGrainSize = 0.001", "sandGrainRadius = 0.0005",
                  "sandSurfaceTransport = 1", "sandScatterDistance = 0.001"}})
         {
@@ -1409,6 +1494,7 @@ int main(int argc, char **argv)
         flightTest(.002);
         flightTest(.004);
         bedSyntaxTest();
+        stainMapTest();
         for (auto mode : {MeshBackend::kRef, MeshBackend::kCsr, MeshBackend::kBvh})
             bedTest(mode);
         returnTest();
