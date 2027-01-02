@@ -1,4 +1,6 @@
 #include "TripletLens.h"
+#include "AnamorphicDesign.h"
+#include "AnamorphicFocus.h"
 #include "Ggx.h"
 #include "MathUtils.h"
 #include <algorithm>
@@ -13,17 +15,7 @@ namespace vxCore
 {
 namespace
 {
-// SCHOTT glass catalogue, wavelengths in micrometres. See data/lenses/README.md.
-enum Glass { Air, BK7, SK16, SF6 };
-constexpr scalar dLine = 587.5618;
-std::array<scalar,4> indices(scalar nm)
-{
-	const auto x = nm*nm*1e-6;
-	return {1,
-		std::sqrt(1 + 1.03961212*x/(x-.00600069867) + .231792344*x/(x-.0200179144) + 1.01046945*x/(x-103.560653)),
-		std::sqrt(1 + 1.34317774*x/(x-.00704687339) + .241144399*x/(x-.0229005) + .994317969*x/(x-92.7508526)),
-		std::sqrt(1 + 1.77931763*x/(x-.0133714182) + .338149866*x/(x-.0617533621) + 2.08734474*x/(x-174.01759))};
-}
+using namespace optics;
 
 // Imaginary refractive index k, SCHOTT optical glass catalog 2017-01-20b
 // via RefractiveIndex.INFO (CC0). Bracket the full 380–780 nm band.
@@ -65,6 +57,9 @@ void TripletLens::specialtySurfaces()
 	const bool split = opt.specialty == "splitDiopter";
 	if (!split && (opt.splitOffset != 0 || opt.splitPower != 1 || opt.splitRotation != 0))
 		throw std::invalid_argument("Split settings require a splitDiopter");
+	const scalar scale = opt.anamorphicScale;
+	if (!(std::isfinite(scale) && scale > 0) || (scale != 1 && opt.specialty != "anamorphic"))
+		throw std::invalid_argument("Expected positive anamorphic lens scale");
 	if (opt.specialty.empty())
 	{
 		if (opt.ghosts) throw std::invalid_argument("Ghosts require a specialty lens");
@@ -75,7 +70,9 @@ void TripletLens::specialtySurfaces()
 		throw std::invalid_argument("Specialty lenses use a built-in prescription and rear stop");
 	const auto glass = indices(dLine);
 	auto add = [&](scalar z, scalar radius, Glass medium, scalar clear, bool cylinder = false) {
-		m_surfaces.push_back({z, radius == 0 ? 0 : 1/radius, glass[medium], clear, medium, cylinder});
+		// Scale the glass itself. Keep path lengths in physical mm for absorption.
+		m_surfaces.push_back({z*scale, radius == 0 ? 0 : 1/(radius*scale),
+							  glass[medium], clear*scale, medium, cylinder});
 	};
 	if (opt.specialty == "probe")
 	{
@@ -103,16 +100,7 @@ void TripletLens::specialtySurfaces()
 		add(215.16589014051, -29.191320867029, Air, 3.3);
 		return;
 	}
-	// Taking lens shared by the two attachments. Original dispersive
-	// four-element design, optimized for a 24 mm gate and 3 mm rear stop.
-	add(0, 19.818177854349, SF6, 4);
-	add(3.25146421759, -105.450729019038, Air, 4);
-	add(3.93466515429, -14.587959606209, SF6, 5);
-	add(4.71752519358, 30.972630153791, Air, 5);
-	add(5.95003259092, -20.270860819659, SK16, 7);
-	add(10.45954582224, -10.495394603207, Air, 7);
-	add(11.10948716717, 32.943539893680, BK7, 8);
-	add(22.90323483335, 97.580678532439, Air, 8);
+	optics::takingLens(add);
 	if (split)
 	{
 		if (!(opt.splitPower > 0 && opt.splitPower <= 10 && std::abs(opt.splitOffset) < 13 &&
@@ -126,13 +114,7 @@ void TripletLens::specialtySurfaces()
 	}
 	else if (opt.specialty == "anamorphic")
 	{
-		// Cylindrical cemented doublets, axes parallel to sensor Y.
-		add(27.27797096428, 37.390039758792, SK16, 11, true);
-		add(30.75015977467, -84.231137010792, SF6, 11, true);
-		add(41.00413101372, 11803.456272875876, Air, 11, true);
-		add(49.79796110345, -97.506775157048, SF6, 16, true);
-		add(52.12573314233, -40.442599223924, SK16, 16, true);
-		add(52.92568303567, 36.921520560722, Air, 16, true);
+		optics::cylindricalGroups(add);
 	}
 	else throw std::invalid_argument("Unknown specialty lens");
 }
@@ -274,38 +256,7 @@ void TripletLens::refocus(scalar focusDistance)
 		  std::isfinite(-1/c) && std::isfinite(-focus/a)))
 		throw std::invalid_argument("Lens cannot focus at this distance");
 	if (anamorphic)
-	{
-		// Translate the last cemented pair to bring the horizontal
-		// meridian to the same conjugate. The Y solution remains valid
-		// because the translation does not change total air thickness.
-		const auto first = m_surfaces.size()-3;
-		auto residual = [&](scalar front) {
-			scalar h = 1, slope = 1/distance, index = 1, prev = 0;
-			for (size_t i = 0; i < m_surfaces.size(); ++i)
-			{
-				const auto &s = m_surfaces[i];
-				const auto vertex = i < first ? s.z : front + (s.z-m_surfaces[first].z);
-				h += slope*(vertex-prev)/index;
-				slope -= h*(s.index-index)*s.curvature;
-				index = s.index;
-				prev = vertex;
-			}
-			return h + slope*(focus-prev);
-		};
-		scalar lo = 43, hi = 54;
-		const bool sign = residual(lo) > 0;
-		if ((residual(hi)>0) == sign)
-			throw std::invalid_argument("Anamorphic focus outside front group travel");
-		for (unsigned i = 0; i < 52; ++i)
-		{
-			const scalar mid = .5*(lo+hi);
-			if ((residual(mid)>0) == sign) lo = mid;
-			else hi = mid;
-		}
-		const auto shift = .5*(lo+hi) - m_surfaces[first].z;
-		for (size_t i = first; i < m_surfaces.size(); ++i)
-			m_surfaces[i].z += shift;
-	}
+		optics::alignAnamorphic(m_surfaces, m_settings.anamorphicScale, focus, distance);
 	if (!m_settings.specialty.empty())
 	{
 		// Check physical separation after focus travel. The separation

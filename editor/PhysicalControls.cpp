@@ -15,6 +15,10 @@ using Fields=std::vector<Control>;
 using Indices=std::vector<std::size_t>;
 constexpr auto inf=std::numeric_limits<double>::infinity();
 
+bool supportsFocus(const std::string &lens) {
+    return lens.empty() || lens=="spherical" || lens=="triplet" || lens=="anamorphic";
+}
+
 std::string decimal(double x) {
     char text[64];
     auto result=std::to_chars(text,text+sizeof text,x);
@@ -45,8 +49,9 @@ Fields controls(const Node &n) {
     if (n.type=="vxCamera") {
         const auto lens=unquote(n.get("lensModel"));
         group="Focus";
-        if (lens.empty() || lens=="spherical" || lens=="triplet")
+        if (supportsFocus(lens))
             add("focusDistance","Distance · scene units","8");
+        if (lens=="anamorphic") add("anamorphicScale","Prescription scale","1");
         if (lens.empty()) {
             group="Lens";
             add("focalLength","Focal length","2.58");
@@ -148,7 +153,7 @@ PhysicalControls cameraControls(const Document &doc) {
     const auto lens=unquote(n.get("lensModel"));
     std::string detail=lens.empty()?(number(n,"thinLens")?"Thin lens":"Legacy camera"):lens;
     if (!n.get("lensFile").empty()) detail+="  ·  "+std::filesystem::path(unquote(n.get("lensFile"))).filename().string();
-    return {index,n.name,detail,controls(n),lens.empty() || lens=="triplet" || lens=="spherical"};
+    return {index,n.name,detail,controls(n),supportsFocus(lens)};
 }
 
 PhysicalControls materialControls(const Document &doc,const Indices &selection) {

@@ -1,4 +1,6 @@
 #include "FocusDistance.h"
+#include "FocusPick.h"
+#include "PhysicalControls.h"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -16,6 +18,58 @@ void reject(F fn) {
     try { fn(); }
     catch(const std::invalid_argument &) { return; }
     throw std::runtime_error("Invalid focus accepted");
+}
+
+void anamorphic() {
+    auto doc=Document::parse(R"(#vxR scene
+#format ascii 1.0
+node
+{
+name = "persp"
+type = "vxCamera"
+    lensModel = "anamorphic"
+    lensMmPerUnit = 1000
+    verticalAperture = 1.8
+    horizontalAperture = 1.566706778640896
+    focusDistance = 0.8
+}
+)");
+    if (!cameraControls(doc).pick) throw std::runtime_error("Missing anamorphic focus picker");
+    // Independent first-order field scales at the 800 mm nominal conjugate.
+    const auto base=focusImageScales(doc.nodes()[0],.8,{});
+    near(base.x,35.70225561930074);
+    near(base.y,48.74994289565642);
+    const auto nominal=Camera::from(doc.nodes()[0],{});
+    near(nominal.tanX,12/base.x);
+    near(nominal.tanY,12/base.y*9/16*1.405);
+    auto set=[&](const char *key,const char *value){ editPhysical(doc,0,key,value,{}); };
+    reject([&]{ set("focusDistance","0.15"); }); // Beyond cylindrical group travel.
+    for (auto value:{"0","-1","nan","0.3"}) // Positive 0.3 leaves too little room for the stop.
+        reject([&]{ set("anamorphicScale",value); });
+    set("focusDistance","3.2");
+    set("anamorphicScale","4");
+    const auto view=Camera::from(doc.nodes()[0],{});
+    near(view.tanX,nominal.tanX/4); // Gate remains 24 mm.
+    near(view.tanY,nominal.tanY/4);
+    reject([&]{ set("stopDiameterMM","33"); });
+    reject([&]{ set("focusDistance","0.6"); });
+    set("stopDiameterMM","16");
+    // Off-axis click in the preview. The saved focus is the axial depth
+    // and an undo must leave the scaled lens and physical aperture intact.
+    Item sphere{};
+    sphere.type="vxSphere";
+    const auto ray=view.forward+view.right()*(.5*view.tanX)+view.up*(.6*view.tanY);
+    sphere.model.set(3,view.eye()+ray*6);
+    const auto hit=focusHit(view,.75,.8,sphere);
+    const auto before=doc.serialize();
+    if (!hit || !focusSurface(doc,*hit,{})) throw std::runtime_error("Anamorphic pick failed");
+    near(number(doc.nodes()[0],"focusDistance"),6-1/ray.length());
+    if (!doc.undo() || doc.serialize()!=before) throw std::runtime_error("Unexpected focus edits");
+    for (auto key:{"lensFile","pupilSampling","stopZMM","splitPower"}) {
+        auto invalid=doc.nodes()[0];
+        invalid.fields.push_back({key,"1"});
+        reject([&]{ validateFocusDistance(invalid,4); });
+    }
 }
 }
 
@@ -53,9 +107,13 @@ int main(int argc,char **argv) {
     near(focusDistance(camera,point),4);
     reject([&] { validateFocusDistance(camera,.1); });
     Node fileCamera{"file","vxCamera",{{"lensModel","\"spherical\""},{"lensFile","\"triplet.lens\""}}};
-    const double scale=focusImageScale(camera,4,dir);
-    near(scale,focusImageScale(fileCamera,4,root/"data/lenses"));
-    if (!(scale>44.56)) throw std::runtime_error("Expected finite-conjugate image scale");
+    const auto scale=focusImageScales(camera,4,dir);
+    near(scale.x,scale.y);
+    near(scale.y,focusImageScales(fileCamera,4,root/"data/lenses").y);
+    if (!(scale.y>44.56)) throw std::runtime_error("Expected finite-conjugate image scale");
+    fileCamera.fields.push_back({"anamorphicScale","2"});
+    reject([&] { validateFocusDistance(fileCamera,4,root/"data/lenses"); });
+    anamorphic();
 
     Matrix pose;
     pose.set(0,{1.1,.1,.1});
@@ -80,5 +138,5 @@ int main(int argc,char **argv) {
     camera.fields.back().value="\"unknown\"";
     reject([&] { focusDistance(camera,point); });
 
-    std::cout<<"Sun Court, legacy radial, thin, physical focus and invalid targets passed\n";
+    std::cout<<"Sun Court, legacy radial, thin, physical and anamorphic focus and invalid targets passed\n";
 }

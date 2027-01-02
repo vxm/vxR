@@ -89,10 +89,18 @@ Camera Camera::from(const Node &node, const fs::path &dir) {
     camera.pivot=pose.axis(3)+camera.forward*camera.distance;
     const auto h=std::tan(number(node,"verticalAperture",1.8)*.5);
     const auto v=std::tan(number(node,"horizontalAperture",1.2332671535)*.5);
-    const double x=node.get("lensModel").empty() ? h/number(node,"focalLength",2.58) :
-        number(node,"sensorWidthMM",46.22)/(2*focusImageScale(node,camera.distance,dir));
+    const auto lens=unquote(node.get("lensModel"));
+    double x,y;
+    if (lens.empty()) x=y=h/number(node,"focalLength",2.58);
+    else {
+        const auto scales=focusImageScales(node,camera.distance,dir);
+        const auto width=number(node,"sensorWidthMM",lens=="anamorphic"?24:46.22);
+        x=width/(2*scales.x);
+        y=width/(2*scales.y);
+    }
     camera.tanX=std::isfinite(x) && x>0 ? x : .6;
-    camera.tanY=h>0 && v>0 ? camera.tanX*v/h : camera.tanX*9/16;
+    if (!(std::isfinite(y) && y>0)) y=camera.tanX;
+    camera.tanY=h>0 && v>0 ? y*v/h : y*9/16;
     return camera;
 }
 

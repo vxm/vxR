@@ -28,6 +28,7 @@ public:
 		scalar splitOffset = 0; // signed mm from axis
 		scalar splitRotation = 0; // degrees about the axis
 		bool ghosts = false;
+		scalar anamorphicScale = 1; // geometric scale of glass and travel, stop and gate stay explicit
 	};
 	struct StopSample
 	{

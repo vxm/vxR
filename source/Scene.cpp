@@ -458,6 +458,8 @@ void Scene::buildCameras()
 			if (name != "splitDiopter" && splitControls)
 				throw std::invalid_argument("Split controls require lensModel \"splitDiopter\"");
 			TripletLens::Settings lens;
+			if (name != "anamorphic" && node->attribute("anamorphicScale"))
+				throw std::invalid_argument("anamorphicScale requires the anamorphic lens");
 			if (name == "spherical")
 			{
 				const auto *file = node->attribute("lensFile");
@@ -475,6 +477,7 @@ void Scene::buildCameras()
 				throw std::invalid_argument(std::string("Expected a number for ") + key);
 			};
 			lens.ghosts = flag("lensGhosts", false);
+			lens.anamorphicScale = read("anamorphicScale", 1);
 			if (specialty)
 			{
 				if (node->attribute("pupilSampling") || read("stopZMM", 0) != 0)
@@ -512,7 +515,7 @@ void Scene::buildCameras()
 			m_camera->setTriplet(lens);
 		}
 		else if (node->attribute("lensFile") || node->attribute("stopZMM") || node->attribute("pupilSampling") ||
-				 node->attribute("lensGhosts") || splitControls)
+				 node->attribute("lensGhosts") || node->attribute("anamorphicScale") || splitControls)
 			throw std::invalid_argument("Missing lensModel for physical camera settings");
 		m_camera->setSpectralTransport(flag("spectralTransport", specialty));
 		node->bind(m_camera);

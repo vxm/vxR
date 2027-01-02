@@ -303,6 +303,43 @@ template<class Op> void mustReject(Op invalid)
     throw std::runtime_error("Invalid lens input accepted");
 }
 
+void scaledAnamorphic()
+{
+    TripletLens::Settings s;
+    s.specialty = "anamorphic";
+    s.mmPerUnit = 1000;
+    s.sensorWidth = 29;
+    s.stopDiameter = 3.5;
+    s.rotation = 12;
+    s.bladeCurvature = .8;
+    s.exposure = 360;
+    auto large = s;
+    large.anamorphicScale = 5;
+    large.sensorWidth *= 5;
+    large.stopDiameter *= 5;
+    TripletLens a(s,1.4), b(large,7);
+    for (const double focus : {7.1411783512948025,15.315566921245248,7.1411783512948025})
+    {
+        a.refocus(focus/5);
+        b.refocus(focus);
+        check(std::abs(5*a.frontVertex()-b.frontVertex()) < 1e-9 &&
+              std::abs(5*a.sensorDistance()-b.sensorDistance()) < 1e-9, "Scaled focus travel");
+        for (double nm : {450.,587.5618,650.})
+        {
+            // Equal conjugates in focal lengths preserve direction and solid
+            // angle. Five times the glass thickness increases absorption.
+            auto r = a.trace(5,3,.43,.26,nm), q = b.trace(25,15,.43,.26,nm);
+            check(q.weight>0 && q.weight<r.weight && (r.direction-q.direction).length()<1e-10 &&
+                  (r.origin*5-q.origin).length()<1e-9, "Scaled glass geometry or absorption");
+        }
+        const double z = focus*1000;
+        const auto corner = spot(b,.5*145,.5*145*1.4*9/16,z);
+        check(corner.throughput>.20 && spot(b,0,0,z).throughput>.90, "Dark Court gate");
+    }
+    mustReject([&]{ large.anamorphicScale = 0; TripletLens bad(large,7); });
+    mustReject([&]{ s.anamorphicScale = 2; s.specialty = "probe"; TripletLens bad(s,.25); });
+}
+
 void garden(const fs::path &out)
 {
     Setup scene("scenes/garden_glass/quartz-triplet.vx");
@@ -417,6 +454,7 @@ int main(int argc, char **argv)
         check(argc == 1 || (argc == 3 && std::string(argv[1]) == "--write-scenes"),
               "Usage: vxr_specialty_test [--write-scenes output_directory]");
         const fs::path out = argc == 3 ? argv[2] : "";
+        scaledAnamorphic();
         garden(out);
         court(out);
         return 0;
