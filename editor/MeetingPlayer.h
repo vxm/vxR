@@ -6,6 +6,8 @@
 @property(nonatomic,copy) void (^status)(NSString *state, NSString *message, double seconds, NSArray<NSString *> *speakers);
 @property(nonatomic,readonly) NSString *state;
 - (void)play:(InteractionComparison *)comparison log:(NSString *)comparisonLog;
+- (void)play:(InteractionComparison *)comparison log:(NSString *)comparisonLog
+    listener:(NSInteger)seat bypassDivider:(BOOL)bypass fromTurn:(NSUInteger)index;
 - (void)togglePause;
 - (void)stop;
 @end

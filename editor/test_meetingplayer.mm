@@ -71,10 +71,13 @@ int main(int argc,char **argv) {
             [player stop];
             CHECK([player.state isEqual:@"stopped"]);
             [player play:run log:file];
-            auto deadline=[NSDate dateWithTimeIntervalSinceNow:45];
-            while ([player.state isEqual:@"preparing"] && deadline.timeIntervalSinceNow>0)
-                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
-            if ([player.state isEqual:@"error"]) throw std::runtime_error(str(last));
+            auto ready=^{
+                auto deadline=[NSDate dateWithTimeIntervalSinceNow:45];
+                while ([player.state isEqual:@"preparing"] && deadline.timeIntervalSinceNow>0)
+                    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+                if ([player.state isEqual:@"error"]) throw std::runtime_error(str(last));
+            };
+            ready();
             CHECK([player.state isEqual:@"playing"] && player.cursor.playing);
             CHECK([speakers isEqual:@[@"Mara"]]);
             auto turn=[run turnAt:7 branch:@"both"];
@@ -116,7 +119,29 @@ int main(int argc,char **argv) {
                 CHECK([row[@"event"] isEqual:events[i]]);
                 if (i==3 || i==4) CHECK([row[@"frame"] longLongValue]==std::llround(at*voice::sampleRate));
             }
-            std::cout<<"Cancellation, pause during overlap, resume, cache, completion and logs passed\n";
+            // Switch paths without changing the simulation, hearing seat
+            // or start point. The caption must not leak the spoken words.
+            const double cue=SimulationClock::seconds([[run turnAt:6 branch:@"both"][@"start"] longLongValue])-.15;
+            for (BOOL bypass:{NO,YES}) {
+                [player play:run log:file listener:0 bypassDivider:bypass fromTurn:6];
+                ready();
+                CHECK(std::abs(seconds-cue)<1e-9 && player.cursor.playing);
+                position(@"start");
+                CHECK([speakers isEqual:@[@"Bea"]]); // Nico's words still in flight
+                CHECK([last containsString:@"Mara"] && ![last containsString:@"drilling"]);
+                CHECK([last containsString:@"bypassed"]==bypass);
+                player.cursor.currentTime+=.010;
+                [player position];
+                CHECK(speakers.count==2);
+                [player stop];
+            }
+            [player play:run log:file listener:3 bypassDivider:NO fromTurn:0];
+            ready();
+            CHECK([last containsString:@"Nico"] && ![speakers count]);
+            position(@"start");
+            CHECK([speakers containsObject:@"Nico"]); // self voice has zero lag
+            [player stop];
+            std::cout<<"Playback, path switching, arrival timing, listener privacy and logs passed\n";
             if (player.synthesize) std::cout<<str(audio)<<'\n';
             else [NSFileManager.defaultManager removeItemAtPath:player.folder error:nil];
         } catch (const std::exception &e) {

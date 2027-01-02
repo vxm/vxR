@@ -50,25 +50,50 @@ struct Room {
     }
 };
 
-// Floor vibration with irregular short caster rattles. The envelope and
-// modest stereo sweep are illustrative, not a measured trolley trajectory.
+// A damped mechanical mode, driven by the floor texture and wheel impacts.
+struct Mode {
+    double a,b,drive,prev=0,older=0;
+    Mode(double hz,double decay) {
+        constexpr double tau=6.2831853071795864769;
+        double r=std::exp(-1./(24000.*decay)),phase=tau*hz/24000.;
+        a=2*r*std::cos(phase);
+        b=-r*r;
+        drive=std::sin(phase);
+    }
+    double next(double impulse) {
+        double y=a*prev+b*older+drive*impulse;
+        older=prev;
+        return prev=y;
+    }
+};
+
+// Two sets of casters cross irregular floor joints. Low chassis rumble
+// persists between impacts. The metal tray rings briefly after each one.
 struct Trolley {
     Noise noise{0xa1c3f65b};
-    int until=0;
-    double low=0,dc=0,mid=0,tick=0;
+    Mode chassis{93.,.012},floor{168.,.009},tray{571.,.013},frame{1423.,.006};
+    int until=850;
+    bool rear=false;
+    double low=0,dc=0,tick=0,grit=0;
     Pair next(int i,int frames) {
+        double hit=0;
         if (--until<=0) {
-            until=1300+int(780*noise.next());
-            tick=.45+.28*noise.next();
+            hit=(rear?.72:1.)*(1.+.28*noise.next());
+            until=(rear?5680:2540)+int(450*noise.next());
+            rear=!rear;
+            tick=hit;
         }
-        tick*=.996;
+        tick*=.993;
         double x=noise.next();
-        low+=.069*(x-low);
-        dc+=.018*(low-dc);
-        mid+=.42*(x-mid);
-        double roll=(low-dc)+(.13+tick)*(mid-low);
+        low+=.043*(x-low);
+        dc+=.014*(low-dc);
+        grit+=.24*(x-grit);
+        double bumps=.013*x+hit*.19;
+        double rattle=.003*x+.023*tick*noise.next()+hit*.07;
+        double roll=.73*(low-dc)+(.14+tick*.28)*(grit-low)+chassis.next(bumps)+.6*floor.next(bumps)
+                    +.60*tray.next(rattle)+.32*frame.next(rattle);
         double position=2.*i/(frames-1)-1.;
-        double y=fade(i,frames,600)*(1.-.28*position*position)*roll;
+        double y=fade(i,frames,2900)*roll/(1.+.78*position*position);
         return {y*(1.-.32*position),y*(1.+.32*position)};
     }
 };

@@ -52,6 +52,8 @@ struct Plan {
 // Nil displays the inspected snapshot. An empty array is a live quiet gap.
 @property(nonatomic,copy) NSArray<NSString *> *voices;
 @property(nonatomic) BOOL audioPaused;
+@property(nonatomic,copy) NSString *audioListener;
+@property(nonatomic) BOOL bypassDivider;
 @end
 
 @implementation InteractionMap
@@ -79,11 +81,14 @@ struct Plan {
     [ink(grey,.13) setStroke]; [disk(centre,.78*plan.scale) stroke];
     if (stage.dividerCm) {
         double w=stageScreenHalfWidth*plan.scale,h=stageScreenHalfDepth*plan.scale;
-        [ink(0x79a8b0) setFill];
+        [ink(0x79a8b0,_voices && _bypassDivider ? 0.25 : 1.) setFill];
         NSRectFill(NSMakeRect(centre.x-w,centre.y-h,2*w,2*h));
     }
     if (_voices) {
         caption(_audioPaused?@"PAUSED":@"PLAYING",{49,NSMaxY(rect)-19},11,_audioPaused?orange:teal,true);
+        if (_audioListener)
+            caption([NSString stringWithFormat:@"HEARING AS %@",_audioListener.uppercaseString],
+                    {NSMaxX(rect)-81,NSMaxY(rect)-19},11,teal,true);
     } else {
         auto eye=plan.at(stage.seats[_moment.listener]);
         for (const auto &ray:sight.equator) {
@@ -103,12 +108,16 @@ struct Plan {
         auto p=plan.at(seat);
         auto name=_moment.trace.names[i];
         bool speaking=_voices?[_voices containsObject:name]:(i==stage.speaker && !stage.silent) || i==stage.concurrent;
-        bool listening=!_voices && i==int(_moment.listener);
+        bool listening=_voices?[name isEqual:_audioListener]:i==int(_moment.listener);
         NSDictionary *input=_moment.event[@"listeners"][name];
         bool heard=[input[@"heard"] boolValue], seen=[input[@"seen"] boolValue];
         if (speaking || listening) {
             auto ring=disk(p,26);
             [ink(speaking?seat.color:teal) setStroke]; ring.lineWidth=2; [ring stroke];
+            if (speaking && listening) {
+                auto outer=disk(p,30);
+                [ink(teal) setStroke]; outer.lineWidth=2; [outer stroke];
+            }
         }
         [ink(seat.color) setFill]; [disk(p,20) fill];
         caption([name substringToIndex:1],p,17,0x0c1924,true);
@@ -136,7 +145,9 @@ struct Plan {
     InteractionMoment *_moment;
     InteractionMap *_map;
     MeetingPlayer *_player;
-    NSButton *_playMeeting,*_pauseMeeting,*_stopMeeting;
+    NSButton *_playMeeting,*_pauseMeeting,*_stopMeeting,*_fromTurn;
+    NSPopUpButton *_hearAs;
+    NSSegmentedControl *_audioRoute;
     NSTextField *_voiceTime,*_voiceNames,*_voiceText;
     NSString *_voiceState;
     NSPopUpButton *_logs,*_listener,*_noise,*_strategy;
@@ -202,23 +213,40 @@ struct Plan {
     _copyLog=button(@"Copy Log Path",@selector(copyLog:),right+263,12,144,top|side);
     _copyLog.enabled=NO;
     _timeline=segments(@[@"1  Mara",@"2  Ivo",@"3  Bea",@"4  Nico",@"5  Mara",@"6  Ivo",@"7  Bea",@"8  Nico"],@selector(refresh:));
-    add(_timeline,18,56,w-36,32,top|NSViewWidthSizable);
-    _playMeeting=button(@"Play Meeting",@selector(playMeeting:),18,93,134,top);
+    add(_timeline,18,48,w-36,32,top|NSViewWidthSizable);
+    _playMeeting=button(@"Play Meeting",@selector(playMeeting:),18,82,134,top);
     _playMeeting.bezelColor=ink(0x157467);
     _playMeeting.toolTip=@"Hear all four voices on the simulation clock. Short lines follow the combined trial’s actions. Original shows the archived wording.";
-    _pauseMeeting=button(@"Pause",@selector(pauseMeeting:),156,93,92,top);
+    _pauseMeeting=button(@"Pause",@selector(pauseMeeting:),156,82,92,top);
     _pauseMeeting.toolTip=@"Pause or resume the entire mix, including overlapping speakers.";
-    _stopMeeting=button(@"Stop",@selector(stopMeeting:),252,93,72,top);
+    _stopMeeting=button(@"Stop",@selector(stopMeeting:),252,82,72,top);
     _stopMeeting.toolTip=@"Stop playback and restore the selected turn’s sight lines.";
     _playMeeting.enabled=_pauseMeeting.enabled=_stopMeeting.enabled=NO;
-    _voiceTime=label(@"00.000 s",338,98,77,13,teal,top);
+    _voiceTime=label(@"00.000 s",338,87,77,13,teal,top);
     _voiceTime.toolTip=@"Position in the complete meeting. The selected turn below keeps its own snapshot time.";
-    _voiceNames=label(@"Local voices",420,98,154,13,white,top);
-    _voiceText=label(@"",576,98,w-598,12,grey,top|NSViewWidthSizable);
-    _heading=label(@"",22,141,354,17,white,top);
+    label(@"Hear as",432,87,56,13,white,top);
+    _hearAs=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [_hearAs addItemWithTitle:@"Source stereo"];
+    _hearAs.enabled=NO;
+    _hearAs.target=self; _hearAs.action=@selector(audioPerspectiveChanged:);
+    _hearAs.accessibilityLabel=@"Hear meeting as";
+    _hearAs.toolTip=@"Stay at one seat for all eight turns, including your own voice. Source stereo plays the voices before propagation.";
+    add(_hearAs,490,83,152,30,top);
+    _audioRoute=segments(@[@"A  ·  Divider",@"B  ·  Bypass divider"],@selector(audioPerspectiveChanged:));
+    _audioRoute.enabled=NO;
+    _audioRoute.accessibilityLabel=@"Audio divider comparison";
+    _audioRoute.toolTip=@"Choose a seat and enable the divider below. A uses the current divider. B removes its acoustic effect only. Both keep the same words, timing and decisions.";
+    add(_audioRoute,right,82,w-right-20,32,top|NSViewWidthSizable);
+    _voiceNames=label(@"Local voices",22,115,154,13,white,top);
+    _voiceText=label(@"",184,115,w-363,12,grey,top|NSViewWidthSizable);
+    _fromTurn=[NSButton checkboxWithTitle:@"From selected turn" target:nil action:NULL];
+    _fromTurn.toolTip=@"Begin the next playback 150 ms before the selected turn. The saved WAV always contains the full meeting.";
+    add(_fromTurn,w-168,114,150,24,top|side);
+    _heading=label(@"",22,144,354,17,white,top);
     _listener=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     _listener.target=self; _listener.action=@selector(listen:);
-    add(_listener,435,136,192,30,top|side);
+    _listener.toolTip=@"Inspect this seat on the selected turn. Hear as controls audio for the entire meeting.";
+    add(_listener,435,140,192,30,top|side);
     _map=[InteractionMap new];
     add(_map,20,174,605,287,NSViewWidthSizable|NSViewHeightSizable);
     _map.toolTip=@"Click a listener. Both means speech was audible and at least half the head was visible.";
@@ -319,6 +347,8 @@ struct Plan {
         auto item=[replay.menu addItemWithTitle:name action:action keyEquivalent:@""];
         item.target=self;
     };
+    command(@"Mara · Divider A/B",@selector(replayDivider:));
+    [replay.menu addItem:NSMenuItem.separatorItem];
     command(@"Remember this meeting",@selector(rememberMeeting:));
     command(@"Try next speech seed",@selector(nextSeed:));
     command(@"Open memory…",@selector(openMemory:));
@@ -330,7 +360,7 @@ struct Plan {
     _inspector=segments(@[@"Compare",@"Evidence",@"Original",@"Log",@"Timing",@"Agents",@"Intent"],@selector(inspect:));
     _inspector.font=font(11);
     _inspector.segmentDistribution=NSSegmentDistributionFillProportionally;
-    add(_inspector,right,136,w-right-21,30,side|top);
+    add(_inspector,right,140,w-right-21,30,side|top);
     auto scroll=[NSScrollView new];
     scroll.hasVerticalScroller=YES;
     scroll.autohidesScrollers=YES;
@@ -349,6 +379,19 @@ struct Plan {
     scroll.documentView=_detail;
     [self populateLogs];
     return self;
+}
+- (void)updateAudioRoute {
+    int cm=_comparison?_comparison.settings.dividerCm:0;
+    _audioRoute.enabled=_hearAs.indexOfSelectedItem>0 && cm>0;
+    if (!_audioRoute.enabled) _audioRoute.selectedSegment=0;
+    [_audioRoute setLabel:cm?[NSString stringWithFormat:@"A  ·  Divider %d cm",cm]:@"A  ·  Divider off" forSegment:0];
+}
+- (void)audioPerspectiveChanged:(id)sender {
+    // Audition a different acoustic path without changing the experiment
+    // or the listener attached to the inspected turn.
+    [_player stop];
+    [self updateAudioRoute];
+    [self audioState:@"idle" message:@"" seconds:0 speakers:@[]];
 }
 - (void)audioState:(NSString *)state message:(NSString *)message seconds:(double)seconds
           speakers:(NSArray<NSString *> *)speakers {
@@ -377,13 +420,18 @@ struct Plan {
     if (_map.audioPaused!=paused || changed) {
         _map.voices=voices;
         _map.audioPaused=paused;
-        _map.toolTip=live?@"Rings follow active voices. The inspector and raytrace controls still refer to the selected turn.":
+        _map.audioListener=live && _hearAs.indexOfSelectedItem>0?_hearAs.titleOfSelectedItem:nil;
+        _map.bypassDivider=live && _audioRoute.selectedSegment==1;
+        _map.toolTip=live?@"The teal listening ring stays at the chosen seat. A dim divider means its sound effect is bypassed. Click a seat to inspect a turn separately.":
             @"Click a listener. Both means speech was audible and at least half the head was visible.";
         _map.needsDisplay=YES;
     }
 }
 - (void)playMeeting:(id)sender {
-    if (_moment && _playMeeting.enabled) [_player play:_comparison log:_logPath];
+    if (_moment && _playMeeting.enabled)
+        [_player play:_comparison log:_logPath listener:_hearAs.indexOfSelectedItem-1
+              bypassDivider:_audioRoute.selectedSegment==1
+              fromTurn:_fromTurn.state==NSControlStateValueOn?_moment.index:0];
 }
 - (void)pauseMeeting:(id)sender { [_player togglePause]; }
 - (void)stopMeeting:(id)sender { [_player stop]; }
@@ -412,6 +460,9 @@ struct Plan {
         return;
     }
     _trace=next;
+    // Hear as includes the speaker, unlike the turn inspector.
+    if (_hearAs.numberOfItems==1) [_hearAs addItemsWithTitles:next.names];
+    _hearAs.enabled=YES;
     _series=nil;
     auto i=[_logs indexOfItemWithRepresentedObject:path];
     if (i<0) {
@@ -450,7 +501,8 @@ struct Plan {
         return _moment && _comparison.settings.policy==ConversationMode::repair;
     if (item.action==@selector(copyMemory:) || item.action==@selector(startMemory:))
         return _series.meetings.count>0;
-    if (item.action==@selector(openMemory:) || item.action==@selector(replayMiss:)) return _trace!=nil;
+    if (item.action==@selector(openMemory:) || item.action==@selector(replayMiss:) ||
+        item.action==@selector(replayDivider:)) return _trace!=nil;
     return YES;
 }
 - (void)showMemory:(NSString *)message {
@@ -535,22 +587,29 @@ struct Plan {
     [_requestLength selectItemWithTag:defaults.requestMs];
     [_relayLength selectItemWithTag:defaults.relayMs];
 }
-- (void)replayMiss:(NSMenuItem *)sender {
-    for (const auto &miss:misses) if (miss.speech.seed==sender.tag) {
-        [_strategy selectItemAtIndex:static_cast<NSInteger>(ConversationMode::repair)];
+- (void)replayMiss:(NSMenuItem *)sender { [self replaySeed:sender.tag dividerTest:NO]; }
+- (void)replayDivider:(id)sender { [self replaySeed:99500042 dividerTest:YES]; }
+- (void)replaySeed:(NSInteger)seed dividerTest:(BOOL)hearing {
+    for (const auto &miss:misses) if (miss.speech.seed==seed) {
+        [_player stop];
+        _fromTurn.state=hearing?NSControlStateValueOn:NSControlStateValueOff;
+        _audioRoute.selectedSegment=0;
+        if (hearing) [_hearAs selectItemWithTitle:@"Mara"];
+        [_strategy selectItemAtIndex:static_cast<NSInteger>(hearing?ConversationMode::anticipate:ConversationMode::repair)];
         [_ivoIntent selectItemAtIndex:0]; [_nicoIntent selectItemAtIndex:0];
         [_noise selectItemAtIndex:0];
-        _policy.selectedSegment=0;
+        _policy.selectedSegment=hearing?1:0;
         _trolley.state=_divider.state=NSControlStateValueOn;
-        _height.intValue=142;
+        _height.intValue=hearing?178:142;
         [self setTiming:miss.timing];
         [_requestLength selectItemWithTag:miss.speech.requestMs];
         [_relayLength selectItemWithTag:miss.speech.relayMs];
         _speechSeed=miss.speech.seed;
         _timeline.selectedSegment=miss.request?4:6;
         _preferred=miss.request?2:0; // Bea hearing the question or Mara hearing the reply.
-        _inspector.selectedSegment=6;
+        _inspector.selectedSegment=hearing?0:6;
         [self refresh:nil];
+        [self updateAudioRoute];
         return;
     }
 }
@@ -588,6 +647,7 @@ struct Plan {
             auto next=[[InteractionComparison alloc] initWithTrace:_trace settings:settings];
             _logPath=[next saveLogIn:ns((root()/"images/editor/interactions/logs").string())];
             _comparison=next;
+            [self updateAudioRoute];
             _copyLog.toolTip=_logPath;
         }
         _moment=[[InteractionMoment alloc] initWithComparison:_comparison
