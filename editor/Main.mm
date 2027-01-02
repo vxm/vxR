@@ -236,6 +236,8 @@ NSString *symbol(const std::string &type) {
     [file addItem:[NSMenuItem separatorItem]];
     [file addItemWithTitle:@"Open Copper Court" action:@selector(openCourt:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Open Sun Court" action:@selector(openSunCourt:) keyEquivalent:@""].target=self;
+    [file addItemWithTitle:@"Open Sun Court — Formwork" action:@selector(openFormwork:) keyEquivalent:@""].target=self;
+    [file addItemWithTitle:@"Open Sun Court — Gold in Sand" action:@selector(openRelics:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@"b"].target=self;
     [file addItemWithTitle:@"Render Wrangler…" action:@selector(showWrangler:) keyEquivalent:@"j"].target=self;
     [file addItemWithTitle:@"Sweep Contact Sheet…" action:@selector(lastSweep:) keyEquivalent:@"J"].target=self;
@@ -780,17 +782,18 @@ NSString *symbol(const std::string &type) {
         if (applyRoughness(_doc,nodes,material.roughness,true)) [self sync:NO];
     } catch (const std::exception &e) { alert(ns(e.what())); }
 }
-- (BOOL)inspector:(PhysicalInspector *)view edit:(NSString *)field value:(NSString *)value {
+- (BOOL)inspector:(PhysicalInspector *)view node:(NSUInteger)node edit:(NSString *)field value:(NSString *)value {
     if (_building || _properties.documentView!=view) return YES;
     try {
         auto key=str(field);
-        if (!editPhysical(_doc,view.node,key,str(value),_path.parent_path())) return YES;
+        if (!editPhysical(_doc,node,key,str(value),_path.parent_path())) return YES;
         [_viewport load:_doc directory:_path.parent_path() reset:NO];
         [self syncSolo];
         [self refreshSceneTools];
         [self status];
         // Rebuild dependent controls after AppKit has finished the edit.
-        if (key=="conductor" || key=="stopZMM" || key=="copperPatina" || key=="thinLens") {
+        if (key=="conductor" || key=="stopZMM" || key=="copperPatina" || key=="thinLens" ||
+            (key=="color" && _doc.nodes()[node].type=="vxInstance")) {
             dispatch_async(dispatch_get_main_queue(),^{
                 if (self->_properties.documentView!=view || self->_closed) return;
                 NSPoint scroll=view.visibleRect.origin;
@@ -1318,6 +1321,14 @@ NSString *symbol(const std::string &type) {
 - (void)openSunCourt:(id)sender {
     if (![self mayClose]) return;
     [self openPath:ns((root()/"scenes/brutalist/court.vx").string())];
+}
+- (void)openFormwork:(id)sender {
+    if (![self mayClose]) return;
+    [self openPath:ns((root()/"scenes/brutalist/formwork.vx").string())];
+}
+- (void)openRelics:(id)sender {
+    if (![self mayClose]) return;
+    [self openPath:ns((root()/"scenes/brutalist/relics.vx").string())];
 }
 - (NSString *)selectedPrototype {
     if (_group || ![self hasSelection]) return nil;

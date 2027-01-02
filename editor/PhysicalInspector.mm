@@ -1,14 +1,36 @@
 #import "PhysicalInspector.h"
 #import "StudioIO.h"
 #include <charconv>
+#include <sstream>
 
 using namespace studio;
+
+namespace {
+// Scene pigments use linear RGB code values divided by 256, just as Node::getColor does.
+void swatch(NSView *view,NSString *value) {
+    if (!view) return;
+    std::istringstream raw(str(value));
+    raw.imbue(std::locale::classic());
+    CGFloat rgba[]={0,0,0,1};
+    for (int i=0;i<3;++i) {
+        if (!(raw>>rgba[i]) || !std::isfinite(rgba[i])) return;
+        rgba[i]/=256.;
+    }
+    auto space=CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
+    auto color=CGColorCreate(space,rgba);
+    view.layer.backgroundColor=color;
+    CGColorRelease(color);
+    CGColorSpaceRelease(space);
+}
+}
 
 @implementation PhysicalInspector {
     __weak id<PhysicalInspectorDelegate> _editor;
     NSMutableDictionary<NSString *,NSString *> *_current;
     NSMutableDictionary<NSString *,NSTextField *> *_numbers;
     NSMutableDictionary<NSString *,NSSlider *> *_sliders;
+    NSMutableDictionary<NSString *,NSNumber *> *_targets;
+    NSMutableDictionary<NSString *,NSView *> *_colors;
 }
 - (BOOL)isFlipped { return YES; }
 - (NSTextField *)caption:(NSString *)s rect:(NSRect)rect size:(CGFloat)size bold:(BOOL)bold {
@@ -23,8 +45,9 @@ using namespace studio;
 - (instancetype)initWithWidth:(CGFloat)width controls:(const PhysicalControls &)model
                        editor:(id<PhysicalInspectorDelegate>)editor {
     if (!(self=[super initWithFrame:NSMakeRect(0,0,width,1)])) return nil;
-    _node=model.index;
     _editor=editor;
+    _targets=[NSMutableDictionary dictionary];
+    _colors=[NSMutableDictionary dictionary];
     _numbers=[NSMutableDictionary dictionary];
     _sliders=[NSMutableDictionary dictionary];
     _current=[NSMutableDictionary dictionary];
@@ -51,11 +74,22 @@ using namespace studio;
         }
         auto key=ns(field.key),value=ns(field.value);
         _current[key]=value;
+        _targets[key]=@(field.target.value_or(model.index));
         const bool focus=field.key=="focusDistance";
         const bool slider=field.choices.empty() && std::isfinite(field.low) && std::isfinite(field.high)
-                          && field.key!="apertureBlades";
-        const CGFloat box=field.choices.empty()?103:119;
-        [self caption:ns(field.label) rect:NSMakeRect(x,y+3,focus?w:w-box-5,19) size:12 bold:NO].toolTip=key;
+                          && (!field.integer || field.high<=8);
+        const CGFloat box=field.rgb?125:field.choices.empty()?103:119;
+        const CGFloat inset=field.rgb?25:0;
+        if (field.rgb) {
+            auto chip=[[NSView alloc] initWithFrame:NSMakeRect(x,y+2,19,19)];
+            chip.wantsLayer=YES;
+            chip.layer.cornerRadius=4;
+            chip.toolTip=@"Scene pigment in linear RGB, before shading";
+            [self addSubview:chip];
+            _colors[key]=chip;
+            swatch(chip,value);
+        }
+        [self caption:ns(field.label) rect:NSMakeRect(x+inset,y+3,focus?w:w-box-5-inset,19) size:12 bold:NO].toolTip=key;
         if (focus) y+=21;
         if (!field.choices.empty()) {
             auto p=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(x+w-box-3,y-2,box+6,26) pullsDown:NO];
@@ -85,6 +119,10 @@ using namespace studio;
                 auto s=[NSSlider sliderWithValue:value.doubleValue minValue:field.low maxValue:field.high
                                        target:self action:@selector(slide:)];
                 s.identifier=key;
+                if (field.integer) {
+                    s.numberOfTickMarks=NSInteger(field.high-field.low)+1;
+                    s.allowsTickMarkValuesOnly=YES;
+                }
                 s.frame=NSMakeRect(x,y+25,w,16);
                 s.controlSize=NSControlSizeSmall;
                 s.continuous=NO; // one edit and one undo step per drag
@@ -106,24 +144,25 @@ using namespace studio;
 - (BOOL)submit:(NSString *)key raw:(NSString *)raw {
     auto value=[raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([_current[key] isEqual:value]) return YES;
-    if (![_editor inspector:self edit:key value:value]) return NO;
+    if (![_editor inspector:self node:_targets[key].unsignedIntegerValue edit:key value:value]) return NO;
     _current[key]=value;
     _sliders[key].doubleValue=value.doubleValue;
     _numbers[key].toolTip=value;
+    swatch(_colors[key],value);
     return YES;
 }
 - (BOOL)control:(NSControl *)control textShouldEndEditing:(NSText *)editor {
     return [self submit:control.identifier raw:editor.string];
 }
 - (void)choose:(NSPopUpButton *)p {
-    if (![self.window makeFirstResponder:p] || ![self submit:p.identifier raw:p.selectedItem.representedObject])
+    if (![self.window makeFirstResponder:nil] || ![self submit:p.identifier raw:p.selectedItem.representedObject])
         [p selectItemAtIndex:[p indexOfItemWithRepresentedObject:_current[p.identifier]]];
 }
 - (void)slide:(NSSlider *)s {
     const double x=s.doubleValue;
     char text[64];
     auto result=std::to_chars(text,text+sizeof text,x);
-    if (![self.window makeFirstResponder:s] || result.ec!=std::errc{} ||
+    if (![self.window makeFirstResponder:nil] || result.ec!=std::errc{} ||
         ![self submit:s.identifier raw:ns(std::string(text,result.ptr))])
         s.doubleValue=_current[s.identifier].doubleValue;
     _numbers[s.identifier].stringValue=_current[s.identifier];

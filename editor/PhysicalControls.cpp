@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 
 namespace studio {
@@ -32,6 +33,15 @@ Fields controls(const Node &n) {
         fields.back().choices=std::move(values);
     };
     auto unit=[&](const char *key,const char *label,const char *fallback="0") { add(key,label,fallback,0,1); };
+    auto integer=[&](const char *key,const char *label,const char *fallback,double low,double high) {
+        add(key,label,fallback,low,high);
+        fields.back().integer=true;
+    };
+    auto pigment=[&](const char *key,const char *label) {
+        if (n.get(key).empty()) return;
+        add(key,label,"");
+        fields.back().rgb=true;
+    };
     if (n.type=="vxCamera") {
         const auto lens=unquote(n.get("lensModel"));
         group="Focus";
@@ -46,7 +56,7 @@ Fields controls(const Node &n) {
             const bool specialty=lens!="spherical" && lens!="triplet";
             group="Iris";
             add("stopDiameterMM","Diameter · mm",lens=="probe"?"1.4":"3");
-            add("apertureBlades","Blades · 0 for circle","7",0,64);
+            integer("apertureBlades","Blades · 0 for circle","7",0,64);
             add("bladeRotation","Rotation · degrees","0",-inf);
             unit("bladeCurvature","Blade curvature");
             if (!specialty) {
@@ -70,6 +80,7 @@ Fields controls(const Node &n) {
              sand || sss || mineral || !n.get("anisotropy").empty() || !n.get("roughnessMap").empty()));
         group=ggx?"GGX surface":"Legacy shader";
         if (!ggx) {
+            pigment("diffuseColor","Diffuse RGB");
             if (!n.get("ior").empty()) add("ior","Interior IOR","1.5");
             if (!n.get("exteriorIor").empty()) add("exteriorIor","Exterior IOR","1");
             if (!n.get("diffuseCoeficent").empty()) unit("diffuseCoeficent","Diffuse");
@@ -99,16 +110,23 @@ Fields controls(const Node &n) {
             add("subsurfaceAnisotropy","Phase asymmetry","0",-1,1);
             unit("subsurfaceDensityVariation","Density variation");
             choice("roughBoundary","Rough boundary","0",{"0","1"});
+            pigment("subsurfaceVeinColor","Vein RGB");
         }
+        group="Pigment · fractal noise";
+        unit("albedoVariation","Albedo variation");
+        pigment("albedoColor","Albedo RGB");
+        add("albedoScale","Scale · units","0.1");
+        integer("albedoOctaves","Octaves","4",1,8);
+        integer("albedoSeed","Seed","0",0,4294967295.);
         group="Surface variation";
         unit("roughnessVariation","Roughness variation");
         add("roughnessScale","Roughness scale","0.1");
         unit("bumpStrength","Micro-bump");
         add("bumpScale","Bump scale","0.025");
-        unit("albedoVariation","Albedo variation");
-        add("albedoScale","Albedo scale","0.1");
         unit("curvatureStrength","Curvature wear");
         add("curvatureScale","Wear scale","0.02");
+        pigment("edgeColor","Edge RGB");
+        pigment("cavityColor","Cavity RGB");
         if (!n.get("albedoMap").empty() || !n.get("roughnessMap").empty())
             choice("textureFilter","Texture filter","\"bilinear\"",
                    {"\"bilinear\"","\"trilinear\"","\"anisotropic\""});
@@ -166,7 +184,18 @@ PhysicalControls materialControls(const Document &doc,const Indices &selection) 
         try { local=inspectMaterial(doc,selection).shader==*target; }
         catch (const std::runtime_error &) {} // Some bindings must stay shared.
     }
-    return {*target,n.name,detail,controls(n),false,local};
+    auto fields=controls(n);
+    if (!direct && selection.size()==1) {
+        const auto &object=doc.nodes()[first];
+        auto rgb=object.get("color");
+        const bool inherited=object.type=="vxInstance" && rgb.empty();
+        if (inherited) {
+            if (auto src=input(first,"source")) rgb=doc.nodes()[*src].get("color");
+        }
+        if (!rgb.empty()) fields.insert(fields.begin(),Control{"Object · "+object.name,"color",
+            inherited?"Inherited RGB":"Base RGB",rgb,0,inf,{},true,first});
+    }
+    return {*target,n.name,detail,std::move(fields),false,local};
 }
 
 bool editPhysical(Document &doc,size_t i,const std::string &key,const std::string &value,
@@ -174,11 +203,24 @@ bool editPhysical(Document &doc,size_t i,const std::string &key,const std::strin
     const auto &node=doc.nodes().at(i);
     if (node.type=="vxCamera" && i!=activeCamera(doc))
         throw std::invalid_argument("The active camera has changed.");
-    const auto list=controls(node);
+    const auto list=key=="color"?materialControls(doc,{i}).fields:controls(node);
     auto field=std::find_if(list.begin(),list.end(),[&](const Control &c){return c.key==key;});
     if (field==list.end()) throw std::invalid_argument("That control is unavailable on this node.");
     doc.validate(i,key,value);
-    if (!field->choices.empty()) {
+    if (field->rgb) {
+        std::istringstream values(value),before(field->value);
+        values.imbue(std::locale::classic());
+        before.imbue(std::locale::classic());
+        bool same=true;
+        for (unsigned c=0;c<3;++c) {
+            double x,old;
+            if (!(values>>x) || !(x>=0 && x<=255))
+                throw std::invalid_argument("Enter three RGB values between 0 and 255.");
+            if (!(before>>old) || old!=x) same=false;
+        }
+        if (!(values>>std::ws).eof()) throw std::invalid_argument("Enter exactly three RGB values.");
+        if (same) return false; // Avoid silently overriding an inherited pigment.
+    } else if (!field->choices.empty()) {
         if (std::find(field->choices.begin(),field->choices.end(),value)==field->choices.end())
             throw std::invalid_argument("Choose a supported value for "+key);
         if (key=="roughBoundary" && value=="0" && number(node,"subsurfaceSandReturn"))
@@ -191,7 +233,9 @@ bool editPhysical(Document &doc,size_t i,const std::string &key,const std::strin
         const bool allowZero=std::isfinite(field->high) || field->low<0 || key=="lensSize" || key=="stopZMM";
         if (x<field->low || x>field->high || (!allowZero && x==0))
             throw std::invalid_argument("Value outside the range for "+field->label);
-        if (key=="apertureBlades" && (x!=std::floor(x) || x==1 || x==2))
+        if (field->integer && x!=std::floor(x))
+            throw std::invalid_argument("Enter a whole number for "+field->label);
+        if (key=="apertureBlades" && (x==1 || x==2))
             throw std::invalid_argument("Use 0 for a circle or 3 to 64 blades.");
         if (key=="subsurfaceAnisotropy" && std::abs(x)>=1)
             throw std::invalid_argument("Phase asymmetry must be strictly between −1 and 1.");

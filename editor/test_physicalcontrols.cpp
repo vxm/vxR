@@ -116,6 +116,23 @@ void materials(const fs::path &dir) {
 
     const auto gallery=find(doc,"gallery"), piers=find(doc,"piers");
     const auto cement=materialControls(doc,{gallery,stair});
+    CHECK(!has(cement,"color") && has(cement,"albedoColor"));
+    const auto wall=materialControls(doc,{gallery});
+    CHECK(wall.fields.front().target==gallery && wall.fields.front().key=="color");
+    for (auto x:{"2 3","-1 0 0","0 nan 255","0 1 256","0 1 2 3"})
+        reject(doc,[&]{ editPhysical(doc,gallery,"color",x,dir); });
+    CHECK(editPhysical(doc,gallery,"color","42 43.4 41",dir));
+    CHECK(doc.nodes()[stair].get("color")=="121 117 107");
+    CHECK(doc.nodes()[cement.index].get("albedoColor")=="34 36 35");
+    CHECK(doc.undo() && doc.serialize()==original);
+    CHECK(editPhysical(doc,cement.index,"albedoColor","18 22 20",dir));
+    CHECK(doc.nodes()[gallery].get("color")=="102 102 98");
+    CHECK(doc.undo() && doc.serialize()==original);
+    for (auto x:{"0","5.2","9"}) reject(doc,[&]{ editPhysical(doc,cement.index,"albedoOctaves",x,dir); });
+    reject(doc,[&]{ editPhysical(doc,cement.index,"albedoSeed","4294967296",dir); });
+    CHECK(editPhysical(doc,cement.index,"albedoOctaves","8",dir));
+    CHECK(editPhysical(doc,cement.index,"albedoSeed","4294967295",dir));
+    CHECK(doc.undo() && doc.undo() && doc.serialize()==original);
     CHECK(cement.index==find(doc,"cement") && has(cement,"textureFilter") && cement.localCopy);
     CHECK(!materialControls(doc,{gallery,piers,stair}).localCopy);
     CHECK(editPhysical(doc,cement.index,"roughness","0.45123456789123456",dir));
@@ -134,12 +151,54 @@ void materials(const fs::path &dir) {
     CHECK(editPhysical(doc,wax,"subsurfaceAnisotropy","-0.25",dir));
 }
 
+void courtStudies(const fs::path &dir) {
+    const auto reference=load(dir/"court.vx");
+    for (auto filename:{"formwork.vx","relics.vx"}) {
+        auto doc=load(dir/filename);
+        for (const auto &link:NodeGraph(doc).links) CHECK(link.issue.empty());
+        for (auto name:{"persp","sand","venus","sky","sunlight","settings"}) {
+            const auto &a=reference.nodes()[find(reference,name)];
+            const auto &b=doc.nodes()[find(doc,name)];
+            CHECK(a.type==b.type && a.fields.size()==b.fields.size());
+            for (const auto &f:a.fields) CHECK(b.get(f.key)==f.value);
+        }
+        const auto meshes=items(doc,dir);
+        const bool gold=std::string(filename)=="relics.vx";
+        CHECK(meshes.size()==items(reference,dir).size()+35+1+(gold?2:0));
+        for (const auto &item:meshes) CHECK(fs::is_regular_file(item.path));
+        auto wall=materialControls(doc,{find(doc,"bay_0_tier_1")});
+        CHECK(wall.localCopy && wall.fields.front().label=="Inherited RGB");
+        if (!gold) continue;
+        CHECK(doc.nodes()[find(doc,"piers")].get("shader")=="\"pour_0\"");
+        CHECK(doc.nodes()[wall.index].get("albedoOctaves")=="7");
+        CHECK(doc.nodes()[find(doc,"stair")].get("shader")=="\"cement\"");
+        const auto head=find(doc,"juno"),dogs=find(doc,"dancing_dogs");
+        auto pair=materialControls(doc,{head,dogs});
+        CHECK(doc.nodes()[pair.index].get("conductor")=="\"gold\"");
+        CHECK(materialControls(doc,{head}).localCopy && !pair.localCopy);
+        const auto view=Camera::from(doc.nodes()[activeCamera(doc)],dir);
+        for (auto &mesh:meshes) {
+            if (mesh.node!=head && mesh.node!=dogs) continue;
+            const double x=mesh.node==head?123.5:529.5, y=mesh.node==head?222.5:271.5;
+            auto hit=focusHit(view,x/640,1-y/360,mesh);
+            CHECK(hit && focusSurface(doc,*hit,dir));
+            CHECK(doc.undo());
+        }
+    }
+}
+
 void instances(const fs::path &path) {
     auto doc=load(path);
     const auto original=doc.serialize();
     const auto a=find(doc,"venus_instance"), b=find(doc,"venus_proto_instance");
     const auto base=find(doc,"copper"), cement=find(doc,"cement");
     const auto pair=materialControls(doc,{a,b});
+    CHECK(!editPhysical(doc,a,"color","37.0 61 51",path.parent_path()));
+    CHECK(doc.serialize()==original);
+    CHECK(editPhysical(doc,a,"color","126 119 115",path.parent_path()));
+    CHECK(materialControls(doc,{b}).fields.front().value=="37 61 51");
+    CHECK(materialControls(doc,{a}).fields.front().value=="126 119 115");
+    CHECK(doc.undo() && doc.serialize()==original);
     CHECK(pair.index==base && pair.localCopy);
     CHECK(applyRoughness(doc,{a,b},number(doc.nodes()[base],"roughness"),true));
     const auto local=materialControls(doc,{a,b});
@@ -159,6 +218,7 @@ int main(int argc,char **argv) {
     const auto dir=root/"scenes/brutalist";
     camera(dir);
     materials(dir);
+    courtStudies(dir);
     instances(root/"editor/examples/Copper-Court.vx");
     std::cout<<"Sun Court focus and physical controls, shared and local materials, overrides and undo passed\n";
 }
