@@ -29,6 +29,17 @@ void verify() {
          "type = \"vxRenderSettings\"\nresolution = 4096 1716\n}\n");
     auto quick=RenderRecipe::previewFor(scope);
     CHECK(quick.width==640 && quick.height==268 && quick.workers==2);
+    const auto gate=SceneFrame::from(scope);
+    CHECK(!gate.differs(640,268) && !gate.differs(2048,858) && !gate.differs(4096,1716));
+    CHECK(gate.differs(3840,2160) && gate.differs(640,360));
+    const SceneFrame wide{640,360};
+    CHECK(!wide.differs(3840,2160) && wide.differs(4096,1716));
+    CHECK(!SceneFrame{}.differs(640,360));
+    auto scaled=scope;
+    CHECK(scaled.set(0,"resolution","3840 1608"));
+    CHECK(RenderRecipe::previewFor(scaled).height==268);
+    CHECK(scaled.set(0,"resolution","640 360"));
+    CHECK(RenderRecipe::previewFor(scaled).height==360);
     for (auto frame:frames) {
         quick.width=frame.width; quick.height=frame.height;
         const auto saved=RenderRecipe::decode(quick.encode());

@@ -93,6 +93,11 @@ void placements() {
         mesh("moved", "transform = [1 0 0 0 0 1 0 0 0 0 1 0 1 0 0 1]\n");
     auto doc = Document::parse(scene);
     const NodeGraph graph(doc);
+    auto mixed=materialTargets(doc,graph,{2,4});
+    check(mixed.issue.empty() && mixed.dielectricOnly && mixed.allows(doc,graph,1) &&
+          !mixed.allows(doc,graph,0) && !mixed.allows(doc,graph,7),"Glass menu offered an incompatible shader");
+    check(!materialTargets(doc,graph,{4,0}).issue.empty() && !materialTargets(doc,graph,{}).issue.empty(),
+          "Invalid selection enabled shader assignment");
     check(graph.outputs[2].size() == 2 && socket(graph, 5, "source").provider == 2 &&
           !socket(graph, 5, "shader").provider && socket(graph, 5, "shader").issue.empty(),
           "Inheritance must flow through the prototype");
@@ -104,6 +109,7 @@ void placements() {
     check(inheritShader(doc, 5) && doc.serialize() == scene && !inheritShader(doc, 5),
           "Clear override did not restore the original assignment");
     check(connectNode(doc, 5, "source", 4), "Could not bind to a valid glass prototype");
+    check(!materialTargets(doc,NodeGraph(doc),{2,5}).issue.empty(),"Locked glass allowed batch override");
     reject(doc, [&] { connectNode(doc, 5, "shader", 1); });
     for (size_t i : {0, 7, 8}) reject(doc, [&] { connectNode(doc, 4, "shader", i); });
     for (size_t i : {0, 5, 9, 10, 12}) reject(doc, [&] { connectNode(doc, 5, "source", i); });
@@ -154,6 +160,8 @@ void fieldRemoval() {
 
 void palette() {
     using namespace studio;
+    check(inspectorFor(Workspace::shaders)==2 && inspectorFor(Workspace::render)==1 &&
+          inspectorFor(Workspace::scene)==0,"Wrong workspace inspector");
     const auto original=header+node("matte","vxShader")+node("ball","vxSphere","shader = \"matte\"\n")+
         mesh("stone","shader = \"matte\"\n")+instance("chip","source = \"stone\"\n")+
         node("window","vxGeometry","glassAbsorption = 0.2 0.3 0.1\n");

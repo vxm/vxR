@@ -89,6 +89,20 @@ NSButton *button(NSView *parent,NSString *title,NSRect frame,id target,SEL actio
 void alert(NSString *message) {
     auto a=[NSAlert new]; a.messageText=@"vxR Studio"; a.informativeText=message; [a runModal];
 }
+bool confirmFrame(const Document &doc,const RenderRecipe &recipe,bool comparison) {
+    const auto authored=SceneFrame::from(doc);
+    if (!authored.differs(recipe.width,recipe.height)) return true;
+    auto a=[NSAlert new];
+    a.messageText=@"The output changes the scene’s aspect ratio";
+    NSString *output=comparison?@"A/B trials and sweeps use 16∶9":
+        [NSString stringWithFormat:@"The requested output is %u × %u",recipe.width,recipe.height];
+    a.informativeText=[NSString stringWithFormat:
+        @"This scene was composed at %u × %u. %@. The lens and film gate stay fixed, so the image can stretch.",
+        authored.width,authored.height,output];
+    [a addButtonWithTitle:@"Cancel"];
+    [a addButtonWithTitle:comparison?@"Pin at 16∶9":@"Render Anyway"];
+    return [a runModal]==NSAlertSecondButtonReturn;
+}
 // A paused preview uses a frozen copy including any unsaved edits. The
 // renderer independently verifies its executable, settings and all assets
 // against the checkpoint before reusing a single pixel.
@@ -389,7 +403,11 @@ NSString *symbol(const std::string &type) {
             b.enabled=!_group && (type=="vxGeometry" || type=="vxInstance") && _doc.nodes()[_selection].active();
         else if (b.action==@selector(showPrototype:)) b.enabled=!_group && type=="vxInstance";
         else if (b.action==@selector(selectInstances:)) b.enabled=!_group && (type=="vxGeometry" || type=="vxInstance");
-        else if (b.action==@selector(assignMaterialMenu:)) b.enabled=selected && type!="vxShader";
+        else if (b.action==@selector(assignMaterialMenu:)) {
+            const auto receivers=materialTargets(_doc,NodeGraph(_doc),[self materialSelection]);
+            b.enabled=receivers.issue.empty();
+            b.toolTip=b.enabled?@"Bind a compatible shader to every selected surface":ns(receivers.issue);
+        }
         else if (b.action==@selector(binaryCopy:) || b.action==@selector(newShader:) ||
                  b.action==@selector(pickFocus:) || b.action==@selector(renderSetup:)) b.enabled=!_path.empty();
     }
@@ -404,9 +422,7 @@ NSString *symbol(const std::string &type) {
     tabs.tag=tabs.selectedSegment;
     const auto workspace=Workspace(tabs.selectedSegment);
     [self buildActions];
-    if (workspace==Workspace::shaders) [self setInspectorTab:2];
-    else if (workspace==Workspace::render) [self setInspectorTab:1];
-    else [self setInspectorTab:0];
+    [self setInspectorTab:inspectorFor(workspace)];
     if (workspace==Workspace::nodes) [self showNodes:nil];
 }
 - (void)filterScope:(NSButton *)sender {
@@ -436,11 +452,12 @@ NSString *symbol(const std::string &type) {
     auto assign=[NSButton checkboxWithTitle:[NSString stringWithFormat:@"Assign to selection (%zu)",targets.size()]
                                     target:nil action:nil];
     assign.frame=NSMakeRect(2,3,322,26);
-    if (!targets.empty()) {
-        const NodeGraph graph(_doc);
-        const auto &sockets=graph.inputs.at(targets.front());
-        assign.enabled=std::any_of(sockets.begin(),sockets.end(),[&](auto i){return graph.links[i].key=="shader";});
-    } else assign.enabled=NO;
+    const auto receivers=materialTargets(_doc,NodeGraph(_doc),targets);
+    assign.enabled=receivers.issue.empty() && !receivers.dielectricOnly;
+    if (!assign.enabled) {
+        NSString *reason=receivers.issue.empty()?@"Glass needs a dielectric. Use Assign… to choose one.":ns(receivers.issue);
+        dialog.informativeText=[@"The new shader will be added to the library. " stringByAppendingString:reason];
+    }
     assign.state=assign.enabled?NSControlStateValueOn:NSControlStateValueOff;
     [form addSubview:preset]; [form addSubview:name]; [form addSubview:assign]; dialog.accessoryView=form;
     [dialog addButtonWithTitle:@"Create"]; [dialog addButtonWithTitle:@"Cancel"];
@@ -461,11 +478,16 @@ NSString *symbol(const std::string &type) {
     if (![_window makeFirstResponder:_viewport] || ![self hasSelection]) return;
     auto menu=[NSMenu new];
     const NodeGraph graph(_doc);
-    for (size_t i=0;i<_doc.nodes().size();++i) if (graph.accepts(i,"shader")) {
+    const auto receivers=materialTargets(_doc,graph,[self materialSelection]);
+    if (!receivers.issue.empty()) { alert(ns(receivers.issue)); return; }
+    for (size_t i=0;i<_doc.nodes().size();++i) if (receivers.allows(_doc,graph,i)) {
         auto row=[menu addItemWithTitle:ns(_doc.nodes()[i].name) action:@selector(applyExistingShader:) keyEquivalent:@""];
         row.target=self; row.tag=i;
     }
-    if (!menu.numberOfItems) { alert(@"Create an active shader first."); return; }
+    if (!menu.numberOfItems) {
+        alert(receivers.dielectricOnly?@"No active dielectric shaders are available for glass.":@"Create an active shader first.");
+        return;
+    }
     auto anchor=[sender isKindOfClass:NSButton.class]?(NSView *)sender:_actions;
     [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,0) inView:anchor];
 }
@@ -1111,7 +1133,8 @@ NSString *symbol(const std::string &type) {
         if (field.key=="shader") {
             auto shaders=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(11,y+16,width+7,30) pullsDown:NO];
             const NodeGraph graph(_doc);
-            for (size_t i=0;i<_doc.nodes().size();++i) if (graph.accepts(i,"shader")) {
+            const auto receivers=materialTargets(_doc,graph,{size_t(_selection)});
+            for (size_t i=0;i<_doc.nodes().size();++i) if (receivers.allows(_doc,graph,i)) {
                 [shaders addItemWithTitle:ns(_doc.nodes()[i].name)];
                 shaders.lastItem.tag=i;
             }
@@ -1122,6 +1145,8 @@ NSString *symbol(const std::string &type) {
             }
             [shaders selectItemWithTitle:current];
             shaders.target=self;
+            shaders.enabled=receivers.issue.empty();
+            if (!shaders.enabled) shaders.toolTip=ns(receivers.issue);
             shaders.action=@selector(assignShader:);
             [v addSubview:shaders];
         } else [self field:v key:ns(field.key) value:ns(field.value) rect:NSMakeRect(15,y+19,width,24)];
@@ -1324,6 +1349,9 @@ NSString *symbol(const std::string &type) {
     if (item.action==@selector(lastTrial:))
         return [NSUserDefaults.standardUserDefaults stringForKey:@"lastABTrial"]!=nil;
     if (item.action==@selector(newGroup:)) return [self canSaveGroup];
+    if (item.action==@selector(newShader:)) return !_path.empty();
+    if (item.action==@selector(assignMaterialMenu:))
+        return [self hasSelection] && materialTargets(_doc,NodeGraph(_doc),[self materialSelection]).issue.empty();
     if (item.action==@selector(duplicate:) || item.action==@selector(remove:)) return [self hasSelection] && !_group;
     if (item.action==@selector(newInstance:)) {
         if (_group || ![self hasSelection]) return NO;
@@ -1443,7 +1471,7 @@ NSString *symbol(const std::string &type) {
 }
 
 - (void)showDocument:(Document &&)next path:(const fs::path &)path {
-        _inspectorTabs.selectedSegment=_workspaces.selectedSegment==int(Workspace::shaders)?2:0;
+        _inspectorTabs.selectedSegment=inspectorFor(Workspace(_workspaces.selectedSegment));
         _path=path; _doc=std::move(next); _saved=_doc.serialize();
         _draftRecipe=RenderRecipe::previewFor(_doc);
         _selection=0;
@@ -1551,12 +1579,12 @@ NSString *symbol(const std::string &type) {
         if (path==_path) { [self save]; return; }
         const auto text=copyInDirectory(_doc,_path.parent_path(),path.parent_path());
         auto copy=Document::parse(text);
-        auto selected=[self selectionIndexes];
-        const auto primary=_selection;
         if (isBinaryScene(path)!=bool(binary)) throw std::invalid_argument("Check the file extension.");
         writeFile(path,encodeSceneFile(path,text));
-        [self showDocument:std::move(copy) path:path];
-        [self selectNodes:selected primary:primary updateList:YES];
+        // Rebasing paths does not change node order. Keep the working view,
+        // inspector, selection and draft render settings through conversion.
+        _path=path; _doc=std::move(copy); _saved=text;
+        [self sync:NO];
         _feedback.stringValue=@"Editing the saved copy";
     } catch(const std::exception &e) { alert(ns(e.what())); }
 }
@@ -1704,7 +1732,8 @@ NSString *symbol(const std::string &type) {
         std::vector<size_t> targets;
         for (auto i=selected.firstIndex;i!=NSNotFound;i=[selected indexGreaterThanIndex:i])
             targets.push_back(i);
-        [self presentTrial:ABTrial::pin(_doc,_path,targets)];
+        auto trial=ABTrial::pin(_doc,_path,targets);
+        if (confirmFrame(_doc,RenderRecipe{},true)) [self presentTrial:trial];
     } catch (const std::exception &e) {
         if (!fromWrangler) { alert(ns(e.what())); return; }
         [_window makeKeyAndOrderFront:nil];
@@ -2001,6 +2030,7 @@ NSString *symbol(const std::string &type) {
             auto base=interaction?fs::path(str(interaction)).parent_path():_path.parent_path();
             validatePreview(source);
             recipe.validate();
+            if (!confirmFrame(source,recipe,false)) return;
             if (!fs::create_directories(dir)) throw std::runtime_error("The preview folder already exists.");
             writeFile(dir/"preview.vx",copyInDirectory(source,base,dir));
             if (interaction) for (auto log:{"interaction.json","comparison.json"})

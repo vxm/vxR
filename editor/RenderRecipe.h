@@ -1,6 +1,7 @@
 #pragma once
 #import "StudioIO.h"
 #include <cstdint>
+#include <cmath>
 #include <sstream>
 
 namespace studio {
@@ -9,6 +10,24 @@ struct FrameSize { unsigned width,height; const char *name; };
 inline constexpr FrameSize frames[] = {
     {640,360,"Preview"}, {1280,720,"HD"}, {1920,1080,"Full HD"}, {3840,2160,"4K UHD"},
     {640,268,"Scope preview"}, {2048,858,"2K Scope"}, {4096,1716,"4K Scope"}
+};
+
+struct SceneFrame {
+    unsigned width=0,height=0;
+    static SceneFrame from(const Document &doc) {
+        for (const auto &n:doc.nodes()) if (n.active() && n.type=="vxRenderSettings") {
+            std::istringstream stream(n.get("resolution"));
+            SceneFrame f;
+            if (stream>>f.width>>f.height && f.width && f.height) return f;
+            break;
+        }
+        return {};
+    }
+    // Allow rounding to whole pixels in the small Scope preview. The camera
+    // gate is fixed. Changing only the output raster can stretch that gate.
+    bool differs(unsigned w,unsigned h) const {
+        return width && height && std::abs(double(w)*height/(double(h)*width)-1)>.002;
+    }
 };
 
 // A paused job owns its settings. Paths always come from the current
@@ -23,14 +42,8 @@ struct RenderRecipe {
 
     static RenderRecipe previewFor(const Document &doc) {
         RenderRecipe result;
-        for (const auto &node:doc.nodes()) if (node.active() && node.type=="vxRenderSettings") {
-            std::istringstream stream(node.get("resolution"));
-            unsigned w=0,h=0;
-            if (stream>>w>>h) {
-                for (auto f:frames) if (w==f.width && h==f.height && w>2*h) result.height=268;
-            }
-            break;
-        }
+        const auto frame=SceneFrame::from(doc);
+        if (frame.width && !frame.differs(640,268)) result.height=268;
         return result;
     }
 

@@ -28,6 +28,15 @@ private:
     std::vector<std::string> keys_;
 };
 
+// Check all receivers once when building a material menu. A dielectric-only
+// selection can still use existing glass shaders, but no GGX preset.
+struct MaterialTargets {
+    std::string issue;
+    bool dielectricOnly=false;
+    bool allows(const Document &,const NodeGraph &,std::size_t provider) const;
+};
+MaterialTargets materialTargets(const Document &,const NodeGraph &,const std::vector<std::size_t> &);
+
 // Return false for a no-op, throw for unsupported or ambiguous bindings.
 // Successful edits are single steps in the document's existing undo history.
 bool connectNode(Document &doc, std::size_t consumer, const std::string &key, std::size_t provider);

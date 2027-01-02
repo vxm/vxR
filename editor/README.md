@@ -39,7 +39,7 @@ For a short material experiment, open **File → Open Copper Court** and save a 
 
 ## Saving and converting scenes
 
-**Open** accepts both formats. **Save** (⌘S) keeps the current format. Studio checks for outside changes before replacing the file atomically. **Save a Copy…** (⇧⌘S) keeps the format and opens the new copy. Use **File → Save Binary Copy (.vxb)…** or **File → Save Text Copy (.vx)…** to switch formats. The copy includes unsaved edits and adjusts known relative asset paths for its new directory. Keep the original assets accessible.
+**Open** accepts both formats. **Save** (⌘S) keeps the current format. Studio checks for outside changes before replacing the file atomically. **Save a Copy…** (⇧⌘S) keeps the format and opens the new copy. Use **File → Save Binary Copy (.vxb)…** or **File → Save Text Copy (.vx)…** to switch formats. The copy includes unsaved edits and adjusts known relative asset paths for its new directory. While switching to the copy, Studio keeps your view, selection, open inspector and draft still settings for this session. Keep the original assets accessible.
 
 The [storage guide](SCENE_FORMAT.md) explains which data belongs to the scene, the renderer and the labs. VXB 1 keeps the complete source and a checked binary64 index. It may use more disk space than text. Keep using `.vx` for the renderer CLI and text diffs.
 
@@ -125,7 +125,7 @@ Select a mesh and click **＋ Instance**. The new object starts at the same posi
 
 Open **Scene → Node Editor…** (⌘N) to edit connections in the current document. Select a card to select the same node in the viewport and inspector. **Inspect** brings the main window forward. Type a name, type or conductor in the search field and press Return to cycle through matches. Use **Connected** to isolate a node, its inputs, their providers and its immediate consumers. A selected placement shows the material inherited through its prototype.
 
-Choose **Shaders** in the node editor to see the shader library alongside the selected object and its prototype. Use **Show shader** and **Back to object** to follow the binding. **Edit material** opens the inspector. To change several objects, use **Assign…** in the main Shaders workspace. Studio validates every connection before changing any of them. A glass instance must inherit its material. Edit the prototype for that case.
+Choose **Shaders** in the node editor to see the shader library alongside the selected object and its prototype. Use **Show shader** and **Back to object** to follow the binding. **Edit material** opens the inspector. To change several objects, use **Assign…** in the main Shaders workspace. Studio validates every connection before changing any of them. For a selection that includes glass, **Assign…** lists compatible dielectrics. The six GGX presets can still be added to the library. A glass instance must inherit its material. Edit the prototype for that case.
 
 - Drag an amber shader output to a shader input. Blue connects mesh prototypes to instance sources, purple connects images to dome image and lighting inputs, and green assigns a grid to a cut, fractal or geometry operation. An untargeted grid geometry can affect all grids.
 - In **File → Open Copper Court**, drag `quartz` to the shader socket on `venus_instance`. Only that placement changes. Choose **Inherit shader** to remove the override. Undo and redo use the same history as the inspector. Save the scene to keep changed references.
@@ -477,7 +477,7 @@ Choose **Render → Render Setup…** (⇧⌘R) or **Render setup…** in the Re
 
 Try [Sun Court](../scenes/brutalist/court.vx). Look under **Camera & lenses** for the camera, **Dome & images** for daylight, **Texture maps** for the cement, **Sand & quartz** for the material and **Height fields** for the displaced floor. In [Garden](../scenes/garden_glass/quartz-triplet.vx), use **Glass engraving** to find the fracture clouds and their shader. Use **Render settings** for scene controls such as bounce depth. Field edits use the normal document undo and save commands.
 
-On the left, choose the settings for **Render Still**. The settings override this render without rewriting the scene. The **Render Preview** shortcut uses a small frame matching the scene’s format. It recognizes 640 × 268, 2048 × 858 and 4096 × 1716 as Scope. Other sizes use the 16∶9 preview. A/B trials and sweeps still use 16∶9. **Pin A** uses the selection in the main editor. **Sweep** opens the last sheet. Start a new sweep in the [A/B workspace](#roughness-sweeps).
+On the left, choose the settings for **Render Still**. The settings override this render without rewriting the scene. The **Render Preview** shortcut uses a small frame matching the scene’s format. Frames matching the Scope aspect ratio use 640 × 268. Other sizes use the 16∶9 preview. A/B trials and sweeps still use 16∶9. Studio warns before a new still or comparison pin changes the authored aspect ratio. Changing the raster alone can stretch a fixed film gate. For a Scope scene, use a Scope still to preserve the framing. **Pin A** uses the selection in the main editor. **Sweep** opens the last sheet. Start a new sweep in the [A/B workspace](#roughness-sweeps).
 
 | Control | Effect |
 | --- | --- |

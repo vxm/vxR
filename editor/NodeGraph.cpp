@@ -137,12 +137,46 @@ NodeGraph::NodeGraph(const Document &doc) {
     }
 }
 
+static bool needsDielectric(const Document &doc,const NodeGraph &graph,Index consumer) {
+    const auto &node=doc.nodes().at(consumer);
+    input(graph,consumer,"shader");
+    if (duplicate(node,"shader")) throw std::invalid_argument("Resolve the duplicate shader field first.");
+    if (node.type=="vxInstance" && glass(doc.nodes()[prototype(graph,consumer)]))
+        throw std::invalid_argument("Set the glass shader on the mesh prototype.");
+    return glass(node);
+}
+
+MaterialTargets materialTargets(const Document &doc,const NodeGraph &graph,const std::vector<Index> &targets) {
+    MaterialTargets result;
+    if (targets.empty()) result.issue="Select one or more surfaces first.";
+    for (auto i:targets) {
+        try {
+            // Always validate every target, even after a glass object.
+            if (needsDielectric(doc,graph,i)) result.dielectricOnly=true;
+        } catch (const std::invalid_argument &e) {
+            result.issue=doc.nodes()[i].name+" — "+e.what();
+            break;
+        }
+    }
+    return result;
+}
+
+bool MaterialTargets::allows(const Document &doc,const NodeGraph &graph,Index provider) const {
+    return issue.empty() && graph.accepts(provider,"shader") &&
+           (!dielectricOnly || dielectric(doc.nodes()[provider]));
+}
+
 static void checkConnection(const Document &doc,const NodeGraph &graph,Index consumer,
                             const std::string &key,Index provider) {
     const auto &node = doc.nodes().at(consumer);
     const auto &target = doc.nodes().at(provider);
-    input(graph, consumer, key);
-    if (duplicate(node, key)) throw std::invalid_argument("Resolve the duplicate " + key + " field first.");
+    if (key=="shader") {
+        if (needsDielectric(doc,graph,consumer) && !dielectric(target))
+            throw std::invalid_argument("Glass needs a dielectric shader with positive indices.");
+    } else {
+        input(graph, consumer, key);
+        if (duplicate(node, key)) throw std::invalid_argument("Resolve the duplicate " + key + " field first.");
+    }
     if (!graph.accepts(provider, key))
         throw std::invalid_argument("Choose an active, uniquely named output compatible with " + key + ".");
     if (key == "source") {
@@ -150,12 +184,6 @@ static void checkConnection(const Document &doc,const NodeGraph &graph,Index con
             throw std::invalid_argument("Repair the prototype's material first.");
         if (glass(target) && (!node.get("shader").empty() || !node.get("shadowTransmit").empty()))
             throw std::invalid_argument("Glass instances must inherit their prototype's dielectric.");
-    }
-    if (key == "shader") {
-        if (node.type == "vxInstance" && glass(doc.nodes()[prototype(graph, consumer)]))
-            throw std::invalid_argument("Set the glass shader on the mesh prototype.");
-        if (glass(node) && !dielectric(target))
-            throw std::invalid_argument("Glass needs a dielectric shader with positive indices.");
     }
 }
 

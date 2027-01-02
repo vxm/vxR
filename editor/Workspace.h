@@ -8,6 +8,9 @@
 
 namespace studio {
 enum class Workspace { scene, shaders, nodes, render, crowds, agents };
+inline constexpr int inspectorFor(Workspace workspace) {
+    return workspace==Workspace::shaders?2:workspace==Workspace::render?1:0;
+}
 inline constexpr std::array workspaceNames={"Scene","Shaders","Nodes","Render","Crowds","Agents"};
 enum class Scope { all, shapes, instances, shaders, light, camera, environment };
 inline constexpr std::array scopeNames={"All nodes","Geometry","Instances","Shaders","Lights & images",

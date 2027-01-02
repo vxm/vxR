@@ -189,8 +189,8 @@ std::optional<size_t> boundShader(const Document &doc,const NodeGraph &graph,siz
     const bool shader=node && node->type=="vxShader";
     const auto bound=node?boundShader(*_document,graph,i):std::nullopt;
     const auto *source=node?input(graph,i,"source"):nullptr;
-    const bool locked=source && (!source->provider || !nodes[*source->provider].get("glassAbsorption").empty());
-    _assign=node && input(graph,i,"shader") && !locked;
+    const auto receivers=node?materialTargets(*_document,graph,{i}):MaterialTargets{};
+    _assign=node && receivers.issue.empty();
     _inherit.enabled=source && !node->get("shader").empty();
     _edit.enabled=shader || (node && node->active() && bound);
     _jump=bound;
@@ -213,7 +213,7 @@ std::optional<size_t> boundShader(const Document &doc,const NodeGraph &graph,siz
     _materials.toolTip=_assign?@"Connect a shader to the selected node. Choosing one on an instance creates an override.":
                                @"Select a shader in the graph without changing any connections.";
     for (size_t j=0;j<nodes.size();++j) {
-        if (nodes[j].type!="vxShader" || (_assign && !graph.accepts(j,"shader"))) continue;
+        if (nodes[j].type!="vxShader" || (_assign && !receivers.allows(*_document,graph,j))) continue;
         auto item=[_materials.menu addItemWithTitle:ns(nodes[j].name) action:@selector(chooseMaterial:) keyEquivalent:@""];
         item.target=self;
         item.tag=NSInteger(j);

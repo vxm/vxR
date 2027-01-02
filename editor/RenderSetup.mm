@@ -25,6 +25,7 @@ unsigned integer(NSTextField *box,const char *error) {
     NSString *_invalid;
     BOOL _heated;
     RenderRecipe _defaults;
+    SceneFrame _sceneFrame;
 }
 
 - (instancetype)initWithDocument:(const Document &)doc name:(NSString *)name recipe:(RenderRecipe)recipe {
@@ -75,6 +76,7 @@ unsigned integer(NSTextField *box,const char *error) {
     label(name,152,487,264).alignment=NSTextAlignmentRight;
     label(@"Frame",24,445,90);
     _defaults=RenderRecipe::previewFor(doc);
+    _sceneFrame=SceneFrame::from(doc);
     auto sizes=[NSMutableArray array];
     for (auto f:frames) [sizes addObject:[NSString stringWithFormat:@"%u × %u   ·   %s",f.width,f.height,f.name]];
     _resolution=menu(sizes,110,440,308,@selector(update:));
@@ -224,11 +226,17 @@ unsigned integer(NSTextField *box,const char *error) {
         r.validate();
         _recipe=r;
         if (_invalid) { _summary.stringValue=_invalid; return; }
+        _run.enabled=YES;
+        if (_sceneFrame.differs(r.width,r.height)) {
+            _summary.stringValue=[NSString stringWithFormat:
+                @"The scene is %u × %u. This frame changes its aspect ratio and can stretch the image.",
+                _sceneFrame.width,_sceneFrame.height];
+            return;
+        }
         _summary.textColor=NSColor.secondaryLabelColor;
         _summary.stringValue=[NSString stringWithFormat:@"%@%.1f million camera samples. %@",
             r.adaptive?@"Up to ":@"",double(r.width)*r.height*r.samples/1e6,
             _heated?@"Heated air requires dome MIS.":@"The scene controls lens, lighting and bounce depth."];
-        _run.enabled=YES;
     } catch(const std::exception &e) { _summary.stringValue=ns(e.what()); }
 }
 - (void)selectFeature:(id)sender {
