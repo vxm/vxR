@@ -38,6 +38,15 @@ int main() {
         CHECK(dominant.windows[4].listeners[2].heard);
         CHECK(!dominant.windows[4].listeners[1].heard);
         CHECK(!dominant.windows[5].listeners[2].heard);
+        // Switch only the acoustic path. The original turn order and
+        // the time occupied by each speaker are held fixed for both ears.
+        auto otherRoom=signals;
+        otherRoom[5][2].snrDb=18;
+        const auto maskedAgain=meetingReception(dominant.windows,otherRoom,4,2,6);
+        CHECK(!maskedAgain.heard && maskedAgain.overlapSnrDb<0);
+        CHECK(dominant.windows[4].listeners[2].overlapSnrDb>12);
+        CHECK(maskedAgain.overlap==dominant.windows[4].listeners[2].overlap);
+        CHECK(dominant.windows[4].listeners[2].heard);
         CHECK(dominant.windows[5].listeners[2].clear==0);
         signals[3][0].travelSeconds=.00758;
         auto tie=plan({0});

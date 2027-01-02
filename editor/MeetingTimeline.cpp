@@ -15,6 +15,55 @@ void checkRange(int value,int limit) {
     if (value<0 || value>limit) throw std::invalid_argument(
         "Reaction times must be 0–3000 ms and early starts 0–1000 ms.");
 }
+
+Time travel(const MeetingSignals &signals,int i,int seat) {
+    if (seat==i%4) return 0; // A listener's own speech starts locally.
+    const auto &signal=signals[i][seat];
+    if (!std::isfinite(signal.snrDb) || signal.travelSeconds>.1)
+        throw std::invalid_argument("Expected an indoor speech path and finite signal level.");
+    return Clock::propagation(signal.travelSeconds);
+}
+}
+
+SpeechReception meetingReception(const std::array<SpeechWindow,8> &speech,const MeetingSignals &signals,
+                                  int i,int j,double threshold) {
+    if (i<0 || i>=8 || j<0 || j>=4 || i%4==j)
+        throw std::invalid_argument("Expected a valid turn and a different listening seat.");
+    SpeechReception r;
+    const auto &w=speech[i];
+    if (!w.spoken()) return r;
+    const Time lag=travel(signals,i,j);
+    r.first=w.start+lag;
+    r.last=w.end+lag;
+    const double snr=signals[i][j].snrDb;
+    const Time duration=w.duration();
+    r.clear=snr>=threshold?duration:0;
+    // Intersect half-open intervals at the listener after
+    // propagation. The schedule only permits
+    // two voices at once. Either can mask the other.
+    for (int k=0;k<8;++k) if (i!=k && speech[k].spoken()) {
+        const auto otherLag=travel(signals,k,j);
+        Time overlap=0;
+        w.segments([&](Time a,Time b) {
+            speech[k].segments([&](Time c,Time d) {
+                overlap+=std::max<Time>(0,std::min(b+lag,d+otherLag)-std::max(a+lag,c+otherLag));
+            });
+        });
+        if (overlap<=0) continue;
+        if (r.other!=-1) throw std::logic_error("Unexpected third voice.");
+        r.other=k;
+        r.overlap=overlap;
+        // Both signal levels use the same listener noise
+        // floor during the two allowed pairs of interruptions.
+        const bool talking=k%4==j;
+        const double noise=10*std::log10(1+std::pow(10.,signals[k][j].snrDb/10));
+        if (!talking) r.overlapSnrDb=snr-noise;
+        if (talking || r.overlapSnrDb<threshold) r.clear=std::max<Time>(0,r.clear-overlap);
+    }
+    // At least four fifths must be clear. Integer comparison
+    // keeps the exact boundary audible with no epsilon.
+    r.heard=r.clear*5>=duration*4;
+    return r;
 }
 
 MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals &signals,double threshold,
@@ -29,13 +78,7 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
         throw std::invalid_argument("Expected 700–2100 ms request, 1100–3000 ms relay and seed 0–1000000000.");
     MeetingTimeline timeline;
     auto &speech=timeline.windows;
-    auto delay=[&](int i,int seat) -> Time {
-        if (seat==i%4) return 0; // A listener's own speech starts locally.
-        const auto &signal=signals[i][seat];
-        if (!std::isfinite(signal.snrDb) || signal.travelSeconds>.1)
-            throw std::invalid_argument("Expected an indoor speech path and finite signal level.");
-        return Clock::propagation(signal.travelSeconds);
-    };
+    auto delay=[&](int i,int seat) { return travel(signals,i,seat); };
     // A synthetic script shared by all conditions. The first four reports
     // last two seconds with 500 ms gaps. Ivo and Nico can take the floor
     // early, keeping their original end times fixed.
@@ -184,40 +227,12 @@ MeetingTimeline scheduleMeeting(const MeetingTiming &timing,const MeetingSignals
             timeline.events.push_back({w.end,MeetingEvent::stop,i,speaker});
             for (int j=0;j<4;++j) if (j!=speaker) {
                 auto &r=w.listeners[j];
-                const auto lag=delay(i,j);
-                r.first=w.start+lag;
-                r.last=w.end+lag;
-                const double snr=signals[i][j].snrDb;
-                const Time duration=w.duration();
+                r=meetingReception(speech,signals,i,j,threshold);
+                const auto lag=r.first-w.start;
                 if (w.pause()) {
                     timeline.events.push_back({w.pauseStart+lag,MeetingEvent::gapArrive,i,j});
                     timeline.events.push_back({w.resume+lag,MeetingEvent::resumeArrive,i,j});
                 }
-                r.clear=snr>=threshold?duration:0;
-                // Intersect half-open intervals at the listener after
-                // propagation. The schedule only permits
-                // two voices at once. Either can mask the other.
-                for (int k=0;k<8;++k) if (i!=k && speech[k].spoken()) {
-                    const auto otherLag=delay(k,j);
-                    Time overlap=0;
-                    w.segments([&](Time a,Time b) {
-                        speech[k].segments([&](Time c,Time d) {
-                            overlap+=std::max<Time>(0,std::min(b+lag,d+otherLag)-std::max(a+lag,c+otherLag));
-                        });
-                    });
-                    if (overlap<=0) continue;
-                    if (r.other!=-1) throw std::logic_error("Unexpected third voice.");
-                    r.other=k;
-                    r.overlap=overlap;
-                    // Both signal levels use the same listener noise
-                    // floor during the two allowed pairs of interruptions.
-                    const bool talking=k%4==j;
-                    const double noise=10*std::log10(1+std::pow(10.,signals[k][j].snrDb/10));
-                    if (talking || snr-noise<threshold) r.clear=std::max<Time>(0,r.clear-overlap);
-                }
-                // At least four fifths must be clear. Integer comparison
-                // keeps the exact boundary audible with no epsilon.
-                r.heard=r.clear*5>=duration*4;
                 timeline.events.push_back({r.first,MeetingEvent::arrive,i,j});
                 const auto commit=Clock::ceilTick(r.last);
                 timeline.events.push_back({commit,MeetingEvent::perceive,i,j});

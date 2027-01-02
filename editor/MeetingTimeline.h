@@ -81,6 +81,7 @@ struct SpeechReception {
     Time first=0, last=0, overlap=0, clear=0;
     int other=-1; // index of overlapping turn, if any
     bool heard=false;
+    double overlapSnrDb=0; // applies when another seat masks the speaker
 };
 
 struct SpeechWindow {
@@ -116,6 +117,11 @@ struct MeetingTimeline {
     std::array<FloorDecision,2> floor{};
     std::vector<MeetingEvent> events;
 };
+
+// Evaluate a fixed performance at one seat. A listening comparison can
+// change the sound path without changing anyone's speech or actions.
+SpeechReception meetingReception(const std::array<SpeechWindow,8> &,const MeetingSignals &,
+                                  int turn,int seat,double hearingThresholdDb);
 
 // Speakers in the validated v1 fixture repeat in seat order twice.
 MeetingTimeline scheduleMeeting(const MeetingTiming &,const MeetingSignals &,double hearingThresholdDb,
