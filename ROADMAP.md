@@ -360,7 +360,8 @@ The [Render Setup](editor/README.md#render-setup) and [RGB64 Inspector](editor/R
 
 | Renderer capability | Studio today | Next interface task |
 | --- | --- | --- |
-| Physical cameras, HDR lighting and materials | Search the open scene by feature and jump to existing editable nodes, including engraving, quartz, fog, volumes and height fields | Add typed optical controls with units, a focus picker and calibrated lens sweeps |
+| Physical cameras | [Camera inspector and surface focus](editor/README.md#camera-and-surface-focus) with optical units, internal stop checks and undoable picks on meshes, instances, primitives and terrain | Calibrate lens sweeps, measure off-axis focus against traced spots and extend picking to specialty lenses and occupied voxels |
+| Materials and HDR lighting | [Material inspector](editor/README.md#materials-and-weathering) with linked and local edits, measured metals, fractal noise, sand and subsurface controls. Sun Court studies use the same HDR sky. Render Setup locates lights, engraving, quartz, fog and volume nodes. | Add matched lighting trials, physical swatches and texture-footprint diagnostics |
 | Sampling and light transport | Configure seeded stills up to 4K, worker limits, adaptive caps and tolerance, path RNG, dome MIS, glass splitting, sphere proposals and denoising. Save and reload a still recipe. | Pin these controls in matched A/B trials, show the exact changes and report cost by stage |
 | Path separation | Export seven layers and reconstruction. Switch layers in the raw inspector. | Add per-pixel reconstruction checks and link rare pixels to sparse path replays |
 | Image review | Compare existing RGB64 masters, including older renders with unknown settings. Link exposure, channels, pan and zoom. Jump to peak Y and inspect signed differences. | Persist the review state, support shared crop exports and validate selectable HDR display transforms |
@@ -368,6 +369,8 @@ The [Render Setup](editor/README.md#render-setup) and [RGB64 Inspector](editor/R
 **Headless validation.** In a one-worker GGX conductor still at 640 × 360 and one sample per pixel, a complete checkpoint restored 230,400 pixels. All nine NPY files matched the first export byte for byte. With denoising off, the reconstruction differed from the master by 1.07 × 10⁻¹⁷ RGB RMSE. This checks export and recovery, without testing convergence.
 
 The inspector also read the two existing 3840 × 2160 Sun Court masters `scree-4k.npy` and `scree-revised-2spp-4k.npy`. Independent scans agreed on peak coordinates (3115, 1320) and (1046, 1012) using Studio’s Y weights. Remapping to −15 EV preserved those coordinates, the original RGB64 buffers and the signed difference. The AppKit controls still need a live usability pass.
+
+**Sun Court focus tests.** With the saved camera and a 640 × 360 gate, pixel centres on the sand (320, 323), Venus (415, 144) and the stairs (320, 165) gave axial distances of 9.094, 14.383 and 26.167 m. Coordinates start at the top left. The original distance was 14.425 m. Opening the iris from 3 to 5 mm at fixed gain raised mean scene-linear Y from 0.0956 to 0.2662 in matched four-sample tests. The selected axial plane does not guarantee minimum blur at off-axis points. The [Formwork](scenes/brutalist/formwork.vx) and [Gold in Sand](scenes/brutalist/relics.vx) previews used 1280 × 720, eight samples per pixel, seed 271828 and two workers. All RGB64 values were finite. These were headless checks. Live AppKit interaction and high-sample optical comparisons remain open.
 
 ### Next workspace milestones
 

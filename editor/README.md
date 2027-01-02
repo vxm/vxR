@@ -23,7 +23,7 @@ The app expects this checkout to remain at its build location. If macOS requests
 ## First edit
 
 1. Choose **Save a Copy** to open a working copy. The editor rewrites relative mesh, height, density, image, lens and texture references when changing folders. Assets stay in place.
-2. Click Venus in the viewport. Change her shader using the menu in the inspector or click **Edit Shader** to change the material shared by objects that reference it.
+2. Click Venus in the viewport and open **Material** in the right sidebar. Try changing copper roughness from 0.33 to 0.12. **Node** lets you assign another shader. **Camera** shows the active lens while Venus stays selected.
 3. Drag the green **Move** arrow up to lift Venus out of the sand. Press **E** and drag the green ring to turn her around world Y. For precise edits, type a coordinate in the inspector and press Return or Tab. The position fields show the object origin in world units. **Active** controls whether vxR loads the node.
 4. Orbit and dolly to inspect your changes. **Set Camera** writes the viewport pose to the active camera. Its focus distance and lens settings remain unchanged. **Camera** goes back to the stored pose.
 5. **Render Preview** renders the current document from its scene camera, including unsaved changes. **Save** writes to the open file atomically. If the file changed externally, use **Save a Copy** to preserve both versions.
@@ -46,6 +46,7 @@ The app expects this checkout to remain at its build location. If macOS requests
 | Scroll | Dolly toward or away from the pivot |
 | Option-drag | Translate the selected object in the view plane |
 | F / C | Frame the selection / return to the scene camera |
+| P, then click | Focus the saved camera on a visible surface. Press Esc or P again to cancel. |
 | ⌘I | Reference an ASCII PLY mesh at the camera focus point in its original units |
 | ⌘D | Duplicate with a unique name at the same position. Move the copy to separate it. |
 | ⇧⌘D | Create a linked mesh instance and switch to Move |
@@ -402,6 +403,24 @@ editor/build/check_intent_memory --log "$out/validation.jsonl"
 Open **Copper Court** and select `venus_proto` or one of its instances. Choose a small count and click **Bake instances** in Particle Lab or **Bake A** or **Bake B** in Crowd Lab. Each agent or particle becomes a static `vxInstance` of that prototype, uniformly scaled and translated so the lowest vertex follows the proxy's bottom. The new placements are selected together. Use **Undo** to remove the batch or **Save a Copy** to keep it. The labs use their own flat floor and test wall. They ignore the scene's sand and architecture. Baking keeps the original mesh orientation and prototype material. It omits the test wall, emitter, motion, simulation controls and any selected placement's local material override.
 
 ## Inspector
+
+### Camera and surface focus
+
+Choose **File → Open Sun Court** and press **C** to see the saved camera. With the viewport or scene list focused, press **P** or use **Camera → Pick Focus on Surface** in the sidebar. Click Venus, a step or the rippled sand. A hit updates only `focusDistance` in one undoable edit. A miss leaves the picker active. The selected object, camera pose and gain stay unchanged. You can also pick from an orbit view. Depth always refers to the saved camera. Use **Set Camera** first if you want to adopt the orbit view.
+
+Studio identifies the placement with OpenGL, then tests its source geometry in double precision off the UI thread. It handles PLY meshes, linked instances, the actual height field, spheres, cylinders and visible plane patches. Cylinder bevels are approximated. Grid bounds cannot establish a surface. Thin, triplet and spherical lenses use axial depth. The legacy camera uses radial distance. Specialty lenses have no focus picker. The viewport uses first-order framing. Judge depth of field, distortion and off-axis softness with **Render Preview**.
+
+The **Camera** tab follows the last active camera. Sun Court uses 1,000 mm per scene unit. Its iris starts at 3 mm with seven blades. Try a 5 mm stop with gain fixed to see the increased throughput. Zero blades make the opening circular. Use the numeric fields for exact values and **Node** for the lens file and advanced attributes.
+
+### Materials and weathering
+
+**Material** resolves a selected surface, a shader, or several placements sharing a shader. The link count includes active prototypes and inheriting instances. Editing the shader affects those links. Use **Make Local Copy** on eligible GGX placements to isolate changes. A single object's base RGB belongs to that object. Changing inherited RGB on an instance creates a placement override. Shader pigments remain shared. Swatches use the scene's linear RGB convention, with three values from 0 to 255 divided by 256 before lighting. A measured metal's reflected color comes from its conductor data.
+
+Try **File → Open Sun Court — Formwork** for the panel joints, recessed ties, paired concrete maps and steel handrail. **File → Open Sun Court — Gold in Sand** adds weathering and two partly buried scans, [Juno](../scenes/garden/companion-credits.txt) and the [Colima dancing dogs](../scenes/garden/scan-credits.txt). Click a panel and try lowering **Albedo variation** or changing **Octaves** from 7 to 2. The shader sums rotated noise layers with twice the frequency and 0.65 times the weight per octave. Different pours use distinct seeds to vary stains across repeated geometry. Select one gold figure and make a local copy to change only its finish.
+
+Both [Formwork](../scenes/brutalist/formwork.vx) and [Gold in Sand](../scenes/brutalist/relics.vx) retain the original camera, copper Venus, sand and HDR illumination. Run `python3 -B tools/brutalist_formwork.py` at the repository root to regenerate the two scenes and their small PLY assets. Use **Save a Copy** before editing either generated scene.
+
+### Node fields
 
 The scene list searches names and types, including inactive nodes. Text fields use scene syntax with quoted strings, space-separated numbers and bracketed 4 × 4 matrices. **＋ Attribute** accepts a line such as `roughnessVariation = 0.1`. The inspector checks value syntax and shape. Semantic constraints are still checked by vxR. Name and type are read-only. Removing or disabling a referenced node can leave unresolved references.
 
