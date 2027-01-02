@@ -171,13 +171,13 @@ Speech starts at the recorded open-table signal-to-noise ratio. All branches sha
 
 #### Play a voiced meeting
 
-Choose **Scene → Interaction Lab → Replay missed notice… → Nico over Bea · 99500042** and click **Play Meeting**. The first play prepares the voices on a background queue. Subsequent plays reuse the current mix. **Pause** freezes all voices together, **Resume** continues from the same sample and **Stop** also cancels preparation. Changing the recording or simulation settings stops playback. Selecting a different turn or listener keeps the audio running.
+Choose **Scene → Interaction Lab → Replay missed notice… → Nico over Bea · 99500042** and click **Play Meeting**. The first play prepares the voices on a background queue. Subsequent plays reuse the fitted voices. **Pause** freezes all voices together, **Resume** continues from the same sample and **Stop** also cancels preparation. Changing the recording, simulation settings or listening perspective stops playback. Selecting a different turn or inspecting another listener keeps the audio running.
 
 The plan highlights everyone speaking at the current audio position, including both voices during interruptions. The time display follows the audio cursor. The turn inspector, saved memory and raytrace snapshot keep their selected positions. Playing a meeting cannot add it to memory.
 
 For an A/B test, select **Predict endings** and listen from 15.400 s. Nico talks across the end of Bea's warning. Switch to **Give floor back** and play again. Nico starts at the same instant, stops at 15.600 s, waits 925 ms and resumes at 16.525 s. At Mara's seat the model counts 1,105.716 ms of overlap in the first case and 200 ms in the second. Her simulated recommendation changes from Garden to Atrium. Speech reception still uses the existing timing and signal rules.
 
-**What you hear.** This is a stereo mix of the speakers at their source. The voices use short scripted lines for the venue exercise. The recording has no word timings and its free-form remarks can disagree with the evidence cards. **Original** retains that transcript. The spoken cues follow the simulated actions, including asking for a repeat, withholding the notice and losing a turn. The audio has no trolley noise, divider filtering, listener propagation delay or room reflections. Those effects belong to the perception model where applicable.
+**Source stereo** plays the speakers before propagation, with captions. The voices use short scripted lines for the venue exercise. The recording has no word timings and its free-form remarks can disagree with the evidence cards. **Original** retains that transcript. The spoken cues follow the simulated actions, including asking for a repeat, withholding the notice and losing a turn.
 
 Studio uses installed English macOS voices, preferring Samantha for Mara, Daniel for Ivo, Tessa for Bea and Rishi for Nico. It tries local alternatives if needed and reports an error if four distinct voices are unavailable. No language model or microphone is required.
 
@@ -195,6 +195,41 @@ do
     --out "images/editor/interactions/voices/$policy"
 done
 ~~~
+
+#### Listening from a seat
+
+Choose **Scene → Interaction Lab → Replay missed notice… → Mara · Divider A/B**. Press **Play Meeting** on **A · Divider 178 cm**, then switch to **B · Bypass divider** and play again. **From selected turn** starts 150 ms before Bea speaks on turn seven. Clear the checkbox to hear the full meeting. **Hear as** lets you choose Mara, Ivo, Bea or Nico independently of the turn inspector. The listening ring stays at that seat and speaker highlights follow arrivals. Seat playback omits the live captions.
+
+Listen for “in the garden” as Nico starts talking at 15.400 s. Both versions replay the same performance of the combined sight and sound branch. B removes only the acoustic effect of the divider. The voices, interruptions, background noise and playback gain stay matched. Switching routes leaves decisions and memory alone. To compare decisions, use the independently simulated branches in the comparison log.
+
+| Screen | Bea’s signal over competing sound at Mara during overlap | Fraction of Bea’s warning above threshold | Mara’s simulated choice |
+| --- | ---: | ---: | --- |
+| Open, either run | 3.54 dB | 63.1% | Garden |
+| 142 cm, on request | 4.63 dB | 63.1% | Garden |
+| 178 cm, scheduled | 14.81 dB | 100% | Atrium |
+
+These are two separate pairs using **Predict endings** and seed 99500042. At 178 cm Mara can lose sight of Nico, so the preset schedules Bea’s relay in both branches. This keeps the interruption testable. The tall divider attenuates Nico by 13.64 dB at Mara while Bea has a direct path. The simulation requires at least 6 dB for 80% of a message. A human listener may still understand words below that threshold. The audio keeps masked words audible at their modeled levels.
+
+[MeetingListener.mm](MeetingListener.mm) uses the logged speech levels, single-band divider loss and fractional propagation delays. Each listener faces the table centre. Stereo panning approximates direction. The listener’s own voice is centred at zero delay with a 60 dB reference. Room noise starts at 37 dB. With the trolley enabled, its local rolling sound raises Mara’s noise floor by 22 dB during Nico’s first report. These are relative simulation levels. Headphones are uncalibrated, and the model omits ear-specific filtering, frequency-dependent transmission and room reflections.
+
+To save all four seats without playing audio, run the following from the repository root. Use a fresh output directory for each pair. Substitute `--listen Mara` for one seat.
+
+~~~sh
+root="images/editor/interactions/voices/hearing-$(date +%Y%m%d%H%M%S)"
+compare_divider() {
+  local cm="$1"
+  shift
+  editor/build/interaction_compare --listen all --divider-ab --policy anticipate \
+    --mara-ms 600 --bea-ms 250 --ivo-early-ms 500 --nico-early-ms 1000 \
+    --request-ms 1200 --relay-ms 3000 --speech-seed 99500042 \
+    --divider-cm "$cm" "$@" --out "$root/$cm" &&
+  python3 editor/compare_hearing.py "$root/$cm"
+}
+compare_divider 142
+compare_divider 178 --scheduled
+~~~
+
+Each seat has `divider` and `bypass` directories with full WAVs, manifests and transport logs. The manifests link the performance ID to the simulation and record paths, levels, arrival samples and masking. [compare_hearing.py](compare_hearing.py) checks the pairing, copies the unmodified samples from turn seven onward into `<seat>-AB.wav` with a 750 ms gap, and writes `hearing.csv`. Pass `--turn 1` for the whole meeting.
 
 #### Reaction times and interruptions
 
