@@ -573,20 +573,21 @@ python3 -B tools/compare_sun_court.py --heat
 
 The [lower view](scenes/brutalist/compare.html#scree) combines heated air, the packed sand bed and translucent quartz with 142 pieces of fallen concrete. The [scene generator](tools/brutalist_scree.py) seats eight large fragments and trails of chips at varying depths in the displaced bed. Four [closed triangle meshes](tools/brutalist_rubble.py) share the worn wall material. One slab breaks across a form-tie hole. The camera, materials and geometry all change in this view. Use the original air pair to isolate temperature.
 
-Run from the repository root after building the renderer. The generator writes the meshes and scene together. `bank` keeps the stairway in the picture. `crest` looks across the dune at grazing incidence. Omit `--rgb` for wavelength sampling.
+Run from the repository root after building the renderer. The generator writes the meshes and scene together. `bank` keeps the stairway in the picture. `crest` looks across the dune at grazing incidence. Omit `--rgb` for wavelength sampling. Keep the original `scree-4k` files for comparison.
 
 ```sh
-python3 -B tools/brutalist_scree.py --out build/sun-court --view bank --rgb
+mkdir -p images/brutalist/heat
+python3 -B tools/brutalist_scree.py --out images/brutalist/heat --view bank --rgb
 python3 -B tools/brutalist_scree.py --out build/sun-court --view crest
 ./build/quartz-check/vxr_heat_test --crest build/sun-court/scree-crest.vx
-mkdir -p images/brutalist/heat
-./build/quartz-check/vxR -r -scene build/sun-court/scree-bank-rgb.vx --accel bvh --seed 271828 \
-  --threads 4 --rng path --quiet --res 3840x2160 --samples 2 --out brutalist/heat/scree-4k.png \
-  --stats-out images/brutalist/heat/scree-4k.json --checkpoint images/brutalist/heat/scree-4k.vxcp
-python3 -B tools/compare_sun_court.py --scree
+./build/quartz-check/vxR -r -scene images/brutalist/heat/scree-bank-rgb.vx --accel bvh --seed 271828 \
+  --threads 4 --rng path --quiet --res 3840x2160 --samples 2 --out brutalist/heat/scree-test.png \
+  --stats-out images/brutalist/heat/scree-test.json --checkpoint images/brutalist/heat/scree-test.vxcp
 ```
 
 The first run had 58 pixels above 100 in raw linear Y. Together they accounted for 24.94% of summed Y. This diagnostic threshold is in scene units. Nothing was clipped in the raw array. Avoid judging exposure or convergence from the two-sample mean. The [probe study](docs/specialty-lenses.md#a-sunlit-quartz-grain-on-venus) shows a much smaller portion of this scene with wavelength sampling.
+
+Open the [4K comparison](scenes/brutalist/compare.html#paths) and drag across the dune below Venus. The menu also offers a [matched two-sample test](scenes/brutalist/compare.html#path-control) and a [crop around the brightest pixel](scenes/brutalist/compare.html#path-sand). The [58-pixel investigation](docs/scree-paths.md) includes the path replay commands, raw RGB64 inspector and independent checks at 2,048 samples per selected pixel. Rendered images and the generated inspector stay local under `images/brutalist/heat/`.
 
 ## Glass microfractures
 

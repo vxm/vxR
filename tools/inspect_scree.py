@@ -5,6 +5,7 @@ images/brutalist/heat/scree-inspector.html. Only the crops and a small
 locator image are embedded. The NPY links point to the original files beside it.
 """
 from base64 import b64encode
+import csv
 import json
 from pathlib import Path
 
@@ -14,12 +15,32 @@ from compare_scree_paths import HEIGHT, ORIGINAL, WIDTH, Y, compare
 
 
 RADIUS = 20
-STEMS = [ORIGINAL, ORIGINAL.with_name("scree-revised-2spp-4k"),
-         ORIGINAL.with_name("scree-revised-6spp-4k")]
+STEMS = [ORIGINAL, ORIGINAL.with_name("scree-guided-2spp-4k"),
+         ORIGINAL.with_name("scree-guided-6spp-4k")]
 
 
 def encode(array):
     return b64encode(np.asarray(array, dtype="<f8").tobytes()).decode("ascii")
+
+
+def reference(rows):
+    """Attach the historical sparse checks only to the matching experiment."""
+    source = Path(__file__).resolve().parents[1] / "docs" / "scree-paths.csv"
+    if not source.is_file():
+        return None
+    with source.open(newline="") as stream:
+        sparse = list(csv.DictReader(stream))
+    if len(sparse) != len(rows):
+        return None
+    checks = []
+    for entry, (x, y, *values) in zip(sparse, rows):
+        expected = [float(entry[key]) for key in ("original_Y_2", "revised_Y_2", "revised_Y_6")]
+        if ((x, y) != (int(entry["x"]), int(entry["y"])) or
+                not np.allclose(values, expected, rtol=1e-12, atol=1e-12)):
+            return None
+        checks.append([entry["event"], float(entry["original_Y_2048_seed819119"]),
+                       float(entry["revised_Y_2048_seed819119"])])
+    return checks
 
 
 def generate(stems, output):
@@ -32,7 +53,7 @@ def generate(stems, output):
            for x, y in points):
         raise ValueError("Selected pixel too close to a frame edge for a full crop")
 
-    data = dict(side=2*RADIUS+1, points=points, weights=Y.tolist(), runs=[])
+    data = dict(side=2*RADIUS+1, points=points, weights=Y.tolist(), runs=[], checks=reference(rows))
     for stem, report in zip(stems, reports):
         rgb = np.load(str(stem) + ".npy", mmap_mode="r", allow_pickle=False)
         if not data["runs"]:

@@ -63,6 +63,7 @@ footer { padding-top:.7em; border-top:1px solid #58544f }
 </header>
 <p>41 × 41 pixels each. Point at any crop to read the same raw pixel in all three. <b id="xy"></b></p>
 <main></main>
+<p id="check" hidden></p>
 <template>
   <article>
     <div class="row"><b></b><a download>RGB64 ↓</a></div>
@@ -82,7 +83,7 @@ footer { padding-top:.7em; border-top:1px solid #58544f }
 <script type="application/json" id="data">/*SCREE_DATA*/</script>
 <script>
 const $ = selector => document.querySelector(selector);
-const {points, side, runs, weights, locator} = JSON.parse($('#data').textContent);
+const {points, side, runs, weights, locator, checks} = JSON.parse($('#data').textContent);
 const centre = Math.floor(side / 2), pick = $('#point'), ev = $('#ev'), main = $('main');
 const map = $('#map').getContext('2d');
 const decode = b64 => {
@@ -156,6 +157,16 @@ function select(i) {
   map.fillStyle = '#efbc91';
   for (const [x,y] of points) map.fillRect(Math.floor(x/12)-1, Math.floor(y/12)-1, 3, 3);
   const [x,y] = points[index];
+  if (checks) {
+    const events = {sun:'Sun through pore air', halo:'Bright sky through pore air',
+                    rough:'Rough mineral exit', glint:'Metal glint on Venus'};
+    const [kind, a, b] = checks[index];
+    const label = $('#check');
+    label.hidden = false;
+    label.textContent = events[kind] + ' at the centre (' + x + ', ' + y + ') in the original. ' +
+      'Separate 2,048-sample estimates at this pixel · original Y ' + a.toPrecision(5) +
+      ' · revised Y ' + b.toPrecision(5) + ' · seed 819119. These estimates still have sampling error.';
+  }
   map.strokeStyle = '#fff';
   map.beginPath();
   map.arc((x+.5)/12, (y+.5)/12, 6, 0, 2*Math.PI);
