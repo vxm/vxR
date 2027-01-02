@@ -305,7 +305,7 @@ void validatePreview(const Document &doc) {
 
 static bool assetKey(const std::string &key) {
     static const std::unordered_set<std::string> assets={
-        "filePath","imagePath","albedoMap","roughnessMap","lensFile","densityFile"
+        "filePath","imagePath","albedoMap","roughnessMap","lensFile","densityFile","sandStainMap"
     };
     return assets.count(key);
 }

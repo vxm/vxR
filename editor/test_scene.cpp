@@ -106,16 +106,18 @@ name = "a"
 type = "vxShader"
     albedoMap = "cast.ppm"
     roughnessMap = "cast.ppm"
+    sandStainMap = "deposits.vxh"
 }
 )";
     auto copy=Document::parse(copyInDirectory(Document::parse(fixture),dir,root/"editor"));
     check(copy.nodes()[0].get("albedoMap")=="\"../scenes/brutalist/cast.ppm\"" &&
         copy.nodes()[0].get("roughnessMap")==copy.nodes()[0].get("albedoMap") &&
+        copy.nodes()[0].get("sandStainMap")=="\"../scenes/brutalist/deposits.vxh\"" &&
         copy.serialize().find("# reference \"cast.ppm\"")!=std::string::npos,"Path rebasing");
     auto rebased=Document::parse(copyInDirectory(doc,dir,root/"editor"));
     validatePreview(doc);
     check(sceneAssets(doc,dir)==sceneAssets(rebased,root/"editor"),"Snapshot dependencies changed");
-    check(sceneAssets(copy,root/"editor")==std::vector<fs::path>{dir/"cast.ppm"},"Duplicate texture input");
+    check(sceneAssets(copy,root/"editor")==std::vector<fs::path>{dir/"cast.ppm",dir/"deposits.vxh"},"Texture dependencies");
     bool rejected=false;
     try { validatePreview(copy); } catch (const std::runtime_error &) { rejected=true; }
     check(rejected,"Preview without settings");

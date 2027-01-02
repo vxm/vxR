@@ -3,7 +3,7 @@ project(vxRStudio LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-add_library(studio_core Document.cpp Mesh.cpp Scene.cpp FocusPick.cpp FocusDistance.cpp PhysicalControls.cpp Gizmo.cpp ABMaterial.cpp ABPixels.cpp SweepPixels.cpp LiveFrame.cpp
+add_library(studio_core Document.cpp SceneFile.cpp Mesh.cpp Scene.cpp FocusPick.cpp FocusDistance.cpp PhysicalControls.cpp Gizmo.cpp ABMaterial.cpp ABPixels.cpp SweepPixels.cpp LiveFrame.cpp
                         NodeGraph.cpp InstanceSimulation.cpp CrowdSimulation.cpp InstanceBake.cpp LabLog.cpp CrowdSenses.cpp
                         InteractionSight.cpp InteractionSound.cpp InteractionStage.cpp MeetingTimeline.cpp IntentObservation.cpp
                         SpeechFit.cpp MeetingNoise.cpp)
@@ -70,12 +70,13 @@ if(BUILD_TESTING)
     add_test(NAME repairholdout COMMAND train_repair --verify)
     add_test(NAME intentholdout COMMAND train_intent --verify)
     add_test(NAME intentmemoryholdout COMMAND check_intent_memory)
-    foreach(test document mesh scene focuspick focusdistance physicalcontrols gizmo groups abmaterial abpixels abview abdisplay renderfeatures renderlayers liveframe sweeppixels sweepview
+    foreach(test document scenefile mesh scene focuspick focusdistance physicalcontrols gizmo groups abmaterial abpixels abview abdisplay renderfeatures renderlayers liveframe sweeppixels sweepview
                  nodegraph instancesimulation crowdsimulation instancebake opposing lablog senses cooperation interactionsound simulationclock meetingtimeline intent intentmemory speechfit meetingnoise)
         add_executable(test_${test} test_${test}.cpp)
         target_link_libraries(test_${test} PRIVATE studio_core)
     endforeach()
     set(root "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    add_test(NAME scenefile COMMAND test_scenefile "${CMAKE_CURRENT_SOURCE_DIR}/examples/Copper-Court.vx" "${root}/scenes/brutalist/scope-venus.vx")
     add_test(NAME document COMMAND test_document "${root}/scenes/ggx_conductors.vx" "${root}/scenes/brutalist/court.vx")
     add_test(NAME mesh COMMAND test_mesh "${root}")
     add_test(NAME scene COMMAND test_scene "${root}")
