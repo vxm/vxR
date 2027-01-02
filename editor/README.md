@@ -1,6 +1,6 @@
 # vxR Studio
 
-A macOS OpenGL editor for existing vxR ASCII scenes. The app has its own CMake project and links AppKit, OpenGL and QuartzCore. The renderer has no editor dependency. **Render Preview** runs an already built copy of vxR as a separate process.
+Studio is a macOS OpenGL editor for vxR text scenes (`.vx`) and [Studio binary scenes](SCENE_FORMAT.md) (`.vxb`). The app has its own CMake project and links AppKit, OpenGL and QuartzCore. The renderer has no editor dependency. Studio gives the separate vxR process a text snapshot for each render.
 
 ## Launch
 
@@ -19,6 +19,37 @@ editor/build/vxRStudio.app/Contents/MacOS/vxRStudio scenes/ggx_conductors.vx
 ~~~
 
 The app expects this checkout to remain at its build location. If macOS requests access to the folder containing your scenes, use the system dialog. **Open** lets you select a scene if the initial file is unavailable.
+
+## Workspaces
+
+Use the six tabs above the viewport or ⌘1 through ⌘6. The row below the tabs changes with the task. The scene, selection and document undo history stay together. Labs and the node editor open beside the scene.
+
+| Workspace | Start here |
+| --- | --- |
+| ⌘1 Scene | Place a mesh, create a linked instance, save a group or pick a focus point. |
+| ⌘2 Shaders | Select surfaces, create or assign a material, inspect it and pin a comparison. |
+| ⌘3 Nodes | Follow connections, browse shaders or find the next unresolved input. |
+| ⌘4 Render | Set the lens and frame, start a still, queue A/B tests or inspect RGB64 values. |
+| ⌘5 Crowds | Open either simulation lab, inspect placements or select an instance family. |
+| ⌘6 Agents | Jump to Room, Agents, Timing or Memory in Interaction Lab. |
+
+Filter the scene list by category, then search by name, type, conductor or explicit shader reference. Filters narrow the list. Use **Solo** to isolate objects in the viewport.
+
+For a short material experiment, open **File → Open Copper Court** and save a copy. Select two opaque objects. In **Shaders**, choose **New shader…**, select **Brushed bronze** and assign it to the selection. One undo reverses creation and both bindings. Use **Nodes → Shaders** to inspect the links, then **Render → Render Setup…** for a still using the current edits.
+
+## Saving and converting scenes
+
+**Open** accepts both formats. **Save** (⌘S) keeps the current format. Studio checks for outside changes before replacing the file atomically. **Save a Copy…** (⇧⌘S) keeps the format and opens the new copy. Use **File → Save Binary Copy (.vxb)…** or **File → Save Text Copy (.vx)…** to switch formats. The copy includes unsaved edits and adjusts known relative asset paths for its new directory. Keep the original assets accessible.
+
+The [storage guide](SCENE_FORMAT.md) explains which data belongs to the scene, the renderer and the labs. VXB 1 keeps the complete source and a checked binary64 index. It may use more disk space than text. Keep using `.vx` for the renderer CLI and text diffs.
+
+To convert without launching the interface, use fresh output names in an existing directory. The converter refuses to overwrite an existing file.
+
+~~~sh
+studio=editor/build/vxRStudio.app/Contents/MacOS/vxRStudio
+"$studio" --convert-scene editor/examples/Copper-Court.vx Copper-Court.vxb
+"$studio" --convert-scene Copper-Court.vxb Copper-Court-copy.vx
+~~~
 
 ## First edit
 
@@ -88,11 +119,13 @@ Select a mesh and click **＋ Instance**. The new object starts at the same posi
 
 **Show Prototype** on an inheriting placement opens the shared source. **Select Instances** on a prototype or placement selects all drawable placements that reference it. Each has its own transform. Editing the shared mesh or its default material affects inheriting placements.
 
-**Save** stores transforms, prototype references and named groups in the regular `.vx` file. **Save a Copy** rebases relative asset paths and keeps the selection. After reopening a scene, click a saved group to recall it or use **Select Instances** for all current placements of a prototype.
+**Save** stores transforms, prototype references and named groups in the open `.vx` or `.vxb` file. **Save a Copy** rebases relative asset paths and keeps the selection. After reopening a scene, click a saved group to recall it or use **Select Instances** for all current placements of a prototype.
 
 ## Scene nodes
 
-Open **Nodes…** (⌘N) to edit connections in the current document. Select a card to select the same node in the viewport and inspector. **Inspect** brings the main window forward. Type a name or type in the search field and press Return to cycle through matches. Use **Connected** to isolate a node, its inputs, their providers and its immediate consumers. A selected placement shows the material inherited through its prototype.
+Open **Scene → Node Editor…** (⌘N) to edit connections in the current document. Select a card to select the same node in the viewport and inspector. **Inspect** brings the main window forward. Type a name, type or conductor in the search field and press Return to cycle through matches. Use **Connected** to isolate a node, its inputs, their providers and its immediate consumers. A selected placement shows the material inherited through its prototype.
+
+Choose **Shaders** in the node editor to see the shader library alongside the selected object and its prototype. Use **Show shader** and **Back to object** to follow the binding. **Edit material** opens the inspector. To change several objects, use **Assign…** in the main Shaders workspace. Studio validates every connection before changing any of them. A glass instance must inherit its material. Edit the prototype for that case.
 
 - Drag an amber shader output to a shader input. Blue connects mesh prototypes to instance sources, purple connects images to dome image and lighting inputs, and green assigns a grid to a cut, fractal or geometry operation. An untargeted grid geometry can affect all grids.
 - In **File → Open Copper Court**, drag `quartz` to the shader socket on `venus_instance`. Only that placement changes. Choose **Inherit shader** to remove the override. Undo and redo use the same history as the inspector. Save the scene to keep changed references.
@@ -101,6 +134,8 @@ Open **Nodes…** (⌘N) to edit connections in the current document. Select a c
 ## Particle and crowd labs
 
 See the [instance research plan](INSTANCE_RESEARCH.md) for training, held-out measurements, solver limits and next experiments.
+
+Start Crowd Lab with **Bottleneck**, **Crossing**, **Wide door** or **Light flow**. Type values into the numeric controls to repeat a setup exactly. Follow an agent by ID while comparing the two policies. **Bake A** and **Bake B** place static instances at the chosen tick. The same distinction applies to **Bake instances** in Particle Lab.
 
 Open **Scene → Particle Lab** (⌘P) or **Scene → Crowd Lab** (⇧⌘P). Each lab previews five seconds at 120 simulation ticks per second. Play, pause, scrub or step one tick at a time. **Reset** returns to tick zero and keeps the parameters. **Next** changes the seed. Scrubbing leaves the scene untouched.
 
@@ -156,6 +191,8 @@ The [free-form discussion](meeting/README.md#free-form-discussion) gives all fou
 Run `editor/meeting/rocket.sh --beliefs` to give each seat [private, source-backed beliefs](meeting/README.md#private-beliefs). Select **Missed report** and **Relay** in the replay to follow one notice from Nico to Bea to Mara. The replay separates recommendations calculated from the records from the model's private ballots. Add `--likely-first` to repeat the meeting with the more probable description of each fact.
 
 ### Interaction Lab
+
+Use the **Agents** workspace to open a section directly. **Room** controls the divider, **Agents** selects the behaviour being tested, **Timing** adjusts delays and speech lengths, and **Memory** manages a meeting series. The plan and selected turn stay visible. The inspected listener and the **Hear as** playback seat can differ.
 
 Choose **Scene → Interaction Lab** (⇧⌘K) to inspect a recorded meeting without starting a language model or opening a second OpenGL view. Studio looks for completed version 1 private-belief logs in `images/editor/meeting`. Use **Open Log…** to choose a `beliefs.jsonl`. The [included example](examples/Meeting.v1.jsonl) keeps the opening state, eight speech requests and their matching turns, and the ballot summary from the default trial. It omits the inference diagnostics and separate control runs.
 
@@ -432,19 +469,19 @@ The **Solid** and **Wire** views draw triangle meshes, shared mesh instances, VX
 
 The viewport uses approximate materials and a directional key that rotates with dome yaw. Spherical lenses use first-order framing. GPU preview buffers use floats. Document transforms and camera math use doubles. Editing one field preserves the other source text, including comments, inactive nodes, precision and line endings.
 
-To see HDR illumination, bounce light and traced optics, build the main renderer at `build/vxR` using the [repository instructions](../README.md). The preview button runs a single-frame, single-settings scene at 640 × 360, 16 samples per pixel, seed 271828 and two workers. Each run writes a unique folder under `images/editor/` containing the scene snapshot, log, display PNG, float32 EXR and unfiltered float64 RGB NPY. **Reveal Files** opens that folder. Sun Court uses the local Kloofendal 8K EXR specified in its scene file. Sequence rendering stays in the main renderer.
+To see HDR illumination, bounce light and traced optics, build the main renderer at `build/vxR` using the [repository instructions](../README.md). The preview button runs a single-frame, single-settings scene at 640 × 360 (640 × 268 for a recognized Scope frame), 16 samples per pixel, seed 271828 and two workers. Each run writes a unique folder under `images/editor/` containing the scene snapshot, log, display PNG, float32 EXR and unfiltered float64 RGB NPY. **Reveal Files** opens that folder. Sun Court uses the local Kloofendal 8K EXR specified in its scene file. Sequence rendering stays in the main renderer.
 
 ### Render Setup
 
-Choose **Render → Render Setup…** (⇧⌘R) or **Setup…** in the toolbar. The scene browser on the right lists categories found in the open document, including unsaved changes. Search within a category and double-click a row or press **Inspect Node**. The panel closes and Studio selects that node in the existing inspector. Inactive nodes are labeled. A category describes authored controls. It cannot tell you whether a given surface is in view or an estimator contributed light.
+Choose **Render → Render Setup…** (⇧⌘R) or **Render setup…** in the Render workspace. The scene browser on the right lists categories found in the open document, including unsaved changes. Search within a category and double-click a row or press **Inspect Node**. The panel closes and Studio selects that node in the existing inspector. Inactive nodes are labeled. A category describes authored controls. It cannot tell you whether a given surface is in view or an estimator contributed light.
 
 Try [Sun Court](../scenes/brutalist/court.vx). Look under **Camera & lenses** for the camera, **Dome & images** for daylight, **Texture maps** for the cement, **Sand & quartz** for the material and **Height fields** for the displaced floor. In [Garden](../scenes/garden_glass/quartz-triplet.vx), use **Glass engraving** to find the fracture clouds and their shader. Use **Render settings** for scene controls such as bounce depth. Field edits use the normal document undo and save commands.
 
-On the left, choose the settings for **Render Still**. The settings override this render without rewriting the scene. The regular **Render Preview** shortcut and the A/B workspace keep their fixed settings. **Pin A** uses the selection in the main editor. **Sweep** opens the last sheet. Start a new sweep in the [A/B workspace](#roughness-sweeps).
+On the left, choose the settings for **Render Still**. The settings override this render without rewriting the scene. The **Render Preview** shortcut uses a small frame matching the scene’s format. It recognizes 640 × 268, 2048 × 858 and 4096 × 1716 as Scope. Other sizes use the 16∶9 preview. A/B trials and sweeps still use 16∶9. **Pin A** uses the selection in the main editor. **Sweep** opens the last sheet. Start a new sweep in the [A/B workspace](#roughness-sweeps).
 
 | Control | Effect |
 | --- | --- |
-| Frame, samples, workers and seed | 640 × 360 through 3840 × 2160, 1–4096 samples per pixel, 1–8 workers and a 32-bit unsigned seed. Two workers by default. |
+| Frame, samples, workers and seed | 16∶9 up to 3840 × 2160 or Scope up to 4096 × 1716, 1–4096 samples per pixel, 1–8 workers and a 32-bit unsigned seed. Two workers by default. |
 | Adaptive sampling | Enables the renderer's adaptive pilot and uses the samples field as a cap. Enabling it raises a cap of 80 or less to 128. The starting tolerance is 0.085. |
 | Path sampling RNG | Forces path-addressed streams. Leaving it off respects the scene clock. |
 | Dome MIS | Samples the environment and the material. Heated air requires it. Turning it off disables glass splitting and caustic proposals. |
@@ -475,7 +512,7 @@ The renderer traces interleaved positions across the frame. The first view is co
 ### Pause and resume
 
 1. Click **Pause** in Render Preview or the A/B workspace. Wait for **Paused** and the **Resume** button. In A/B the message reads **Saved. Safe to quit and resume later.** You can now close Studio or restart the Mac.
-2. With the window still open, click **Resume**. After reopening Studio, choose **File → Paused A/B Trials**, select the scene and stage, then click **Resume**. For a standalone preview, select its entry in **File → Resume Paused Preview** to resume immediately.
+2. With the window still open, click **Resume**. After reopening Studio, choose **Render → Paused A/B Trials**, select the scene and stage, then click **Resume**. For a standalone preview, select its entry in **Render → Resume Paused Preview** to resume immediately.
 3. Keep the same checkout, renderer executable, assets and saved trial folder. Studio uses the frozen scene, including any unsaved edits it captured. Save your editable document separately if you want those edits back in the viewport.
 
 You can also press **⌘Q → Pause and Quit** while Studio is rendering. Studio waits for the save, then checks for unsaved edits. **Keep Rendering** cancels the quit request.
@@ -492,7 +529,7 @@ For a standalone seeded still, combine `--live-view /path/to/new.vxlive` with `-
 
 **Reopen Studio after a crash or restart.** Studio first checks for a running [Render Wrangler queue](#render-wrangler). Otherwise it looks for the most recent interrupted preview or standalone A/B trial from this checkout and continues it automatically. The A/B viewer shows **AUTO RESUME**. You can open Studio with a different scene. The recovered render uses its saved snapshot. Recovery does not launch Studio at login or restore unsaved edits to your document.
 
-Studio respects **Pause** and **Stop**. Command-line trials require an explicit `--resume-ab`. To return to an older recoverable job, use **File → Paused A/B Trials** or **File → Resume Paused Preview**. A renderer failure while Studio remains open needs manual review. Check the render log before retrying.
+Studio respects **Pause** and **Stop**. Command-line trials require an explicit `--resume-ab`. To return to an older recoverable job, use **Render → Paused A/B Trials** or **Render → Resume Paused Preview**. A renderer failure while Studio remains open needs manual review. Check the render log before retrying.
 
 Each job records its stage before launching vxR. A surviving renderer holds the same lock through exit, so even an immediate relaunch must wait before writing. Studio verifies completed stages, keeps their timings and restores the current image from the binary64 journal. Interrupted process time is estimated from the last log or checkpoint write. The monitor thumbnail is only a display aid. A crash during export may require repeating that export.
 
@@ -554,7 +591,7 @@ Keep `images/editor/wrangler.json` and the corresponding folders under `images/e
 
 1. Open [GGX conductors](../scenes/ggx_conductors.vx), select `ball8` (the right-hand copper sphere), press **⌘B** and choose **Shared shader** and **4K UHD**. Check the affected objects. The baseline roughness is 0.238.
 2. Choose **Sweep…**, set **From** to 0.1, **To** to 0.7 and **Values** to 7. **Add Sweep** queues the seven equally spaced values including both endpoints. The supported range is 0 to 1 with 2–15 values in increasing order. Use **Start Queue** if Wrangler is idle.
-3. In Wrangler select any sweep row and click **Contact sheet**. **File → Sweep Contact Sheet** (⇧⌘J) opens the latest sweep. The menu lists archived sweeps. Each finished tile appears after its pin, controls, output hashes and linear files pass verification. Reordering pending jobs preserves the sheet order. Removing an unfinished row leaves a gap.
+3. In Wrangler select any sweep row and click **Contact sheet**. **Render → Sweep Contact Sheet** (⇧⌘J) opens the latest sweep. The menu lists archived sweeps. Each finished tile appears after its pin, controls, output hashes and linear files pass verification. Reordering pending jobs preserves the sheet order. Removing an unfinished row leaves a gap.
 4. Scroll over a tile to zoom the set around the pointer. Drag to pan. Click to pin a pixel across all tiles. **Patch** averages a 54 × 54 region at 4K or 9 × 9 in preview, clipped at the edges. **1:1** centers on the probe at one image pixel per view point. **Fit** restores the full composition. Double-click a B tile to review the original pair.
 5. Once every variant verifies, **Save sheet** exports the current crop as a 3840 × 2160 display PNG and writes full-precision linear measurements to `measurements.csv`. **Show files** reveals the export in `images/editor/sweeps/<sweep ID>/<export ID>/`. Row IDs locate the raw `A.npy` and `B.npy` in `images/editor/ab/<trial ID>/`. Keep the sweep manifest, queue and trial folders together.
 
@@ -566,7 +603,7 @@ Studio runs one vxR process at a time with two workers, BVH acceleration, 16 sam
 
 Sweeps can reuse matching controls from a saved queue comparison. Studio checks the pin, source, selection, scope, renderer, assets and settings, copies the controls into the new trial and verifies the copies before B. Reused legs have zero process seconds and `results.json` records `controlsFrom`. Older pins without traversal overrides are treated as using defaults.
 
-Each run has its own folder under `images/editor/ab/`. **Files** reveals the recipe. **File → Reopen Last A/B Trial** (⇧⌘B) recalls the last completed comparison you viewed. **Trials** lists recent runs, including command-line renders. Select a running trial to follow its progress. Closing an attached viewer leaves the external process running. Choose **Open Trial…** to browse for another `trial.json`. Opening a trial leaves the current scene in place. To apply a result, open the same source with the same edits as the pin. Asset files stay at their original locations.
+Each run has its own folder under `images/editor/ab/`. **Files** reveals the recipe. **Render → Reopen Last A/B Trial** (⇧⌘B) recalls the last completed comparison you viewed. **Trials** lists recent runs, including command-line renders. Select a running trial to follow its progress. Closing an attached viewer leaves the external process running. Choose **Open Trial…** to browse for another `trial.json`. Opening a trial leaves the current scene in place. To apply a result, open the same source with the same edits as the pin. Asset files stay at their original locations.
 
 | File | Contents |
 | --- | --- |

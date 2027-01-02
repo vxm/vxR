@@ -4,6 +4,19 @@ Use `.vxb` for a Studio scene with a typed binary index. Use `.vx` for the rende
 
 VXB 1 stores references to external assets. Moving the file alone may break relative paths. Use Studio’s copy workflow when changing directories. The binary index duplicates some source information and can make the file larger. Studio currently verifies it by parsing the source on open. Faster loading and direct renderer access remain future work.
 
+## What comes back on reopen
+
+| Data | Owner and location |
+| --- | --- |
+| Geometry, transforms, instances, groups, shaders, node connections, camera, lights and authored render settings | The scene. Both formats store the same authored values and references. |
+| Meshes, HDR skies, textures, height and stain maps, density data and lens files | External assets. Studio adjusts recognized relative references on **Save a Copy** or conversion to another folder. |
+| Particle and crowd snapshots | Baking writes ordinary static instances to the document. Save it to keep them. A snapshot does not contain velocities, decisions or the rest of the simulation. |
+| Meeting evidence, timing comparisons and memory | Separate logs and series files. Open the log or memory in Interaction Lab to continue the study. |
+| Render overrides, paused films, A/B pins, measurements, sweeps and outputs | The render or comparison run owns its snapshots, recovery records and results. Continue through the Render menu or Wrangler. Converting the scene does not migrate the queue. |
+| Current selection, viewport navigation, card positions, unbaked lab controls and undo history | Session state. VXB 1 does not serialize it. |
+
+The [Studio guide](README.md#saving-and-converting-scenes) covers conversion in the app and at the command line. To check a byte-exact round trip across folders, write the final text copy back into the first folder under a fresh name. Asset path rebasing can normalize a path spelling even when it still resolves to the same file.
+
 ## Byte layout
 
 All numbers are little-endian. Lengths count bytes. There is no alignment padding or string terminator. Fields follow the order in each table.
