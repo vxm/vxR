@@ -57,14 +57,32 @@ NSBitmapImageRep *difference(const ABPixels &pixels) {
 std::filesystem::path master(NSString *png) {
     return [png.stringByDeletingPathExtension stringByAppendingPathExtension:@"npy"].fileSystemRepresentation;
 }
+
+NSBitmapImageRep *mapped(const ABPixels &image,bool right,ABDisplay display,NSPoint &peak,
+                         const std::atomic_bool &cancel) {
+    auto rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+        pixelsWide:image.width pixelsHigh:image.height bitsPerSample:8 samplesPerPixel:3
+        hasAlpha:NO isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:24];
+    if (!rep.bitmapData) throw std::runtime_error("Cannot allocate the raw display image.");
+    double brightest=-INFINITY;
+    for (size_t y=0;y<image.height;++y) {
+        if (cancel.load(std::memory_order_relaxed)) return nil;
+        auto dst=rep.bitmapData+y*rep.bytesPerRow;
+        for (size_t x=0;x<image.width;++x) {
+            const auto pixel=right?image.b(x,y):image.a(x,y);
+            const auto intensity=luminance(pixel);
+            if (intensity>brightest) {
+                brightest=intensity;
+                peak=NSMakePoint(x,y);
+            }
+            const auto color=displayRGB(pixel,display);
+            for (auto channel:color) *dst++=channel;
+        }
+    }
+    return [rep bitmapImageRepByRetaggingWithColorSpace:NSColorSpace.sRGBColorSpace] ?: rep;
+}
 }
 
-@interface ABCanvasContent : NSObject {
-@public
-    studio::ABPixels pixels;
-    NSBitmapImageRep *a,*b,*delta;
-}
-@end
 @implementation ABCanvasContent
 @end
 
@@ -94,11 +112,11 @@ std::filesystem::path master(NSString *png) {
     try {
         if (!aPNG.length || !bPNG.length) throw std::runtime_error("Missing preview path.");
         auto data=[ABCanvasContent new];
-        data->pixels=studio::ABPixels::load(master(aPNG),master(bPNG));
-        data->a=preview(aPNG,data->pixels);
+        data->pixels=std::make_shared<ABPixels>(ABPixels::load(master(aPNG),master(bPNG)));
+        data->a=preview(aPNG,*data->pixels);
         if (![aPNG isEqualToString:bPNG]) {
-            data->b=preview(bPNG,data->pixels);
-            data->delta=difference(data->pixels);
+            data->b=preview(bPNG,*data->pixels);
+            data->delta=difference(*data->pixels);
         }
         return data;
     } catch (const std::exception &e) {
@@ -107,6 +125,32 @@ std::filesystem::path master(NSString *png) {
     }
 }
 
++ (ABCanvasContent *)rawA:(NSString *)aNPY b:(NSString *)bNPY reuse:(ABCanvasContent *)source
+                  display:(ABDisplay)settings cancel:(const std::atomic_bool &)cancel {
+    auto data=[ABCanvasContent new];
+    data->pixels=source?source->pixels:std::make_shared<ABPixels>(
+        ABPixels::load(aNPY.fileSystemRepresentation,bNPY.fileSystemRepresentation));
+    data->rawLabel=[NSString stringWithFormat:@"RGB64    ·    %+.2f EV",settings.ev];
+    data->a=mapped(*data->pixels,false,settings,data->peakA,cancel);
+    if (!data->a) return nil;
+    if (![aNPY isEqual:bNPY]) {
+        data->b=mapped(*data->pixels,true,settings,data->peakB,cancel);
+        if (!data->b) return nil;
+        data->delta=source?source->delta:difference(*data->pixels);
+    }
+    return data;
+}
+- (ABCanvasContent *)content { return _data; }
+- (void)focusPeak:(BOOL)second {
+    if (!_data || !_data->rawLabel || (second && !_b)) return;
+    const auto point=second?_data->peakB:_data->peakA;
+    _view.zoomAt(8,_view.middle());
+    _view.focus({point.x+.5,point.y+.5});
+    [self zoomUpdated];
+    const auto pixel=second?_data->pixels->b(point.x,point.y):_data->pixels->a(point.x,point.y);
+    if (_readout) _readout([NSString stringWithFormat:@"%@ peak Y  %.7g   (%.0f, %.0f)    RGB  %.6g  %.6g  %.6g",
+                            second?@"B":@"A",luminance(pixel),point.x,point.y,pixel[0],pixel[1],pixel[2]]);
+}
 - (void)present:(ABCanvasContent *)content {
     _captionA=_captionB=nil;
     _data=content;
@@ -116,7 +160,7 @@ std::filesystem::path master(NSString *png) {
     _blinking=_dragging=_panning=NO;
     if (_data) {
         // Receiving B for a frame already being inspected must not reset A's view.
-        _view.image(_data->pixels.width,_data->pixels.height);
+        _view.image(_data->pixels->width,_data->pixels->height);
         [self summary];
     } else {
         _view.image(0,0);
@@ -133,7 +177,7 @@ std::filesystem::path master(NSString *png) {
     [self present:data];
     return data!=nil;
 }
-- (const studio::ABPixels *)comparison { return _b ? &_data->pixels : nullptr; }
+- (const studio::ABPixels *)comparison { return _b ? _data->pixels.get() : nullptr; }
 - (void)setMode:(NSInteger)value {
     _mode=value;
     _blinking=_dragging=_panning=NO;
@@ -193,7 +237,7 @@ std::filesystem::path master(NSString *png) {
         [self addCursorRect:[self readoutRect:i] cursor:NSCursor.pointingHandCursor];
 }
 - (void)drawMarks:(NSRect)r visible:(NSRect)visible {
-    const auto &pixels=_data->pixels;
+    const auto &pixels=*_data->pixels;
     const auto size=pixels.patchSize();
     const auto scale=_view.scale();
     for (NSUInteger i=0;i<_points.count;++i) {
@@ -278,11 +322,11 @@ std::filesystem::path master(NSString *png) {
     } else {
         draw(mode==1 ? _a : _b,visible);
         caption(mode==1 ? a : b,left,top,NSColor.whiteColor);
-        caption(@"Display PNG",right,top,soft,1);
+        caption(_data->rawLabel ?: @"Display PNG",right,top,soft,1);
     }
     if (_points.count) [self drawMarks:r visible:visible];
     else {
-        auto n=_data->pixels.patchSize();
+        auto n=_data->pixels->patchSize();
         caption([NSString stringWithFormat:@"Shift-click to mark up to three %zu × %zu patches",n,n],
                 mid,NSMaxY(self.bounds)-strip/2,soft,.5);
     }
@@ -299,7 +343,7 @@ std::filesystem::path master(NSString *png) {
 
 - (void)summary {
     if (!_readout || !_a) return;
-    const auto &pixels=_data->pixels;
+    const auto &pixels=*_data->pixels;
     NSString *warning=pixels.blackA && pixels.blackB ? @"All black" :
                       pixels.blackA ? @"A is black" : pixels.blackB ? @"B is black" : @"";
     NSString *stats=!_b ? @"A only" : pixels.identical ? @"Identical    Δ = 0" :
@@ -334,7 +378,7 @@ std::filesystem::path master(NSString *png) {
         [self setNeedsDisplayInRect:reticleRect(_reticle)];
     }
     if (!_readout) return;
-    const auto &pixels=_data->pixels;
+    const auto &pixels=*_data->pixels;
     auto a=pixels.a(x,y), b=pixels.b(x,y), d=pixels.delta(x,y);
     NSString *left=[NSString stringWithFormat:@"(%zu, %zu)  A  %.4g %.4g %.4g",x,y,a[0],a[1],a[2]];
     _readout(!_b ? left : [left stringByAppendingFormat:@"   B  %.4g %.4g %.4g   Δ  %+.3g %+.3g %+.3g",
@@ -360,7 +404,7 @@ std::filesystem::path master(NSString *png) {
     if (!_a || ![self.window makeFirstResponder:self]) return;
     _dragging=_panning=NO;
     _last=[self convertPoint:event.locationInWindow fromView:nil];
-    const auto &pixels=_data->pixels;
+    const auto &pixels=*_data->pixels;
     for (NSUInteger i=0;i<_points.count;++i) {
         if (!NSMouseInRect(_last,[self readoutRect:i],YES)) continue;
         // Center on the measured area, whose center is between pixels for a 54-wide box.

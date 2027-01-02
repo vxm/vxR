@@ -119,6 +119,13 @@ type = "vxShader"
     bool rejected=false;
     try { validatePreview(copy); } catch (const std::runtime_error &) { rejected=true; }
     check(rejected,"Preview without settings");
+    for (auto key:{"dollyStart","dollyEnd"}) {
+        auto still=doc;
+        still.append(std::string("node\n{\nname = \"dolly_test\"\ntype = \"vxClock\"\nstart = 0\nend = 1\n")+key+" = 0.0\n}\n");
+        bool dolly=false;
+        try { validatePreview(still); } catch (const std::runtime_error &) { dolly=true; }
+        check(dolly,"Even a single dolly frame cannot use live preview");
+    }
     auto other=items(rebased,root/"editor");
     for (size_t i=0;i<scene.size();++i)
         check(other.at(i).key==scene[i].key,"Asset changed on save");

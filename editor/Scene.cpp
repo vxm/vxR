@@ -306,7 +306,8 @@ void validatePreview(const Document &doc) {
     int settings=0;
     for (const auto &node:doc.nodes()) if (node.active()) {
         if (node.type=="vxRenderSettings") ++settings;
-        if (node.type=="vxClock" && (number(node,"end",1)-number(node,"start")!=1 || !node.get("dolly").empty()))
+        if (node.type=="vxClock" && (number(node,"end",1)-number(node,"start")!=1 ||
+            !node.get("dollyStart").empty() || !node.get("dollyEnd").empty() || !node.get("dolly").empty()))
             throw std::runtime_error("Studio previews support single-frame scenes. Use vxR for sequences.");
     }
     if (settings!=1) throw std::runtime_error("A preview needs one active render settings node.");

@@ -10,6 +10,9 @@
 #include "InstanceBake.h"
 #include "NodeGraph.h"
 #import "LiveRenderView.h"
+#import "RenderSetup.h"
+#import "RenderInspector.h"
+#include "RenderLayers.h"
 #import "SavedGroupsView.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <QuartzCore/QuartzCore.h>
@@ -76,8 +79,11 @@ NSDictionary *previewRecord(NSString *folder) {
     auto attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
     if (![attrs.fileType isEqual:NSFileTypeRegular] || attrs.fileSize>65536) return nil;
     auto record=[NSDictionary dictionaryWithContentsOfFile:path];
-    if (![record[@"format"] isEqual:@"vxRStudio.Preview.1"] ||
-        ![record[@"name"] isKindOfClass:NSString.class] ||
+    if ([record[@"format"] isEqual:@"vxRStudio.Preview.2"]) {
+        try { RenderRecipe::decode(record[@"recipe"]); }
+        catch (const std::exception &) { return nil; }
+    } else if (![record[@"format"] isEqual:@"vxRStudio.Preview.1"] || record[@"recipe"]) return nil;
+    if (![record[@"name"] isKindOfClass:NSString.class] ||
         ![record[@"digest"] isKindOfClass:NSData.class] ||
         ([record[@"running"] isEqual:@YES] &&
             (![record[@"renderer"] isKindOfClass:NSData.class] || [record[@"renderer"] length]!=CC_SHA256_DIGEST_LENGTH)) ||
@@ -187,6 +193,10 @@ NSString *symbol(const std::string &type) {
     NSUInteger _initialRequest;
     NSPanel *_resultPanel;
     LiveRenderView *_livePreview;
+    RenderInspector *_rawInspector;
+    NSButton *_inspectPreview;
+    NSTextField *_previewInfo;
+    RenderRecipe _draftRecipe,_activeRecipe;
     NSButton *_stopPreview,*_revealPreview,*_pausePreview;
     NSTimer *_previewTimer;
     BOOL _stopping,_pausing,_quitWhenSaved;
@@ -245,6 +255,13 @@ NSString *symbol(const std::string &type) {
     [edit addItemWithTitle:@"New Mesh Instance" action:@selector(newInstance:) keyEquivalent:@"D"].target=self;
     [edit addItemWithTitle:@"New Group from Selection…" action:@selector(newGroup:) keyEquivalent:@"g"].target=self;
     [edit addItemWithTitle:@"Delete Node…" action:@selector(remove:) keyEquivalent:@"\x7f"].target=self;
+    auto render=group(@"Render");
+    [render addItemWithTitle:@"Render Setup…" action:@selector(renderSetup:) keyEquivalent:@"R"].target=self;
+    [render addItemWithTitle:@"Inspect RGB64…" action:@selector(openMasters:) keyEquivalent:@"u"].target=self;
+    [render addItem:[NSMenuItem separatorItem]];
+    [render addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@""].target=self;
+    [render addItemWithTitle:@"Render Wrangler…" action:@selector(showWrangler:) keyEquivalent:@""].target=self;
+    [render addItemWithTitle:@"Sweep Contact Sheet…" action:@selector(lastSweep:) keyEquivalent:@""].target=self;
     auto scene=group(@"Scene");
     [scene addItemWithTitle:@"Node Editor…" action:@selector(showNodes:) keyEquivalent:@"n"].target=self;
     [scene addItemWithTitle:@"Particle Lab…" action:@selector(showParticles:) keyEquivalent:@"p"].target=self;
@@ -276,8 +293,11 @@ NSString *symbol(const std::string &type) {
     button(header,@"Save a Copy…",NSMakeRect(273,10,114,32),self,@selector(saveCopy:));
     _undo=button(header,@"Undo",NSMakeRect(402,10,64,32),self,@selector(undo:));
     _redo=button(header,@"Redo",NSMakeRect(465,10,64,32),self,@selector(redo:));
-    _feedback=label(header,@"",NSMakeRect(545,16,w-1010,20),12);
+    _feedback=label(header,@"",NSMakeRect(545,16,w-1095,20),12);
     _feedback.autoresizingMask=NSViewWidthSizable;
+    auto setup=button(header,@"Setup…",NSMakeRect(w-545,9,83,34),self,@selector(renderSetup:));
+    setup.autoresizingMask=trailing;
+    setup.toolTip=@"Render settings, light paths and scene controls (⇧⌘R)";
     auto graph=button(header,@"Nodes…",NSMakeRect(w-460,9,83,34),self,@selector(showNodes:));
     graph.autoresizingMask=trailing;
     graph.toolTip=@"Inspect and edit scene connections (⌘N)";
@@ -1465,6 +1485,47 @@ NSString *symbol(const std::string &type) {
     }
     if (!entries.count) [menu addItemWithTitle:@"No paused previews" action:nil keyEquivalent:@""];
 }
+- (void)inspectA:(NSString *)a b:(NSString *)b content:(ABCanvasContent *)content
+           marks:(NSArray *)marks origin:(NSString *)origin {
+    if (!_rawInspector) _rawInspector=[RenderInspector new];
+    [_rawInspector showA:a b:b content:content marks:marks origin:origin];
+}
+- (void)openMasters:(id)sender {
+    auto panel=[NSOpenPanel openPanel];
+    panel.allowedFileTypes=@[@"npy"];
+    panel.title=@"Inspect one RGB64 master or compare two";
+    panel.message=@"Choose one or two vxR NPY files. Matching light paths are discovered alongside the masters.";
+    panel.allowsMultipleSelection=YES;
+    panel.directoryURL=[NSURL fileURLWithPath:ns((root()/"images").string())];
+    if ([panel runModal]!=NSModalResponseOK || !panel.URLs.count) return;
+    if (panel.URLs.count>2) { alert(@"Select at most two RGB64 masters."); return; }
+    [self inspectA:panel.URLs.firstObject.path b:panel.URLs.lastObject.path content:nil marks:nil
+            origin:@"Imported    ·    Render settings unverified"];
+}
+- (void)inspectPreview:(id)sender {
+    auto path=[_previewPath.stringByDeletingPathExtension stringByAppendingPathExtension:@"npy"];
+    [self inspectA:path b:path content:nil marks:nil origin:@"Studio still    ·    RGB64"];
+}
+- (void)renderSetup:(id)sender {
+    if (![_window makeFirstResponder:_viewport] || _window.attachedSheet) return;
+    auto panel=[[RenderSetup alloc] initWithDocument:_doc name:ns(_path.filename().string()) recipe:_draftRecipe];
+    [_window makeKeyAndOrderFront:nil];
+    [_window beginSheet:panel.window completionHandler:^(NSModalResponse result) {
+        const auto action=static_cast<SetupAction>(result);
+        if (action==SetupAction::cancel) return;
+        self->_draftRecipe=panel.recipe;
+        switch (action) {
+            case SetupAction::render: [self startPreview:nil interaction:nil recipe:panel.recipe]; break;
+            case SetupAction::node: [self pick:panel.nodeIndex]; break;
+            case SetupAction::compare: [self pinA:nil]; break;
+            case SetupAction::graph: [self showNodes:nil]; break;
+            case SetupAction::queue: [self showWrangler:nil]; break;
+            case SetupAction::sweep: [self lastSweep:nil]; break;
+            case SetupAction::inspect: [self openMasters:nil]; break;
+            case SetupAction::cancel: break;
+        }
+    }];
+}
 - (void)watchPreview:(NSString *)path previous:(NSString *)previous {
     _previewPath=path;
     _pausedFolder=nil;
@@ -1474,14 +1535,17 @@ NSString *symbol(const std::string &type) {
             backing:NSBackingStoreBuffered defer:NO];
         _resultPanel.title=@"vxR    /    Render Preview";
         _resultPanel.releasedWhenClosed=NO;
-        _resultPanel.minSize=NSMakeSize(650,340);
+        _resultPanel.minSize=NSMakeSize(765,340);
         [_resultPanel center];
         auto v=_resultPanel.contentView;
         background(v,0x12151a);
         _livePreview=[[LiveRenderView alloc] initWithFrame:NSMakeRect(0,44,800,511)];
         _livePreview.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         [v addSubview:_livePreview];
-        label(v,@"640 × 360    ·    16 spp    ·    2 workers",NSMakeRect(15,12,243,19),12);
+        _previewInfo=label(v,@"",NSMakeRect(15,12,283,19),12);
+        _previewInfo.autoresizingMask=NSViewWidthSizable;
+        _inspectPreview=button(v,@"Inspect RGB64",NSMakeRect(299,6,125,31),self,@selector(inspectPreview:));
+        _inspectPreview.autoresizingMask=NSViewMinXMargin;
         _pausePreview=button(v,@"Pause",NSMakeRect(426,6,110,31),self,@selector(togglePreviewPause:));
         _stopPreview=button(v,@"Stop Render",NSMakeRect(540,6,123,31),self,@selector(stopPreview:));
         _revealPreview=button(v,@"Reveal Files",NSMakeRect(667,6,121,31),self,@selector(reveal:));
@@ -1495,9 +1559,13 @@ NSString *symbol(const std::string &type) {
     _stopPreview.hidden=NO;
     _stopPreview.enabled=YES;
     _revealPreview.enabled=NO;
-    [_livePreview begin:@"Render Preview"];
+    _inspectPreview.enabled=NO;
+    _previewInfo.stringValue=[NSString stringWithFormat:@"%u × %u   ·   %@%u spp   ·   %u worker%@",
+        _activeRecipe.width,_activeRecipe.height,_activeRecipe.adaptive?@"≤ ":@"",_activeRecipe.samples,
+        _activeRecipe.workers,_activeRecipe.workers==1?@"":@"s"];
+    [_livePreview begin:_activeRecipe.paths?@"Render + paths":@"Render Preview"];
     if (previous) {
-        [_livePreview refresh:previous width:640 height:360];
+        [_livePreview refresh:previous width:_activeRecipe.width height:_activeRecipe.height];
         [_livePreview restoring];
     }
     __weak Studio *weak=self;
@@ -1508,7 +1576,7 @@ NSString *symbol(const std::string &type) {
 }
 - (void)refreshPreview {
     [_livePreview refresh:[_previewPath.stringByDeletingPathExtension stringByAppendingPathExtension:@"vxlive"]
-                   width:640 height:360];
+                   width:_activeRecipe.width height:_activeRecipe.height];
 }
 - (void)stopPreview:(id)sender {
     if (!_task) { [_resultPanel close]; return; }
@@ -1544,6 +1612,9 @@ NSString *symbol(const std::string &type) {
     [self startPreview:paused interaction:nil];
 }
 - (void)startPreview:(NSString *)paused interaction:(NSString *)interaction {
+    [self startPreview:paused interaction:interaction recipe:RenderRecipe{}];
+}
+- (void)startPreview:(NSString *)paused interaction:(NSString *)interaction recipe:(RenderRecipe)recipe {
     if (_wrangler.running) { [_wrangler showWindow:nil]; return; }
     if (_workspace.running) { [_workspace showWindow:nil]; return; }
     if (_task) { [_resultPanel makeKeyAndOrderFront:nil]; return; }
@@ -1558,6 +1629,7 @@ NSString *symbol(const std::string &type) {
             const Document &source=staged?*staged:_doc;
             auto base=interaction?fs::path(str(interaction)).parent_path():_path.parent_path();
             validatePreview(source);
+            recipe.validate();
             if (!fs::create_directories(dir)) throw std::runtime_error("The preview folder already exists.");
             writeFile(dir/"preview.vx",copyInDirectory(source,base,dir));
             if (interaction) for (auto log:{"interaction.json","comparison.json"})
@@ -1579,6 +1651,7 @@ NSString *symbol(const std::string &type) {
         NSString *previous=nil;
         if (paused) {
             if (![state[@"digest"] isEqual:digest]) throw std::runtime_error("The paused snapshot has changed or is unavailable.");
+            recipe=state[@"recipe"]?RenderRecipe::decode(state[@"recipe"]):RenderRecipe{};
             if (state[@"renderer"] && ![state[@"renderer"] isEqual:binary])
                 throw std::runtime_error("The renderer changed. Restore the original executable or start a fresh preview.");
             auto attrs=[NSFileManager.defaultManager attributesOfItemAtPath:checkpoint error:nil];
@@ -1599,30 +1672,40 @@ NSString *symbol(const std::string &type) {
         NSTask *task=[NSTask new];
         task.executableURL=[NSURL fileURLWithPath:ns(renderer.string())];
         task.currentDirectoryURL=[NSURL fileURLWithPath:ns(root().string())];
-        task.arguments=previewArguments(path,output,false,live,checkpoint);
+        task.arguments=recipe.arguments(path,output,live,checkpoint);
         bindLiveRenderer(task,lease);
         task.standardOutput=handle; task.standardError=handle;
-        auto record=@{@"format":@"vxRStudio.Preview.1",@"name":name,@"digest":digest,
+        auto record=@{@"format":@"vxRStudio.Preview.2",@"name":name,@"digest":digest,@"recipe":recipe.encode(),
                       @"renderer":binary,@"bytes":state[@"bytes"] ?: @0,
                       @"live":live.lastPathComponent,@"running":@YES};
-        if (!paused) { syncRecoveryFile(path); syncRecoveryFile(dir.parent_path()); }
+        if (!paused) {
+            syncRecoveryFile(path); syncRecoveryFile(dir.parent_path());
+            writePreviewRecord([folder stringByAppendingPathComponent:@"render.plist"],recipe.encode());
+        }
         writePreviewRecord(marker,record);
         fs::remove(dir/"pause.request");
         task.terminationHandler=^(NSTask *finished){
+            // Keep the checkpoint lease while flushing the large masters.
+            // NSTask delivers completion on a background queue.
+            BOOL exported=finished.terminationStatus==0 && [NSFileManager.defaultManager fileExistsAtPath:output];
+            NSString *flushError=nil;
+            if (exported) try {
+                for (auto ext:{"png","exr","npy"}) syncRecoveryFile(dir/(stem+"."+ext));
+                if (recipe.paths) for (auto suffix:renderLayerNames)
+                    syncRecoveryFile(layerPath(dir/(stem+".npy"),suffix));
+                if (recipe.stats) syncRecoveryFile(dir/(stem+".stats.json"));
+                syncRecoveryFile(dir);
+            } catch(const std::exception &e) { flushError=ns(e.what()); }
             dispatch_async(dispatch_get_main_queue(),^{
                 [self->_previewTimer invalidate]; self->_previewTimer=nil;
                 [self refreshPreview];
                 self->_task=nil; self->_renderItem.title=self->_render.title=@"Render Preview";
-                BOOL saved=finished.terminationStatus==0 && [NSFileManager.defaultManager fileExistsAtPath:output];
+                BOOL saved=exported && !flushError;
                 auto files=NSFileManager.defaultManager;
                 BOOL parked=NO;
-                NSString *storageError=nil;
+                NSString *storageError=flushError;
                 try {
                     if (saved || (self->_stopping && !self->_pausing)) {
-                        if (saved) {
-                            for (auto ext:{"png","exr","npy"}) syncRecoveryFile(dir/(stem+"."+ext));
-                            syncRecoveryFile(dir);
-                        }
                         fs::remove(dir/"paused.plist");
                         syncRecoveryFile(dir);
                         fs::remove(dir/"preview.vxcheck");
@@ -1654,6 +1737,7 @@ NSString *symbol(const std::string &type) {
                 self->_stopPreview.enabled=YES;
                 self->_stopPreview.title=@"Close";
                 self->_revealPreview.enabled=YES;
+                self->_inspectPreview.enabled=saved;
                 if (saved) {
                     self->_feedback.stringValue=@"Preview saved in images/editor";
                     [self->_resultPanel orderFront:nil];
@@ -1670,8 +1754,11 @@ NSString *symbol(const std::string &type) {
         };
         NSError *error=nil;
         if (![task launchAndReturnError:&error]) throw std::runtime_error(str(error.localizedDescription));
-        _task=task; _renderItem.title=_render.title=@"Stop Render"; _feedback.stringValue=@"vxR  •  640 × 360  /  16 spp  /  2 threads";
+        _activeRecipe=recipe;
+        _task=task; _renderItem.title=_render.title=@"Stop Render";
         [self watchPreview:output previous:previous];
+        _feedback.stringValue=_previewInfo.stringValue;
+        _feedback.toolTip=log;
         _resultPanel.title=name.length?[@"vxR    /    Render Preview    /    " stringByAppendingString:name]:
                                       @"vxR    /    Render Preview";
     } catch(const std::exception &e) { alert(ns(e.what())); }

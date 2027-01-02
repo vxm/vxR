@@ -1,13 +1,29 @@
 #pragma once
 
 #import <AppKit/AppKit.h>
-namespace studio { struct ABPixels; }
-@class ABCanvasContent;
+#include "ABDisplay.h"
+#include <atomic>
+#include <memory>
 
-// PNGs are for display only. Measurements use the corresponding RGB64 NPY files.
+// Both the PNG comparison and the raw inspector can hold the same immutable
+// masters. Remapping exposure only replaces the small display bitmaps.
+@interface ABCanvasContent : NSObject {
+@public
+    std::shared_ptr<const studio::ABPixels> pixels;
+    NSBitmapImageRep *a,*b,*delta;
+    NSPoint peakA,peakB;
+    NSString *rawLabel;
+}
+@end
+
+// Display bitmaps never enter the measurements.
 @interface ABCanvas : NSView
 // Decode immutable render data on a worker, then present it on the main thread.
 + (ABCanvasContent *)prepareA:(NSString *)aPNG b:(NSString *)bPNG error:(NSString **)error;
++ (ABCanvasContent *)rawA:(NSString *)aNPY b:(NSString *)bNPY reuse:(ABCanvasContent *)source
+                  display:(studio::ABDisplay)settings cancel:(const std::atomic_bool &)cancel;
+@property(nonatomic,readonly) ABCanvasContent *content;
+- (void)focusPeak:(BOOL)second;
 - (void)present:(ABCanvasContent *)content;
 // Passing the same path twice shows A alone while the rest of the trial runs.
 - (BOOL)loadA:(NSString *)aPNG b:(NSString *)bPNG error:(NSString **)error;

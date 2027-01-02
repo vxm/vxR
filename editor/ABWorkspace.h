@@ -1,6 +1,7 @@
 #pragma once
 #import <AppKit/AppKit.h>
 #import "ABTrial.h"
+@class ABCanvasContent;
 
 @protocol ABWorkspaceDelegate
 - (BOOL)draftAvailable;
@@ -11,6 +12,8 @@
 - (void)openTrial:(id)sender;
 - (void)trialMenu:(NSButton *)sender;
 - (void)showWrangler:(id)sender;
+- (void)inspectA:(NSString *)a b:(NSString *)b content:(ABCanvasContent *)content
+           marks:(NSArray *)marks origin:(NSString *)origin;
 - (void)enqueue:(const studio::ABTrial &)trial sweep:(studio::SweepRange)range completion:(void (^)(NSString *,NSUInteger))completion;
 @end
 

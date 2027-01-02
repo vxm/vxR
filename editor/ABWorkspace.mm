@@ -208,9 +208,12 @@ NSString *selectionName(const ABTrial &trial) {
     _readout=text(v,@"",NSMakeRect(325,92,720,18),11);
     _readout.autoresizingMask=grow;
     _readout.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
-    _hints=text(v,@"",NSMakeRect(325,68,720,19),11);
+    _hints=text(v,@"",NSMakeRect(325,68,592,19),11);
     _hints.autoresizingMask=grow;
-    [controls addObjectsFromArray:@[_canvas,_readout,_hints,_zoom]];
+    auto raw=button(v,@"Inspect RGB64",NSMakeRect(918,61,130,30),self,@selector(inspectRaw:));
+    raw.autoresizingMask=right;
+    raw.toolTip=@"Open the unfiltered masters with linked exposure, channel isolation and the current marks.";
+    [controls addObjectsFromArray:@[_canvas,_readout,_hints,_zoom,raw]];
     _inspection=controls.copy;
     _liveNote=text(v,@"Early blocks fill from nearby samples. Linear Y uses only traced pixels before denoising.",
                    NSMakeRect(325,79,720,20),12);
@@ -250,8 +253,16 @@ NSString *selectionName(const ABTrial &trial) {
 - (void)actual:(id)sender { [_canvas actualPixels]; [self.window makeFirstResponder:_canvas]; }
 - (void)zoomIn:(id)sender { [_canvas zoomIn]; [self.window makeFirstResponder:_canvas]; }
 - (void)zoomOut:(id)sender { [_canvas zoomOut]; [self.window makeFirstResponder:_canvas]; }
+- (void)inspectRaw:(id)sender {
+    if (!_canvas.content) { [self message:@"Wait for the first render to finish."]; return; }
+    auto master=[&](const char *leg) {
+        return [_trial.png(leg).stringByDeletingPathExtension stringByAppendingPathExtension:@"npy"];
+    };
+    [_editor inspectA:master("A") b:master(_canvas.comparison?"B":"A") content:_canvas.content
+                 marks:_canvas.points origin:@"A/B trial    ·    Unfiltered masters"];
+}
 - (void)patchHint:(BOOL)uhd {
-    _hints.stringValue=[NSString stringWithFormat:@"Scroll or pinch to zoom   ·   ⌥ drag to pan   ·   Space to blink   ·   ⇧ click marks %@   ·   Click a reading to jump",
+    _hints.stringValue=[NSString stringWithFormat:@"Scroll to zoom   ·   ⌥ drag to pan   ·   Space to blink   ·   ⇧ click marks %@   ·   Click a reading to jump",
                         uhd?@"54 × 54":@"9 × 9"];
 }
 - (void)updateBudget {
