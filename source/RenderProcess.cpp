@@ -1139,6 +1139,11 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		const bool sun = m_scene->heatedAir() ? sky->onSun(endpoint) : sky->sunPdf(*transmitted, brdf.normal()) > 0;
 		const auto le = sun ? sky->sunDiskRadiance() : sky->lightRadiance(endpoint);
 		VXR_RECORD(sun ? "poreSun" : "poreSky",le,endpoint.dot(sky->sunDirection()));
+#ifdef VXR_REPLAY
+		if (Replay::separatePoreSun && sky->hasSun() &&
+			endpoint.dot(sky->sunDirection()) >= Mis::sunCosRadius(25*sky->sunSolidAngle()))
+			return Color::zero;
+#endif
 		return m_scene->propagate(le, next);
 	}
 	RadianceSum result;

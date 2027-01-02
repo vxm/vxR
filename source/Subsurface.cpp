@@ -110,7 +110,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 	const auto *placements = connected ? walk->placements : nullptr;
 	bool guideSun = walk && walk->sunSolidAngle > 0;
 #ifdef VXR_REPLAY
-	if (Replay::reference) guideSun = false;
+	if (Replay::control == Replay::Control::Isotropic) guideSun = false;
 #endif
 	auto gridPoint = [&] { return SandPacking::rotate(bed.materialPosition(p)/spacing); };
 	SandPacking::Grain grain;
@@ -144,6 +144,9 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 	// A blocked, long or ambiguous connection falls back to ordinary
 	// Fresnel sampling. No contribution is dropped at the search limit.
 	auto splitPore = [&](const v3s &reflected, scalar fresnel) {
+#ifdef VXR_REPLAY
+		if (Replay::reference()) return false;
+#endif
 		if (!placements || !guideSun ||
 			reflected.dot(walk->sun) < Mis::sunCosRadius(25*walk->sunSolidAngle)) return false;
 		const auto v = SandPacking::rotate(bed.materialVector(reflected)/spacing);
@@ -188,7 +191,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		{
 			auto q = SandSampling::survival(leg,weight,solarFlight);
 #ifdef VXR_REPLAY
-			if (Replay::reference) q = Replay::survival(leg);
+			if (Replay::reference()) q = Replay::survival(leg);
 #endif
 			VXR_RECORD("roulette",weight,leg,q,&bed);
 			if (MU::getRand() >= q) return false;
@@ -342,7 +345,20 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 				const auto local = (origin+velocity*(length/speed)-*grain)/packing.radius;
 				const auto world = bed.worldNormal(SandPacking::unrotate(local));
 				const auto offset = world.dot(world) > 0 ? world.unit()*local.length() : v3s::zero;
-				const auto cone = SandSampling::guide(offset,walk->sun,walk->sunSolidAngle,bedIor,index);
+				auto cone = SandSampling::guide(offset,walk->sun,walk->sunSolidAngle,bedIor,index);
+#ifdef VXR_REPLAY
+				// Change both proposal mass and support. Use the modified
+				// distribution in the draw and in its mixture density.
+				if (Replay::control == Replay::Control::Narrow && cone.probability > 0)
+				{
+					const auto narrower = Mis::sunCosRadius(1.5625*walk->sunSolidAngle);
+					if (narrower < 1)
+					{
+						cone.cosRadius = narrower;
+						cone.probability *= 2;
+					}
+				}
+#endif
 				if (cone.probability > 0)
 				{
 					PathRng::Scope branch(PathRng::kSandGuide);

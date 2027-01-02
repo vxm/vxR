@@ -10,9 +10,15 @@
 namespace vxCore::Replay
 {
 inline std::ostream *output = nullptr;
-// Sparse validation only. No sun targeting, no split, and a separately
-// chosen length-only survival schedule to check the production estimator.
-inline bool reference = false;
+// Both controls sample one Fresnel branch and use a separately chosen
+// length-only survival schedule. Only the second targets the solar disk.
+enum class Control { Production, Isotropic, Narrow };
+inline Control control = Control::Production;
+inline bool reference() { return control != Control::Production; }
+// Diagnostic complement of the narrow solar region seen *through pore
+// air*. Subtract this pass from an identical full replay to recover
+// that source contribution. Do not change any proposal or visibility.
+inline bool separatePoreSun = false;
 inline scalar survival(unsigned leg)
 {
     if (leg < 192) return 1;

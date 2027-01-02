@@ -50,14 +50,16 @@ int main(int argc, char **argv)
     using namespace vxCompute;
     try
     {
-        if (argc < 7 || argc > 9)
-            throw std::runtime_error("Usage: vxr_replay scene.vx pixels.xy samples seed output.txt workers [--means] [--reference]");
+        if (argc < 7 || argc > 10)
+            throw std::runtime_error("Usage: vxr_replay scene.vx pixels.xy samples seed output.txt workers [--means] [--reference|--narrow-reference] [--exclude-pore-sun]");
         bool means = false;
         for (int i=7; i<argc; ++i)
         {
             const std::string option(argv[i]);
             if (option == "--means" && !means) means = true;
-            else if (option == "--reference" && !Replay::reference) Replay::reference = true;
+            else if (option == "--reference" && !Replay::reference()) Replay::control = Replay::Control::Isotropic;
+            else if (option == "--narrow-reference" && !Replay::reference()) Replay::control = Replay::Control::Narrow;
+            else if (option == "--exclude-pore-sun" && !Replay::separatePoreSun) Replay::separatePoreSun = true;
             else throw std::invalid_argument("Invalid or repeated option: " + option);
         }
         auto number = [](const std::string &s) {
