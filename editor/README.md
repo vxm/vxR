@@ -52,6 +52,8 @@ The app expects this checkout to remain at its build location. If macOS requests
 | ⌘Z / ⇧⌘Z | Undo / redo a scene edit |
 | ⌘O / ⌘S / ⇧⌘S | Open / save / save a copy |
 | ⌘R | Start or stop a preview |
+| ⇧⌘R | Open Render Setup for a custom still or find a scene control |
+| ⌘U | Inspect one or two existing vxR RGB64 masters |
 
 ## Transform handles
 
@@ -411,13 +413,43 @@ The viewport uses approximate materials and a directional key that rotates with 
 
 To see HDR illumination, bounce light and traced optics, build the main renderer at `build/vxR` using the [repository instructions](../README.md). The preview button runs a single-frame, single-settings scene at 640 × 360, 16 samples per pixel, seed 271828 and two workers. Each run writes a unique folder under `images/editor/` containing the scene snapshot, log, display PNG, float32 EXR and unfiltered float64 RGB NPY. **Reveal Files** opens that folder. Sun Court uses the local Kloofendal 8K EXR specified in its scene file. Sequence rendering stays in the main renderer.
 
+### Render Setup
+
+Choose **Render → Render Setup…** (⇧⌘R) or **Setup…** in the toolbar. The scene browser on the right lists categories found in the open document, including unsaved changes. Search within a category and double-click a row or press **Inspect Node**. The panel closes and Studio selects that node in the existing inspector. Inactive nodes are labeled. A category describes authored controls. It cannot tell you whether a given surface is in view or an estimator contributed light.
+
+Try [Sun Court](../scenes/brutalist/court.vx). Look under **Camera & lenses** for the camera, **Dome & images** for daylight, **Texture maps** for the cement, **Sand & quartz** for the material and **Height fields** for the displaced floor. In [Garden](../scenes/garden_glass/quartz-triplet.vx), use **Glass engraving** to find the fracture clouds and their shader. Use **Render settings** for scene controls such as bounce depth. Field edits use the normal document undo and save commands.
+
+On the left, choose the settings for **Render Still**. The settings override this render without rewriting the scene. The regular **Render Preview** shortcut and the A/B workspace keep their fixed settings. **Pin A** uses the selection in the main editor. **Sweep** opens the last sheet. Start a new sweep in the [A/B workspace](#roughness-sweeps).
+
+| Control | Effect |
+| --- | --- |
+| Frame, samples, workers and seed | 640 × 360 through 3840 × 2160, 1–4096 samples per pixel, 1–8 workers and a 32-bit unsigned seed. Two workers by default. |
+| Adaptive sampling | Enables the renderer's adaptive pilot and uses the samples field as a cap. Enabling it raises a cap of 80 or less to 128. The starting tolerance is 0.085. |
+| Path sampling RNG | Forces path-addressed streams. Leaving it off respects the scene clock. |
+| Dome MIS | Samples the environment and the material. Heated air requires it. Turning it off disables glass splitting and caustic proposals. |
+| Split glass paths and caustics | Splits eligible early glass branches. Choose off, sphere cone, or cone with manifold sampling. The manifold solver targets an HDR sun disk through eligible spheres. See [the optical assumptions](../README.md#sphere-manifold-sampling). |
+| Denoising and light paths | Filter the PNG and EXR or leave them unfiltered. Optionally export seven RGB64 path layers and a reconstruction. The master always stays unfiltered. |
+| Performance log | Adds a per-render `*.stats.json` with a renderer built with `VXR_PERF_STATS`. |
+
+Each new preview folder includes `render.plist`. **Load Settings…** reuses those validated settings with the current scene. A paused job always uses its own settings and scene. Keep an eye on memory for 4K path separation. The nine RGB64 images alone occupy about 1.67 GiB on disk, before the checkpoint, guides and other formats. The panel estimates NPY storage only.
+
+### RGB64 Inspector
+
+After a still finishes, choose **Inspect RGB64**. The same button in the A/B workspace copies the current marks into a separate read-only view. **Render → Inspect RGB64…** (⌘U) also opens one or two existing vxR `.npy` masters. Use **Compare with…** for a B image in a different folder. Choose equal dimensions. Imported files have unverified settings and do not require a PNG, a trial or an open source scene.
+
+1. Start with **Pair** or drag a **Wipe**. Scroll to zoom together, Option-drag to pan, hold Space to blink, and Shift-click for up to three patches. Marks in this window are temporary.
+2. Use **Peak A** or **Peak B** to zoom to the brightest linear Y pixel in the selected layer. Reduce exposure to examine a bright reflection. The slider covers −24 through +12 EV in quarter stops. **Y**, **R**, **G** and **B** isolate a channel in grayscale. **Reset** returns to RGB at 0 EV.
+3. Select a path in **Master** if available. Studio looks beside the two masters for matching diffuse, specular, transmission, engraving, subsurface, emission, volume and reconstructed NPY files. Only the active layer is needed. For the bunny, compare **Engraving** with **Transmission** at the same exposure. A black layer can be valid.
+
+The inspector multiplies the stored linear values by `2^EV` before the renderer’s filmic curve and sRGB conversion. It rounds the display to eight bits like live preview. The exported PNG may include denoising and dithering. The inspector keeps all measurement data in binary64. Exposure and channel selection leave the cursor RGB, patch means, RMSE and signed linear ΔY unchanged. Full-frame RMSE describes the selected layer. In the signed view, blue means B is darker and amber means brighter. The scale saturates at ±0.05.
+
 ### Watch and stop a render
 
 Rebuild both `build/vxR` and Studio when updating. **Render Preview** (⌘R) opens a live panel. In the A/B workspace, **Live render** follows the current stage. Once A finishes, **Inspect A** lets you zoom, pan and measure the baseline while rendering continues. Switch back to **Live render** to watch the next stage. The upper bar tracks one image and the lower bar tracks the whole experiment.
 
 The renderer traces interleaved positions across the frame. The first view is coarse. Studio fills empty blocks from nearby samples for display. A 4K run uses a 960 × 540 thumbnail and averages finished pixels in linear light within each 4 × 4 block before display mapping. The preview refreshes about once a second. The final comparison uses the full-resolution PNGs and RGB64 masters.
 
-**Mean** and **Peak** report the average and maximum scene-linear luminance Y of the completed full-resolution pixels, before denoising or display mapping. The weights are (0.2126, 0.7152, 0.0722). Each finished pixel has its full sample budget. Unfinished pixels and display fill contribute nothing to the statistics. Use the values to judge exposure. A rare bright path can raise the peak late, and these numbers do not measure total emitted energy.
+**Mean** and **Peak** report the average and maximum scene-linear luminance Y of the completed full-resolution pixels, before denoising or display mapping. The weights are (0.2126, 0.7152, 0.0722). Adaptive sampling can finish a pixel below the cap. Unfinished pixels and display fill contribute nothing to the statistics. Use the values to judge exposure. A rare bright path can raise the peak late, and these numbers do not measure total emitted energy.
 
 ### Pause and resume
 

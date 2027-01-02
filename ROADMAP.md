@@ -10,7 +10,7 @@ The [vxM Blender integration plan](docs/blender-integration.md) covers F12 rende
 
 | Area | Implemented | Remaining |
 | --- | --- | --- |
-| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), [scene nodes](editor/README.md#scene-nodes), gizmos, linked instances, saved groups, [live monitoring](editor/README.md#watch-and-stop-a-render), [pause and resume](editor/README.md#pause-and-resume), [automatic recovery](editor/README.md#automatic-recovery) and [4K roughness sweeps](editor/README.md#roughness-sweeps) | More sweep parameters, blind trials and regression tests |
+| [vxR Studio](#vxr-studio-and-ab-testing) | [OpenGL scene editor](editor/README.md), [scene nodes](editor/README.md#scene-nodes), gizmos, linked instances, saved groups, [Render Setup](editor/README.md#render-setup), [RGB64 Inspector](editor/README.md#rgb64-inspector), [live monitoring](editor/README.md#watch-and-stop-a-render), [pause and resume](editor/README.md#pause-and-resume), [automatic recovery](editor/README.md#automatic-recovery) and [4K roughness sweeps](editor/README.md#roughness-sweeps) | More sweep parameters, blind trials and regression tests |
 | [Instance simulation](editor/INSTANCE_RESEARCH.md) | Seeded particles, floor impacts, static baking, [opposing crowds and verified yields](editor/INSTANCE_RESEARCH.md#does-yielding-help-another-agent), local oMLX planning, proxy vision, stereo footsteps and decision logs | Scene collisions, saved simulation recipes, learned speed choice, physical sensory cues and motion samples |
 | Render Wrangler | In-process CLI queue, per-job overrides, persistent job and frame checkpoints, [seeded still recovery](README.md#resuming-an-interrupted-still) with asset checks including HDRIs, [Studio A/B queue](editor/README.md#render-wrangler) with live additions, variants, reordering and automatic recovery | Recovery within a dolly frame, dependency tracking for queues without still checkpoints |
 | Precision and delivery | Binary64 transport and NPY master, compensated sums, deterministic seeded workers, EXR export | Continue reference comparisons for optimization work |
@@ -354,11 +354,25 @@ The 54 × 54 patch centered at (2925, 571) covers the upper reflection. We check
 
 **Next research scene.** In Sun Court, let an agent hear someone behind a concrete corner, see their shadow cross the sand and decide whether to give way before seeing their body. Hold geometry fixed while suppressing sound, delaying the shadow or changing a copper reflection in the observation alone. Measure early correct yields, false alarms and lost time. Couple footsteps to conserved sand displacement, dust and settling. A second group could read the first group's tracks. These [perception and particle experiments](editor/INSTANCE_RESEARCH.md#6-let-the-rendered-world-inform-decisions) need actual scene colliders, agent-view rendering and time-resolved sound. Preserve versioned observations and actions so a slow planning pass can be replayed exactly for a 4K render.
 
+### Renderer features in the Studio interface
+
+The [Render Setup](editor/README.md#render-setup) and [RGB64 Inspector](editor/README.md#rgb64-inspector) windows connect these two roadmaps. Each row separates the current entry point from the next interface task.
+
+| Renderer capability | Studio today | Next interface task |
+| --- | --- | --- |
+| Physical cameras, HDR lighting and materials | Search the open scene by feature and jump to existing editable nodes, including engraving, quartz, fog, volumes and height fields | Add typed optical controls with units, a focus picker and calibrated lens sweeps |
+| Sampling and light transport | Configure seeded stills up to 4K, worker limits, adaptive caps and tolerance, path RNG, dome MIS, glass splitting, sphere proposals and denoising. Save and reload a still recipe. | Pin these controls in matched A/B trials, show the exact changes and report cost by stage |
+| Path separation | Export seven layers and reconstruction. Switch layers in the raw inspector. | Add per-pixel reconstruction checks and link rare pixels to sparse path replays |
+| Image review | Compare existing RGB64 masters, including older renders with unknown settings. Link exposure, channels, pan and zoom. Jump to peak Y and inspect signed differences. | Persist the review state, support shared crop exports and validate selectable HDR display transforms |
+
+**Headless validation.** In a one-worker GGX conductor still at 640 × 360 and one sample per pixel, a complete checkpoint restored 230,400 pixels. All nine NPY files matched the first export byte for byte. With denoising off, the reconstruction differed from the master by 1.07 × 10⁻¹⁷ RGB RMSE. This checks export and recovery, without testing convergence.
+
+The inspector also read the two existing 3840 × 2160 Sun Court masters `scree-4k.npy` and `scree-revised-2spp-4k.npy`. Independent scans agreed on peak coordinates (3115, 1320) and (1046, 1012) using Studio’s Y weights. Remapping to −15 EV preserved those coordinates, the original RGB64 buffers and the signed difference. The AppKit controls still need a live usability pass.
+
 ### Next workspace milestones
 
 - **Test storage failures.** Exercise a full disk and a real power interruption on a dedicated test machine. The forced exits and truncated write above test process recovery and journal validation. Hardware and filesystem behavior still determine which recent writes survive a power cut.
-- **Expand the recipe.** Add lens, lighting, material and integrator overrides, a readable parameter diff, build options and the display transform. Import older renders for read-only comparison and flag unknown settings.
-- **Extend the comparator.** Add linked exposure, channel isolation and path layers to the synchronized pan and zoom controls.
+- **Expand the A/B recipe.** Add lens, lighting, material and integrator overrides, a readable parameter diff, build options and the display transform. Retain the current fixed settings for existing trials.
 - **Spend samples deliberately.** Request independent references where needed. Draw a region to set `--detail`, which adds samples there while rendering the full frame. Report actual regional sample counts, elapsed time and peak memory. A detail region can outsample the nominal reference.
 - **Keep a decision record.** Save synchronized crops, measurements, a short verdict and a replay command. Search by scene, group, renderer revision or unresolved question. Turn a confirmed failure into a small regression test. Keep an inconclusive result open.
 
