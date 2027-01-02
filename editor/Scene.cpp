@@ -1,6 +1,6 @@
 #include "Scene.h"
+#include "FocusDistance.h"
 #include <algorithm>
-#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -80,24 +80,6 @@ void Camera::orbit(double x, double y) {
     up={0,1,0};
 }
 
-// First-order image scale at the current focus. Full pupil tracing belongs to vxR.
-static double imageScale(const Node &node, const fs::path &dir, double distance) {
-    std::ifstream lens(dir/unquote(node.get("lensFile")));
-    double a=1, c=0, n=1, z=0;
-    std::string line;
-    while (std::getline(lens,line)) {
-        double position, radius, index, diameter;
-        if (!(std::istringstream(line)>>position>>radius>>index>>diameter)) continue;
-        a+=(position-z)*c/n;
-        if (radius!=0) c-=(index-n)*a/radius;
-        n=index;
-        z=position;
-    }
-    const double focus=distance*number(node,"lensMmPerUnit",85);
-    a+=(focus-z)*c;
-    return a<0 && focus>z ? -focus/a : 44.56;
-}
-
 Camera Camera::from(const Node &node, const fs::path &dir) {
     const auto pose=Matrix::from(node);
     Camera camera;
@@ -108,7 +90,7 @@ Camera Camera::from(const Node &node, const fs::path &dir) {
     const auto h=std::tan(number(node,"verticalAperture",1.8)*.5);
     const auto v=std::tan(number(node,"horizontalAperture",1.2332671535)*.5);
     const double x=node.get("lensModel").empty() ? h/number(node,"focalLength",2.58) :
-        number(node,"sensorWidthMM",46.22)/(2*imageScale(node,dir,camera.distance));
+        number(node,"sensorWidthMM",46.22)/(2*focusImageScale(node,camera.distance,dir));
     camera.tanX=std::isfinite(x) && x>0 ? x : .6;
     camera.tanY=h>0 && v>0 ? camera.tanX*v/h : camera.tanX*9/16;
     return camera;

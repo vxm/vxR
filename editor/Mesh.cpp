@@ -77,7 +77,8 @@ struct PlyReader {
     }
 };
 
-Mesh readPLY(const std::filesystem::path &path, bool smooth, PLYBounds *bounds) {
+Mesh readPLY(const std::filesystem::path &path, bool smooth, PLYBounds *bounds,
+             const TriangleSink *sink=nullptr) {
     PlyReader in(path);
     const auto header = [&]() {
         std::string s(in.next());
@@ -124,7 +125,7 @@ Mesh readPLY(const std::filesystem::path &path, bool smooth, PLYBounds *bounds) 
         if ((u == props.size()) != (v == props.size())) throw std::runtime_error("Incomplete PLY UV pair");
         bounds->hasUV = u < props.size();
     }
-    const bool authored = !bounds && std::max({nx, ny, nz}) < props.size();
+    const bool authored = !bounds && !sink && std::max({nx, ny, nz}) < props.size();
     const bool flat = !smooth && !authored;
     std::vector<Vec> points(count), normals(flat ? 0 : count);
     for (Index i = 0; i < count; ++i) {
@@ -138,7 +139,7 @@ Mesh readPLY(const std::filesystem::path &path, bool smooth, PLYBounds *bounds) 
     Mesh mesh;
     std::vector<bool> used;
     if (bounds) used.resize(count);
-    else {
+    else if (!sink) {
         mesh.vertices.reserve(flat ? 3*faces : count);
         mesh.indices.reserve(3*faces);
     }
@@ -147,6 +148,11 @@ Mesh readPLY(const std::filesystem::path &path, bool smooth, PLYBounds *bounds) 
     auto triangle = [&](Index a, Index b, Index c) {
         if (a >= count || b >= count || c >= count || ++triangles > maxTriangles)
             throw std::runtime_error("PLY index or triangle count out of range");
+        if (sink) {
+            auto point=[](Vec v) { return SurfacePoint{v.x,v.y,v.z}; };
+            (*sink)(point(points[a]),point(points[b]),point(points[c]));
+            return;
+        }
         const Vec normal = (points[b]-points[a]).cross(points[c]-points[a]);
         if (bounds) {
             used[a] = used[b] = used[c] = true;
@@ -209,7 +215,12 @@ PLYBounds loadPLYBounds(const std::filesystem::path &path) {
     return bounds;
 }
 
-Mesh loadHeight(const std::filesystem::path &path, double width, double depth, double scale) {
+void visitPLY(const std::filesystem::path &path, const TriangleSink &sink) {
+    readPLY(path,false,nullptr,&sink);
+}
+
+static Mesh readHeight(const std::filesystem::path &path, double width, double depth, double scale,
+                       const TriangleSink *sink) {
     static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
     std::ifstream file(path, std::ios::binary);
     char line[80];
@@ -238,25 +249,47 @@ Mesh loadHeight(const std::filesystem::path &path, double width, double depth, d
     }
 
     Mesh mesh;
-    mesh.vertices.reserve(h.size());
-    mesh.indices.reserve(6*(nx-1)*(nz-1));
+    if (!sink) {
+        mesh.vertices.reserve(h.size());
+        mesh.indices.reserve(6*(nx-1)*(nz-1));
+    }
+    auto point=[&](Index i) {
+        return SurfacePoint{(double(i%nx)/(nx-1)-.5)*width, h[i], (double(i/nx)/(nz-1)-.5)*depth};
+    };
+    auto cell=[&](Index a,Index b,Index c,Index d) {
+        if (!sink) { quad(mesh,a,b,c,d); return; }
+        const auto first=point(a), third=point(c);
+        (*sink)(first,point(b),third);
+        (*sink)(first,third,point(d));
+    };
     const double dx = width/(nx-1), dz = depth/(nz-1);
     for (Index z = 0; z < nz; ++z) {
         for (Index x = 0; x < nx; ++x) {
             const Index a = z*nx+x, b = a+1, c = a+nx, d = c+1;
-            const Index l = x ? a-1 : a, r = x+1 < nx ? b : a;
-            const Index back = z ? a-nx : a, front = z+1 < nz ? c : a;
-            // Match vxR's central differences and shorter diagonal exactly.
-            const Vec n{(h[l]-h[r])/((r-l)*dx), 1, (h[back]-h[front])/(((front-back)/nx)*dz)};
-            mesh.vertices.push_back(vertex({(double(x)/(nx-1)-.5)*width, h[a],
-                                            (double(z)/(nz-1)-.5)*depth}, n));
+            if (!sink) {
+                const Index l = x ? a-1 : a, r = x+1 < nx ? b : a;
+                const Index back = z ? a-nx : a, front = z+1 < nz ? c : a;
+                // Match vxR's central differences and shorter diagonal exactly.
+                const Vec n{(h[l]-h[r])/((r-l)*dx), 1, (h[back]-h[front])/(((front-back)/nx)*dz)};
+                const auto p=point(a);
+                mesh.vertices.push_back(vertex({p[0],p[1],p[2]},n));
+            }
             if (x+1 < nx && z+1 < nz) {
-                if (std::abs(h[a]-h[d]) <= std::abs(h[b]-h[c])) quad(mesh, a, c, d, b);
-                else quad(mesh, b, a, c, d);
+                if (std::abs(h[a]-h[d]) <= std::abs(h[b]-h[c])) cell(a, c, d, b);
+                else cell(b, a, c, d);
             }
         }
     }
     return mesh;
+}
+
+Mesh loadHeight(const std::filesystem::path &path, double width, double depth, double scale) {
+    return readHeight(path,width,depth,scale,nullptr);
+}
+
+void visitHeight(const std::filesystem::path &path, double width, double depth, double scale,
+                 const TriangleSink &sink) {
+    readHeight(path,width,depth,scale,&sink);
 }
 
 Mesh sphereMesh() {

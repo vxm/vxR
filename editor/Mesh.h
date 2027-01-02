@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <vector>
 
 namespace studio {
@@ -26,6 +27,13 @@ struct PLYBounds {
 };
 PLYBounds loadPLYBounds(const std::filesystem::path &path);
 Mesh loadHeight(const std::filesystem::path &path, double width, double depth, double scale);
+// Reuse the preview's validated source readers for one-off precision queries.
+// Triangles are emitted before float conversion with no extra GL buffers.
+using SurfacePoint = std::array<double,3>;
+using TriangleSink = std::function<void(SurfacePoint,SurfacePoint,SurfacePoint)>;
+void visitPLY(const std::filesystem::path &path, const TriangleSink &sink);
+void visitHeight(const std::filesystem::path &path, double width, double depth, double scale,
+                 const TriangleSink &sink);
 Mesh sphereMesh();
 Mesh cylinderMesh();
 Mesh boxMesh();
