@@ -1,5 +1,6 @@
 #import "Viewport.h"
 #import "GizmoOverlay.h"
+#include "FocusPick.h"
 #include <OpenGL/gl3.h>
 #include <algorithm>
 #include <iostream>
@@ -107,6 +108,7 @@ struct Renderer {
     std::unordered_map<std::string,Buffer> buffers;
     std::vector<Item> scene;
     Camera camera, saved;
+    Matrix savedPose;
     Drag drag;
     Vec direction{-.63,.74,-.31}, delta{};
     bool dirty=true, solo=false;
@@ -196,12 +198,17 @@ struct Renderer {
         drawableIndex.assign(doc.nodes().size(),scene.size());
         for (size_t i=0;i<scene.size();i++)
             if (buffers.at(scene[i].key).count) drawableIndex[scene[i].node]=i;
-        const auto previous=saved.placement();
+        const auto previous=savedPose;
+        const bool throughCamera=camera.placement().m==saved.placement().m;
+        savedPose=Matrix{};
         saved=Camera{};
         direction=Vec{-.63,.74,-.31}.unit({0,1,0});
         for (const auto &node:doc.nodes()) {
             if (!node.active()) continue;
-            if (node.type=="vxCamera") saved=Camera::from(node,dir);
+            if (node.type=="vxCamera") {
+                saved=Camera::from(node,dir);
+                savedPose=Matrix::from(node);
+            }
             if (node.type=="vxDome") {
                 // A fixed studio key rotates with dome yaw. This is a modeling view.
                 const auto a=(number(node,"yaw",188)-188)*.0174532925199433;
@@ -209,7 +216,7 @@ struct Renderer {
                             .60143*std::sin(a)-.296755*std::cos(a)};
             }
         }
-        if (reset || saved.placement().m!=previous.m) camera=saved;
+        if (reset || throughCamera || savedPose.m!=previous.m) camera=saved;
         else { camera.tanX=saved.tanX; camera.tanY=saved.tanY; }
         dirty=true;
     }
@@ -361,6 +368,10 @@ struct Renderer {
     GizmoOverlay *_overlay;
     NSTrackingArea *_tracking;
     NSString *_error;
+    NSUInteger _focusTicket;
+    BOOL _measuring;
+    NSString *_focusHint;
+    dispatch_queue_t _focusQueue;
 }
 
 - (instancetype)initWithFrame:(NSRect)rect {
@@ -389,6 +400,7 @@ struct Renderer {
         [NSNumberFormatter localizedStringFromNumber:@(_gl.triangles) numberStyle:NSNumberFormatterDecimalStyle],extra];
 }
 - (void)load:(const Document &)doc directory:(const std::filesystem::path &)dir reset:(BOOL)reset {
+    self.pickingFocus=NO;
     [self cancelDrag:nil];
     [self.openGLContext makeCurrentContext];
     try {
@@ -459,7 +471,10 @@ struct Renderer {
     const auto *obj=[self selection];
     NSString *message=nil;
     g={};
-    if (d.active()) {
+    if (_pickingFocus) {
+        message=_measuring?@"Measuring surface…    ·    Esc cancel":
+            (_focusHint ?: @"Pick focus    ·    Click a visible surface    ·    Esc cancel");
+    } else if (d.active()) {
         g=d.gizmo;
         _overlay->highlight=d.handle;
         NSString *axis=d.handle==Grip::Center?@"XYZ":@[@"X",@"Y",@"Z"][int(d.handle)];
@@ -513,7 +528,25 @@ struct Renderer {
     _gesture=Gesture::Idle; _gl.drag={}; _gl.delta={};
     self.needsDisplay=YES;
 }
-- (void)cancelOperation:(id)sender { [self cancelDrag:sender]; }
+- (void)cancelOperation:(id)sender {
+    self.pickingFocus=NO;
+    [self cancelDrag:sender];
+}
+- (void)setPickingFocus:(BOOL)armed {
+    if (_pickingFocus==armed) return;
+    [self cancelDrag:nil];
+    ++_focusTicket;
+    _pickingFocus=armed;
+    _measuring=NO;
+    _focusHint=nil;
+    [self.window invalidateCursorRectsForView:self];
+    [self refreshGizmo];
+    self.needsDisplay=YES;
+}
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    if (_pickingFocus) [self addCursorRect:self.visibleRect cursor:NSCursor.crosshairCursor];
+}
 - (void)setSelectionIndexes:(NSIndexSet *)nodes {
     [self cancelDrag:nil];
     _selectionIndexes=[nodes copy];
@@ -529,6 +562,7 @@ struct Renderer {
     self.needsDisplay=YES;
 }
 - (void)setTool:(Tool)tool {
+    self.pickingFocus=NO;
     [self cancelDrag:nil];
     _tool=tool;
     self.needsDisplay=YES;
@@ -539,7 +573,8 @@ struct Renderer {
 - (BOOL)handleShortcut:(NSEvent *)e {
     if (e.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagOption)) return NO;
     NSString *key=e.charactersIgnoringModifiers.lowercaseString;
-    if (e.keyCode==53) [self cancelDrag:nil];
+    if (e.keyCode==53) [self cancelOperation:nil];
+    else if ([key isEqual:@"p"]) { if (!e.isARepeat) [self.editor pickFocus:nil]; }
     else if ([key isEqual:@"s"]) { if (!e.isARepeat) [self.editor toggleSolo:nil]; }
     else if ([key isEqual:@"f"]) [self frameSelection:nil];
     else if ([key isEqual:@"c"]) [self cameraView:nil];
@@ -559,6 +594,11 @@ struct Renderer {
     [self cancelDrag:nil];
     _start=_last=[self convertPoint:e.locationInWindow fromView:nil];
     if (e.buttonNumber==1) { _gesture=Gesture::Pan; return; }
+    if (_pickingFocus) {
+        _gesture=Gesture::Pick;
+        _panOnDrag=(e.modifierFlags & NSEventModifierFlagShift)!=0;
+        return;
+    }
     const auto *obj=[self selection];
     _panOnDrag=(e.modifierFlags & NSEventModifierFlagShift)!=0;
     _extendPick=_panOnDrag || (e.modifierFlags & NSEventModifierFlagCommand);
@@ -580,14 +620,55 @@ struct Renderer {
     } else _gesture=Gesture::Pick;
 }
 - (void)selectAtStart {
-        auto p=[self convertPointToBacking:_start];
-        [self.openGLContext makeCurrentContext];
-        _gl.draw(self.drawable,false,true);
-        unsigned char rgb[4]={};
-        glReadPixels(int(p.x),int(p.y),1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);
-        NSInteger index=rgb[0]+256*rgb[1]+65536*rgb[2]-1;
+    if (_measuring || !_gl.program || _error) return;
+    auto p=[self convertPointToBacking:_start];
+    [self.openGLContext makeCurrentContext];
+    _gl.draw(self.drawable,false,true);
+    unsigned char rgb[4]={};
+    const auto x=int(std::floor(p.x)),y=int(std::floor(p.y));
+    if (x>=_gl.x && y>=_gl.y && x<_gl.x+_gl.width && y<_gl.y+_gl.height)
+        glReadPixels(x,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb);
+    NSInteger index=rgb[0]+256*rgb[1]+65536*rgb[2]-1;
+    self.needsDisplay=YES;
+    if (!_pickingFocus) {
         if (index>=0 || (!_extendPick && !_gl.solo)) [self.editor pick:index extending:_extendPick];
-        self.needsDisplay=YES;
+        return;
+    }
+    const auto *visible=index<0?nullptr:_gl.drawable(index);
+    if (!visible || visible->type=="vxGrid") {
+        _focusHint=visible?@"Grid bounds only    ·    Pick a surface    ·    Esc cancel":
+                           @"No surface here    ·    Try again    ·    Esc cancel";
+        [self refreshGizmo];
+        return;
+    }
+    // The ID pass chooses a visible placement, including solo filtering. Recast
+    // its pixel-centre ray using the source geometry, independent of GL depth.
+    const Item item=*visible;
+    const Camera view=_gl.camera;
+    const double u=(x+.5-_gl.x)/_gl.width, v=(y+.5-_gl.y)/_gl.height;
+    const auto ticket=++_focusTicket;
+    _measuring=YES;
+    [self refreshGizmo];
+    if (!_focusQueue) _focusQueue=dispatch_queue_create("studio.focus",DISPATCH_QUEUE_SERIAL);
+    __weak Viewport *weak=self;
+    dispatch_async(_focusQueue,^{
+        std::optional<Vec> hit;
+        NSString *failure=nil;
+        try { hit=focusHit(view,u,v,item); }
+        catch(const std::exception &e) { failure=[NSString stringWithUTF8String:e.what()]; }
+        dispatch_async(dispatch_get_main_queue(),^{
+            Viewport *viewPort=weak;
+            if (!viewPort || !viewPort.window || viewPort->_focusTicket!=ticket) return;
+            viewPort->_measuring=NO;
+            if (!hit) {
+                viewPort->_focusHint=failure ?: @"No exact hit    ·    Try again    ·    Esc cancel";
+                [viewPort refreshGizmo];
+                return;
+            }
+            viewPort.pickingFocus=NO;
+            [viewPort.editor focusOn:*hit node:index];
+        });
+    });
 }
 - (void)updateTransform:(NSPoint)p flags:(NSEventModifierFlags)flags {
     if (NSEqualPoints(_start,_last) && std::hypot(p.x-_start.x,p.y-_start.y)<2) return;

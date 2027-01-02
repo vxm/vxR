@@ -12,6 +12,8 @@
 #import "LiveRenderView.h"
 #import "RenderSetup.h"
 #import "RenderInspector.h"
+#import "PhysicalInspector.h"
+#include "ABMaterial.h"
 #include "RenderLayers.h"
 #import "SavedGroupsView.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -159,7 +161,8 @@ NSString *symbol(const std::string &type) {
 @end
 
 @interface Studio : NSObject <NSApplicationDelegate,NSWindowDelegate,NSMenuDelegate,NSTableViewDataSource,NSTableViewDelegate,
-                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,SavedGroupsDelegate,ABWorkspaceDelegate,WranglerDelegate,NodeEditorDelegate>
+                                NSSearchFieldDelegate,NSTextFieldDelegate,ViewportDelegate,PhysicalInspectorDelegate,
+                                SavedGroupsDelegate,ABWorkspaceDelegate,WranglerDelegate,NodeEditorDelegate>
 @property(nonatomic,copy) NSString *initialPath;
 @property(nonatomic,copy) NSString *smoke;
 @end
@@ -167,11 +170,11 @@ NSString *symbol(const std::string &type) {
 @implementation Studio {
     NSWindow *_window;
     Viewport *_viewport;
-    NSSegmentedControl *_tools;
+    NSSegmentedControl *_tools, *_inspectorTabs;
     SceneList *_tree;
     NSSearchField *_search;
     NSScrollView *_properties;
-    NSTextField *_info, *_count, *_title, *_feedback;
+    NSTextField *_info, *_count, *_feedback;
     NSButton *_undo, *_redo, *_render, *_solo;
     NSMenuItem *_renderItem,*_pauseItem;
     NSMenu *_pausedPreviews,*_pausedTrials;
@@ -232,6 +235,7 @@ NSString *symbol(const std::string &type) {
     previews.submenu=_pausedPreviews;
     [file addItem:[NSMenuItem separatorItem]];
     [file addItemWithTitle:@"Open Copper Court" action:@selector(openCourt:) keyEquivalent:@""].target=self;
+    [file addItemWithTitle:@"Open Sun Court" action:@selector(openSunCourt:) keyEquivalent:@""].target=self;
     [file addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@"b"].target=self;
     [file addItemWithTitle:@"Render Wrangler…" action:@selector(showWrangler:) keyEquivalent:@"j"].target=self;
     [file addItemWithTitle:@"Sweep Contact Sheet…" action:@selector(lastSweep:) keyEquivalent:@"J"].target=self;
@@ -257,6 +261,9 @@ NSString *symbol(const std::string &type) {
     [edit addItemWithTitle:@"Delete Node…" action:@selector(remove:) keyEquivalent:@"\x7f"].target=self;
     auto render=group(@"Render");
     [render addItemWithTitle:@"Render Setup…" action:@selector(renderSetup:) keyEquivalent:@"R"].target=self;
+    [render addItemWithTitle:@"Camera Inspector" action:@selector(showCameraInspector:) keyEquivalent:@""].target=self;
+    [render addItemWithTitle:@"Pick Focus on Surface" action:@selector(pickFocus:) keyEquivalent:@""].target=self;
+    [render addItemWithTitle:@"Material Inspector" action:@selector(showMaterialInspector:) keyEquivalent:@""].target=self;
     [render addItemWithTitle:@"Inspect RGB64…" action:@selector(openMasters:) keyEquivalent:@"u"].target=self;
     [render addItem:[NSMenuItem separatorItem]];
     [render addItemWithTitle:@"Pin A for Comparison" action:@selector(pinA:) keyEquivalent:@""].target=self;
@@ -359,12 +366,17 @@ NSString *symbol(const std::string &type) {
     button(host,@"Camera",NSMakeRect(w-right-174,h-bar-37,73,30),_viewport,@selector(cameraView:)).autoresizingMask=top|trailing;
     auto setView=button(host,@"Set Camera",NSMakeRect(w-right-102,h-bar-37,98,30),_viewport,@selector(applyView:));
     setView.autoresizingMask=top|trailing; setView.toolTip=@"Use the current view as the scene camera";
-    _title=label(host,@"INSPECTOR",NSMakeRect(w-right+15,h-bar-34,right-30,21),11,YES);
-    _title.autoresizingMask=trailing|top;
+    _inspectorTabs=[NSSegmentedControl segmentedControlWithLabels:@[@"Node",@"Camera",@"Material"]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(switchInspector:)];
+    _inspectorTabs.frame=NSMakeRect(w-right+11,h-bar-36,right-22,29);
+    _inspectorTabs.segmentDistribution=NSSegmentDistributionFillEqually;
+    _inspectorTabs.selectedSegment=0;
+    _inspectorTabs.autoresizingMask=trailing|top;
+    [host addSubview:_inspectorTabs];
     _properties=[[NSScrollView alloc] initWithFrame:NSMakeRect(w-right,base,right,h-bar-base-43)];
     _properties.hasVerticalScroller=YES; _properties.drawsBackground=NO;
     _properties.autoresizingMask=trailing|NSViewHeightSizable; [host addSubview:_properties];
-    auto hints=label(host,@"⌘ Click to group     Q W E R   Tools     ⇧ Snap     Esc Cancel     Drag to orbit     ⇧ drag to pan     Scroll to dolly     F Frame     C Camera",
+    auto hints=label(host,@"⌘ Click group    Q W E R Tools    ⇧ Snap    Esc Cancel    Drag orbit    ⇧ drag pan    Scroll dolly    F Frame    C Camera    P Focus",
                      NSMakeRect(16,6,w-440,20),11);
     hints.autoresizingMask=bottom|NSViewWidthSizable;
     _info=label(host,@"",NSMakeRect(w-427,6,410,20),11);
@@ -673,7 +685,6 @@ NSString *symbol(const std::string &type) {
 - (void)inspectOne:(NSButton *)sender { [self pick:sender.tag]; }
 - (void)inspectGroup:(NSView *)v width:(CGFloat)width {
     const BOOL named=_matchedGroup>=0;
-    _title.stringValue=named?@"INSPECTOR    /    SAVED GROUP":@"INSPECTOR    /    SELECTION";
     auto heading=named?ns(_doc.groups()[_matchedGroup].name):[NSString stringWithFormat:@"%lu objects selected",(unsigned long)_group.count];
     label(v,heading,NSMakeRect(15,3,width,25),18,YES).toolTip=heading;
     auto detail=named?[NSString stringWithFormat:@"%lu objects    ·    Shared pivot",(unsigned long)_group.count]:@"Shared pivot in world units";
@@ -723,24 +734,112 @@ NSString *symbol(const std::string &type) {
     [view addSubview:input];
     return input;
 }
+- (std::vector<size_t>)materialSelection {
+    auto nodes=[self selectionIndexes];
+    std::vector<size_t> result;
+    result.reserve(nodes.count);
+    for (auto i=nodes.firstIndex;i!=NSNotFound;i=[nodes indexGreaterThanIndex:i]) result.push_back(i);
+    return result;
+}
+- (void)setInspectorTab:(NSInteger)tab {
+    if (![_window makeFirstResponder:_viewport]) {
+        _inspectorTabs.selectedSegment=_inspectorTabs.tag;
+        return;
+    }
+    if (tab!=1) _viewport.pickingFocus=NO;
+    _inspectorTabs.selectedSegment=tab;
+    [self inspector];
+}
+- (void)switchInspector:(NSSegmentedControl *)tabs { [self setInspectorTab:tabs.selectedSegment]; }
+- (void)showCameraInspector:(id)sender { [self setInspectorTab:1]; }
+- (void)showMaterialInspector:(id)sender { [self setInspectorTab:2]; }
+- (void)pickFocus:(id)sender {
+    if (![_window makeFirstResponder:_viewport]) return;
+    try {
+        const auto model=cameraControls(_doc);
+        if (!model.pick) throw std::invalid_argument("Surface focus is unavailable for this specialty lens.");
+        if (_inspectorTabs.selectedSegment!=1) [self showCameraInspector:nil];
+        _viewport.pickingFocus=!_viewport.pickingFocus;
+    } catch (const std::exception &e) { alert(ns(e.what())); }
+}
+- (void)focusOn:(Vec)world node:(NSUInteger)node {
+    if (_closed || _window.attachedSheet || _window.firstResponder!=_viewport || node>=_doc.nodes().size()) return;
+    try {
+        if (focusSurface(_doc,world,_path.parent_path())) [self sync:NO];
+        const auto &camera=_doc.nodes()[activeCamera(_doc)];
+        _feedback.stringValue=[NSString stringWithFormat:@"Focus   %@   ·   %.6g units",
+            ns(_doc.nodes()[node].name),number(camera,"focusDistance",8)];
+        _feedback.toolTip=[NSString stringWithFormat:@"Surface point   %.9g   %.9g   %.9g",world.x,world.y,world.z];
+    } catch (const std::exception &e) { alert(ns(e.what())); }
+}
+- (void)localMaterial:(id)sender {
+    if (![_window makeFirstResponder:_viewport]) return;
+    try {
+        auto nodes=[self materialSelection];
+        const auto material=inspectMaterial(_doc,nodes);
+        if (applyRoughness(_doc,nodes,material.roughness,true)) [self sync:NO];
+    } catch (const std::exception &e) { alert(ns(e.what())); }
+}
+- (BOOL)inspector:(PhysicalInspector *)view edit:(NSString *)field value:(NSString *)value {
+    if (_building || _properties.documentView!=view) return YES;
+    try {
+        auto key=str(field);
+        if (!editPhysical(_doc,view.node,key,str(value),_path.parent_path())) return YES;
+        [_viewport load:_doc directory:_path.parent_path() reset:NO];
+        [self syncSolo];
+        [self refreshSceneTools];
+        [self status];
+        // Rebuild dependent controls after AppKit has finished the edit.
+        if (key=="conductor" || key=="stopZMM" || key=="copperPatina" || key=="thinLens") {
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (self->_properties.documentView!=view || self->_closed) return;
+                NSPoint scroll=view.visibleRect.origin;
+                [self inspector];
+                [self->_properties.documentView scrollPoint:scroll];
+            });
+        }
+        return YES;
+    } catch (const std::exception &e) {
+        _feedback.stringValue=ns(e.what());
+        _feedback.toolTip=_feedback.stringValue;
+        NSBeep();
+        return NO;
+    }
+}
 - (void)inspector {
+    _inspectorTabs.tag=_inspectorTabs.selectedSegment;
     [self refreshSceneTools];
     _building=true;
     [self refreshGroups];
     const CGFloat width=NSWidth(_properties.bounds)-30;
     InspectorView *v=[[InspectorView alloc] initWithFrame:NSMakeRect(0,0,width+20,1)];
-    _properties.documentView=v;
     _duplicate.enabled=[self hasSelection] && !_group;
+    if (_inspectorTabs.selectedSegment!=0) {
+        try {
+            const auto model=_inspectorTabs.selectedSegment==1?cameraControls(_doc):
+                materialControls(_doc,[self materialSelection]);
+            _properties.documentView=[[PhysicalInspector alloc] initWithWidth:width+20 controls:model editor:self];
+        } catch (const std::exception &e) {
+            auto info=[NSTextField wrappingLabelWithString:ns(e.what())];
+            info.frame=NSMakeRect(15,12,width,85);
+            [v addSubview:info];
+            [v setFrameSize:NSMakeSize(width+20,106)];
+            _properties.documentView=v;
+        }
+        [_properties.documentView scrollPoint:NSZeroPoint];
+        _building=false;
+        return;
+    }
+    _properties.documentView=v;
     if (![self hasSelection]) {
-        _title.stringValue=@"INSPECTOR";
         label(v,@"Select an object to inspect it",NSMakeRect(15,12,width,25),13);
         [v setFrameSize:NSMakeSize(width+20,60)];
         _building=false; return;
     }
     if (_group) { [self inspectGroup:v width:width]; _building=false; return; }
     const auto &n=_doc.nodes()[_selection];
-    _title.stringValue=[@"INSPECTOR    /    " stringByAppendingString:ns(n.type)];
-    label(v,ns(n.name),NSMakeRect(15,3,width,25),18,YES);
+    label(v,ns(n.name),NSMakeRect(15,3,width-99,25),18,YES).toolTip=ns(n.name);
+    label(v,ns(n.type),NSMakeRect(15+width-99,8,99,18),11).alignment=NSTextAlignmentRight;
     auto check=[NSButton checkboxWithTitle:@"Active" target:self action:@selector(toggle:)];
     check.state=n.active()?NSControlStateValueOn:NSControlStateValueOff;
     check.frame=NSMakeRect(15,33,90,22);
@@ -1098,6 +1197,7 @@ NSString *symbol(const std::string &type) {
 }
 
 - (void)showDocument:(Document &&)next path:(const fs::path &)path {
+        _inspectorTabs.selectedSegment=0;
         _path=path; _doc=std::move(next); _saved=_doc.serialize();
         _selection=0;
         for (size_t i=0;i<_doc.nodes().size();++i) {
@@ -1214,6 +1314,10 @@ NSString *symbol(const std::string &type) {
     NSString *file=ns((root()/"editor/examples/Copper-Court.vx").string());
     if (_path.empty()) [self loadInitialScene:file];
     else [self openPath:file];
+}
+- (void)openSunCourt:(id)sender {
+    if (![self mayClose]) return;
+    [self openPath:ns((root()/"scenes/brutalist/court.vx").string())];
 }
 - (NSString *)selectedPrototype {
     if (_group || ![self hasSelection]) return nil;
@@ -1516,7 +1620,11 @@ NSString *symbol(const std::string &type) {
         self->_draftRecipe=panel.recipe;
         switch (action) {
             case SetupAction::render: [self startPreview:nil interaction:nil recipe:panel.recipe]; break;
-            case SetupAction::node: [self pick:panel.nodeIndex]; break;
+            case SetupAction::node:
+                self->_inspectorTabs.selectedSegment=0;
+                self->_viewport.pickingFocus=NO;
+                [self pick:panel.nodeIndex];
+                break;
             case SetupAction::compare: [self pinA:nil]; break;
             case SetupAction::graph: [self showNodes:nil]; break;
             case SetupAction::queue: [self showWrangler:nil]; break;

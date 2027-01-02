@@ -3,7 +3,7 @@ project(vxRStudio LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-add_library(studio_core Document.cpp Mesh.cpp Scene.cpp FocusPick.cpp FocusDistance.cpp Gizmo.cpp ABMaterial.cpp ABPixels.cpp SweepPixels.cpp LiveFrame.cpp
+add_library(studio_core Document.cpp Mesh.cpp Scene.cpp FocusPick.cpp FocusDistance.cpp PhysicalControls.cpp Gizmo.cpp ABMaterial.cpp ABPixels.cpp SweepPixels.cpp LiveFrame.cpp
                         NodeGraph.cpp InstanceSimulation.cpp CrowdSimulation.cpp InstanceBake.cpp LabLog.cpp CrowdSenses.cpp
                         InteractionSight.cpp InteractionSound.cpp InteractionStage.cpp MeetingTimeline.cpp IntentObservation.cpp
                         SpeechFit.cpp MeetingNoise.cpp)
@@ -41,7 +41,7 @@ if(APPLE)
     target_compile_options(interaction_compare PRIVATE -fobjc-arc -fno-fast-math -ffp-contract=off -Wall -Wextra)
     target_compile_definitions(interaction_compare PRIVATE STUDIO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     target_link_libraries(interaction_compare PRIVATE studio_interactions)
-    add_executable(vxRStudio MACOSX_BUNDLE Main.mm RenderSetup.mm RenderInspector.mm Viewport.mm GizmoOverlay.mm SavedGroupsView.mm
+    add_executable(vxRStudio MACOSX_BUNDLE Main.mm RenderSetup.mm RenderInspector.mm PhysicalInspector.mm Viewport.mm GizmoOverlay.mm SavedGroupsView.mm
                    ABTrial.mm ABQueue.mm WranglerWindow.mm ABCanvas.mm ABWorkspace.mm LiveRenderView.mm
                    SweepWindow.mm SweepCanvas.mm NodeWindow.mm NodeCanvas.mm ParticleWindow.mm
                    InteractionMoment.mm InteractionWindow.mm MeetingPlayer.mm)
@@ -70,7 +70,7 @@ if(BUILD_TESTING)
     add_test(NAME repairholdout COMMAND train_repair --verify)
     add_test(NAME intentholdout COMMAND train_intent --verify)
     add_test(NAME intentmemoryholdout COMMAND check_intent_memory)
-    foreach(test document mesh scene focuspick focusdistance gizmo groups abmaterial abpixels abview abdisplay renderfeatures renderlayers liveframe sweeppixels sweepview
+    foreach(test document mesh scene focuspick focusdistance physicalcontrols gizmo groups abmaterial abpixels abview abdisplay renderfeatures renderlayers liveframe sweeppixels sweepview
                  nodegraph instancesimulation crowdsimulation instancebake opposing lablog senses cooperation interactionsound simulationclock meetingtimeline intent intentmemory speechfit meetingnoise)
         add_executable(test_${test} test_${test}.cpp)
         target_link_libraries(test_${test} PRIVATE studio_core)
@@ -80,6 +80,7 @@ if(BUILD_TESTING)
     add_test(NAME mesh COMMAND test_mesh "${root}")
     add_test(NAME scene COMMAND test_scene "${root}")
     add_test(NAME focuspick COMMAND test_focuspick "${root}")
+    add_test(NAME physicalcontrols COMMAND test_physicalcontrols "${root}")
     add_test(NAME focusdistance COMMAND test_focusdistance "${root}")
     add_test(NAME renderfeatures COMMAND test_renderfeatures "${root}")
     add_test(NAME abdisplay COMMAND test_abdisplay)

@@ -11,6 +11,8 @@ namespace studio { using PlacementEdits=std::vector<std::pair<std::size_t,Matrix
 - (void)toggleSolo:(id)sender;
 - (void)commitTransforms:(const studio::PlacementEdits &)placements tool:(studio::Tool)tool;
 - (void)storeCamera:(const studio::Matrix &)pose;
+- (void)pickFocus:(id)sender;
+- (void)focusOn:(studio::Vec)world node:(NSUInteger)node;
 @end
 
 @interface Viewport : NSOpenGLView
@@ -21,6 +23,7 @@ namespace studio { using PlacementEdits=std::vector<std::pair<std::size_t,Matrix
 - (BOOL)uniformGroup;
 - (void)translateSelection:(studio::Vec)delta;
 @property(nonatomic) studio::Tool tool;
+@property(nonatomic) BOOL pickingFocus;
 @property(nonatomic) BOOL solo;
 @property(nonatomic, readonly) BOOL canSolo;
 - (BOOL)handleShortcut:(NSEvent *)event;
