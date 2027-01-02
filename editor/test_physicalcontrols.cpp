@@ -195,13 +195,14 @@ void focusComparison(const fs::path &dir,const std::string &study) {
     CHECK(near.undo());
     // Both marks came from the same 640x360 scouting view, before the lens
     // breathed. Reconstruct its first-order projection, then pick each scan.
-    auto scout=far;
+    const bool scope=study=="scope";
+    auto scout=scope?load(dir/"timber-venus.vx"):far;
     const auto reference=load(dir/"relics.vx");
     scout.set(camera,"focusDistance",reference.nodes()[activeCamera(reference)].get("focusDistance"));
     const auto view=Camera::from(scout.nodes()[camera],dir);
     const auto scene=items(scout,dir);
     for (const auto &item:scene) CHECK(fs::is_regular_file(item.path));
-    const bool timber=study=="timber";
+    const bool timber=study=="timber" || scope;
     CHECK(scene.size()==items(reference,dir).size()+(timber?3:1));
     if (timber) {
         CHECK(materialControls(scout,{find(scout,"wall_gesture")}).title=="limewash");
@@ -215,10 +216,12 @@ void focusComparison(const fs::path &dir,const std::string &study) {
         const auto obj=std::find_if(scene.begin(),scene.end(),[&](const auto &m){return m.node==index;});
         CHECK(obj!=scene.end());
         auto hit=focusHit(view,(head?113.5:379.5)/640,1-(head?250.5:111.5)/360,*obj);
-        CHECK(hit && focusSurface(scout,*hit,dir));
+        // Start from the other focus so each pick must create an edit.
+        auto target=head?far:near;
+        CHECK(hit && focusSurface(target,*hit,dir));
         double authored=number((head?near:far).nodes()[camera],"focusDistance");
-        CHECK(std::abs(number(scout.nodes()[camera],"focusDistance")-authored)<1e-10);
-        CHECK(scout.undo());
+        CHECK(std::abs(number(target.nodes()[camera],"focusDistance")-authored)<1e-10);
+        CHECK(target.undo());
     }
 }
 
@@ -256,6 +259,7 @@ int main(int argc,char **argv) {
     courtStudies(dir);
     focusComparison(dir,"gold");
     focusComparison(dir,"timber");
+    focusComparison(dir,"scope");
     instances(root/"editor/examples/Copper-Court.vx");
     std::cout<<"Sun Court focus and physical controls, shared and local materials, overrides and undo passed\n";
 }

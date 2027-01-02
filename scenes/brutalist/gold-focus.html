@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gold in Sand · Focus comparison</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;padding:clamp(14px,3vw,42px);max-width:1820px;background:#141515;color:#eeeae3;
+font:15px/1.5 system-ui,sans-serif;color-scheme:dark}
+header,nav,.bar,footer{display:flex;align-items:center;flex-wrap:wrap;gap:.7rem}
+header,footer{justify-content:space-between}
+h1{font:normal clamp(29px,3vw,48px) Georgia,serif;letter-spacing:-.04em;margin:0}
+p{color:#c2c0b9;margin:.5em 0 1em} b{font-weight:550;color:#f5d090}
+button,select{padding:.52em .88em;font:inherit;border:1px solid #53514d;border-radius:6px;background:#252625;color:inherit}
+button:hover,select:hover{border-color:#e8c38a}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #f5d090;outline-offset:3px}
+button[aria-pressed=true]{color:#191710;background:#edd7ad;border-color:#edd7ad}
+button,select{cursor:pointer}
+nav{margin:1em 0} nav select{margin-left:auto}
+#stage{position:relative;aspect-ratio:16/9;width:min(100%,120vh);margin:auto;background:#20201e;
+overflow:hidden;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+#stage:active{cursor:grabbing}
+#stage div{position:absolute;inset:0;pointer-events:none}
+img{display:block;position:absolute;max-width:none;pointer-events:none}
+#stage span{position:absolute;top:.65em;padding:.25em .7em;border-radius:4px;color:#fff;background:#171717da;font-size:13px}
+#leftLabel{left:.65em}#rightLabel{right:.65em}
+#divider{width:1px!important;right:auto!important;background:#fff9df}
+.bar{width:min(100%,120vh);margin:1em auto}
+input{flex:1;min-width:60px;accent-color:#f3ca83}
+a{color:#efd19a;text-underline-offset:.2em}
+footer{border-top:1px solid #464541;padding-top:1em;color:#bcb9b3;font-size:.9em}
+#error{color:#ffb39c}
+small{letter-spacing:.08em;text-transform:uppercase;color:#dbb881}
+@media(max-width:640px){body{font-size:13px}nav{gap:.5em}nav select{margin-left:0}#stage span{font-size:11px}}
+</style>
+<header><div><small>vxR &nbsp; / &nbsp; Sun Court &nbsp; / &nbsp; Anamorphic · 1.4×</small><h1>Gold in Sand</h1></div>
+<div>3840 × 2160 &nbsp; · &nbsp; 64 samples per pixel &nbsp; · &nbsp; HDR sky</div></header>
+<nav aria-label="Frame">
+<button data-mark="full">Full scene</button>
+<button data-mark="juno">Juno</button>
+<button data-mark="venus">Venus</button>
+<button data-mark="dogs">Dogs</button>
+<button data-mark="sand">Shadow edge</button>
+<button id="zoomOut" aria-label="Zoom out">−</button><output id="zoom"></output>
+<button id="zoomIn" aria-label="Zoom in">+</button>
+<select id="source" aria-label="Image source"><option value="4k">Rendered PNG</option><option value="print">Soft highlights · 16-bit</option><option value="raw">Unfiltered RGB64 preview</option></select>
+</nav>
+<div id="stage" aria-label="Comparison. Drag to pan both frames and scroll to zoom.">
+<div><img id="far" alt="Focus on Venus"><span id="rightLabel">B &nbsp; Venus · 15.32 m</span></div>
+<div id="cover"><img id="near" alt="Focus on Juno"><span id="leftLabel">A &nbsp; Juno · 7.14 m</span></div>
+<div id="divider"></div>
+</div>
+<div class="bar">
+<button id="onlyA">A</button><input id="wipe" type="range" min="0" max="100" value="50" step=".1" aria-label="Juno frame coverage"><button id="onlyB">B</button>
+<button id="split">Split</button>
+</div>
+<p id="error" role="alert" hidden></p>
+<p>Drag the slider to compare. Drag the picture to pan both frames. Scroll to zoom.
+The two renders keep their original framing, including the slight change in image size and proportions as the glass refocuses. Both are already desqueezed.
+The RGB64 view applies Studio’s display transform at 0 EV without denoising.
+The 16-bit print uses the denoised EXR and a softer highlight curve.</p>
+<footer>
+<div><b>A</b> &nbsp; <a href="../../images/brutalist/anamorphic-focus/juno-4k.exr">Juno EXR</a> &nbsp; <a href="../../images/brutalist/anamorphic-focus/juno-4k.npy">RGB64 NPY</a></div>
+<a href="../../images/brutalist/anamorphic-focus/raw-details.png">Native detail crops · A left, B right</a>
+<div><b>B</b> &nbsp; <a href="../../images/brutalist/anamorphic-focus/venus-4k.exr">Venus EXR</a> &nbsp; <a href="../../images/brutalist/anamorphic-focus/venus-4k.npy">RGB64 NPY</a></div>
+</footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const stage=$('stage'),wipe=$('wipe'),error=$('error');
+const marks={full:[.5,.5,1],juno:[.17,.71,4],venus:[.603,.267,5],dogs:[.858,.78,5],sand:[.64,.74,4]};
+let x=.5,y=.5,z=1,drag=null;
+function show(name){
+  [x,y,z]=marks[name];
+  draw(name);
+}
+function draw(selected){
+  const edge=.5/z;
+  x=Math.min(1-edge,Math.max(edge,x)); y=Math.min(1-edge,Math.max(edge,y));
+  for(const id of ['near','far']){
+    const img=$(id);
+    img.style.width=(100*z)+'%';
+    img.style.left=(50-100*x*z)+'%'; img.style.top=(50-100*y*z)+'%';
+  }
+  $('zoom').textContent=z.toFixed(1)+'×';
+  $('zoomOut').disabled=z===1; $('zoomIn').disabled=z===12;
+  document.querySelectorAll('[data-mark]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mark===(z===1?'full':selected)));
+}
+function zoom(s,u=.5,v=.5){
+  const k=Math.max(1,Math.min(z*s,12));
+  x+=(u-.5)*(1/z-1/k); y+=(v-.5)*(1/z-1/k);
+  z=k; draw();
+}
+function compare(percent){
+  wipe.value=percent;
+  $('cover').style.clipPath='inset(0 '+(100-percent)+'% 0 0)';
+  $('divider').style.left=percent+'%';
+  $('leftLabel').hidden=percent<30; $('rightLabel').hidden=percent>70;
+}
+function loadFrames(){
+  error.hidden=true;
+  for(const [id,subject] of [['near','juno'],['far','venus']]){
+    const img=$(id);
+    img.onerror=()=>{
+      error.hidden=false;
+      error.textContent='Frame unavailable. See gold-focus.md for the render queue and preview tools.';
+    };
+    img.src='../../images/brutalist/anamorphic-focus/'+subject+'-'+$('source').value+'.png';
+  }
+}
+document.querySelectorAll('[data-mark]').forEach(b=>b.onclick=()=>show(b.dataset.mark));
+$('zoomOut').onclick=()=>zoom(.5); $('zoomIn').onclick=()=>zoom(2);
+$('onlyA').onclick=()=>compare(100); $('onlyB').onclick=()=>compare(0);
+$('split').onclick=()=>compare(50); wipe.oninput=()=>compare(Number(wipe.value));
+$('source').onchange=loadFrames;
+stage.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const r=stage.getBoundingClientRect();
+  zoom(Math.exp(-.002*e.deltaY),(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);
+},{passive:false});
+stage.onpointerdown=e=>{
+  if (!e.isPrimary) return;
+  stage.setPointerCapture(e.pointerId); drag={x,y,u:e.clientX,v:e.clientY,id:e.pointerId};
+};
+stage.onpointermove=e=>{
+  if (!drag || drag.id!==e.pointerId) return;
+  x=drag.x-(e.clientX-drag.u)/stage.clientWidth/z; y=drag.y-(e.clientY-drag.v)/stage.clientHeight/z;
+  draw();
+};
+stage.onlostpointercapture=()=>{drag=null;};
+loadFrames(); show('full'); compare(50);
+</script>
+</html>
