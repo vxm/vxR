@@ -182,12 +182,11 @@ bool Node::active() const {
     return get("active") != "\"false\"";
 }
 
-Document Document::parse(const std::string &text) {
+Document Document::parse(std::string text) {
     std::size_t pos = 0;
     if (line(text, pos) != "#vxR scene" || line(text, pos) != "#format ascii 1.0")
         throw std::invalid_argument("Expected a vxR ASCII 1.0 scene");
     Document doc;
-    doc.text_ = text;
     while (pos < text.size()) {
         const auto start = pos;
         if (comment(line(text, pos))) continue;
@@ -195,6 +194,7 @@ Document Document::parse(const std::string &text) {
         doc.nodes_.push_back(readNode(text, pos));
         doc.ranges_.push_back({start, pos - start});
     }
+    doc.text_ = std::move(text);
     doc.readGroups();
     return doc;
 }

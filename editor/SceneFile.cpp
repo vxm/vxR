@@ -132,12 +132,12 @@ std::string encodeSceneFile(const std::filesystem::path &path, const std::string
     return out;
 }
 
-std::string decodeSceneFile(const std::filesystem::path &path, const std::string &bytes) {
+Document decodeSceneFile(const std::filesystem::path &path, const std::string &bytes) {
     View in(bytes);
     if (!isBinaryScene(path)) {
         if (in.substr(0,magic.size())==magic)
             throw std::invalid_argument("Open a Studio binary scene with the .vxb extension.");
-        return bytes;
+        return Document::parse(bytes);
     }
     if (take(in,magic.size())!=magic) throw std::invalid_argument("Expected a Studio binary scene.");
     if (get(in,4)!=version) throw std::invalid_argument("Unsupported Studio binary scene version.");
@@ -147,10 +147,10 @@ std::string decodeSceneFile(const std::filesystem::path &path, const std::string
     if (!in.empty()) throw std::invalid_argument("Unexpected data after the Studio binary scene.");
     // Never seek or allocate from file-supplied node counts, lengths or offsets.
     // Check even a correctly checksummed index against the editable source.
-    std::string text(source);
-    if (index!=sceneIndex(Document::parse(text)))
+    auto document=Document::parse(std::string(source));
+    if (index!=sceneIndex(document))
         throw std::invalid_argument("The Studio binary index does not match its scene.");
-    return text;
+    return document;
 }
 
 } // namespace studio

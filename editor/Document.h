@@ -33,7 +33,7 @@ struct SavedGroup {
 
 class Document {
 public:
-    static Document parse(const std::string &text);
+    static Document parse(std::string text);
     const std::vector<Node> &nodes() const { return nodes_; }
     std::string serialize() const { return text_; }
     std::size_t valueOffset(std::size_t index, const Field &field) const {

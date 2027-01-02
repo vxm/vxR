@@ -20,11 +20,11 @@ template<class F> void reject(F fn) {
 
 std::string roundTrip(const std::string &source) {
     const auto bytes=encodeSceneFile("Court.vxb",source);
-    const auto text=decodeSceneFile("Court.VxB",bytes);
+    const auto text=decodeSceneFile("Court.VxB",bytes).serialize();
     check(text==source,"Source bytes changed");
     check(encodeSceneFile("Court.VXB",text)==bytes,"Inconsistent binary encoding");
     check(encodeSceneFile("Court.vx",text)==source,"ASCII export changed the source");
-    check(decodeSceneFile("Court.vx",source)==source,"ASCII import changed the source");
+    check(decodeSceneFile("Court.vx",source).serialize()==source,"ASCII import changed the source");
     return bytes;
 }
 } // namespace
@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
           "Missing binary64 scalar one ULP above 1");
     check(bytes.find(std::string("\2\0\0\0\0\0\0\0\x80",9))!=std::string::npos,
           "Missing signed zero in binary64 pair");
-    auto doc=Document::parse(decodeSceneFile("Court.vxb",bytes));
+    auto doc=decodeSceneFile("Court.vxb",bytes);
     check(doc.groups().size()==1 && doc.groups()[0].members.size()==2 &&
           doc.groupIndices(0)==std::vector<std::size_t>{0},"Lost saved group or unresolved member");
     check(doc.set(0,"custom","2.5"),"Edit did not apply");
@@ -61,6 +61,7 @@ int main(int argc, char **argv) {
     check(edited!=bytes,"Edit did not reach binary storage");
 
     reject([&]{ encodeSceneFile("Court.vxb","invalid"); });
+    reject([&]{ decodeSceneFile("Court.vx","invalid"); });
     reject([&]{ decodeSceneFile("Court.vxb",text); });
     reject([&]{ decodeSceneFile("Court.vx",bytes); });
     reject([&]{ decodeSceneFile("Court.vxb",bytes+"x"); });

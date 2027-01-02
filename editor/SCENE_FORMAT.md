@@ -17,6 +17,19 @@ VXB 1 stores references to external assets. Moving the file alone may break rela
 
 The [Studio guide](README.md#saving-and-converting-scenes) covers conversion in the app and at the command line. To check a byte-exact round trip across folders, write the final text copy back into the first folder under a fresh name. Asset path rebasing can normalize a path spelling even when it still resolves to the same file.
 
+## Inspect a scene without opening a window
+
+Run `editor/build/vxRStudio.app/Contents/MacOS/vxRStudio --inspect-scene path/to/scene.vxb` or pass a `.vx` file. This exercises Studio’s document reader. It reports file size, node and group counts, read and validation time, and process peak resident memory on macOS. It excludes loading referenced meshes, OpenGL and rendering. The memory figure includes the process and linked libraries.
+
+For the 10,059-node Fallen Venus scene, these were local medians over seven fresh Release processes per format after one warm-up each, alternating formats with a render running. The binary copy used a different directory with adjusted asset paths. These numbers characterize that run only.
+
+| Document | File bytes | Read and validate | Peak process RSS |
+| --- | ---: | ---: | ---: |
+| VX 1.0 | 4,740,938 | 35.53 ms | 32.75 MiB |
+| VXB 1 | 8,666,240 | 68.36 ms | 41.81 MiB |
+
+Returning the validated document directly removed a second parse. Before that change the same VXB test took 99.79 ms and 47.50 MiB. Both readers still validate the source grammar. VXB also verifies two checksums and reproduces the typed index.
+
 ## Byte layout
 
 All numbers are little-endian. Lengths count bytes. There is no alignment padding or string terminator. Fields follow the order in each table.

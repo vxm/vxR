@@ -22,6 +22,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <fstream>
 #include <fcntl.h>
 #include <iomanip>
@@ -30,13 +31,14 @@
 #include <sstream>
 #include <string_view>
 #include <unordered_set>
+#include <sys/resource.h>
 #include <unistd.h>
 
 using namespace studio;
 namespace fs=std::filesystem;
 namespace {
 Document loadSceneFile(const fs::path &path) {
-    return Document::parse(decodeSceneFile(path,readFile(path)));
+    return decodeSceneFile(path,readFile(path));
 }
 // The same conversion as Save a Copy, usable without AppKit or OpenGL.
 // Publish a complete file without replacing an existing destination.
@@ -2157,6 +2159,23 @@ NSString *symbol(const std::string &type) {
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
+        if (argc>1 && !strcmp(argv[1],"--inspect-scene")) {
+            try {
+                if (argc!=3) throw std::invalid_argument("Usage: vxRStudio --inspect-scene scene.vx[b]");
+                const auto path=fs::absolute(argv[2]).lexically_normal();
+                const auto begin=std::chrono::steady_clock::now();
+                const auto doc=loadSceneFile(path);
+                const std::chrono::duration<double,std::milli> elapsed=std::chrono::steady_clock::now()-begin;
+                std::cout<<(isBinaryScene(path)?"VXB 1":"VX 1.0")<<", "<<fs::file_size(path)
+                         <<" bytes, "<<doc.nodes().size()<<" nodes, "<<doc.groups().size()
+                         <<" groups, "<<elapsed.count()<<" ms to read and validate the document";
+                rusage usage{};
+                if (!getrusage(RUSAGE_SELF,&usage))
+                    std::cout<<", "<<usage.ru_maxrss<<" bytes peak process RSS";
+                std::cout<<'\n';
+                return 0;
+            } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }
+        }
         if (argc>1 && !strcmp(argv[1],"--convert-scene")) {
             try {
                 if (argc!=4) throw std::invalid_argument("Usage: vxRStudio --convert-scene input.vx output.vxb");
