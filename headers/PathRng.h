@@ -32,7 +32,8 @@ public:
 		kVolume = 15,
 		kWalk = 16,
 		kLight = 17,
-		kWavelength = 18
+		kWavelength = 18,
+		kSandGuide = 19
 	};
 
 	static void setEnabled(bool enabled);
@@ -49,6 +50,18 @@ public:
 
 	/// Uniform in [0, range). Advances the current branch dimension.
 	static double next(double range = 1.0);
+
+	// Give repeated estimates at the same bounce independent descendants.
+	// The key survives inner Scope and setBounce calls, then unwinds.
+	class ExitStream
+	{
+		std::uint64_t seed;
+	public:
+		explicit ExitStream(unsigned visit);
+		~ExitStream();
+		ExitStream(const ExitStream &) = delete;
+		ExitStream &operator=(const ExitStream &) = delete;
+	};
 
 	/// Push an independent branch stream. Nested scopes restore the parent.
 	class Scope

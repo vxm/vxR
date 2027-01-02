@@ -5,6 +5,7 @@
 #include "Scene.h"
 #include "Subsurface.h"
 #include "SandPacking.h"
+#include "SandSampling.h"
 #include "Bvh.h"
 #include "QuartzPhase.h"
 #include "quartz_sand_fit.h"
@@ -31,6 +32,7 @@ void check(bool ok, const char *message)
 #include "quartz_spectral_test.h"
 #include "spectral_path_test.h"
 #include "sand_stain_fit.h"
+#include "sand_sampling_test.h"
 
 void sandFitTest()
 {
@@ -502,6 +504,43 @@ void connectedTest()
           "chip path missed true sand exit");
     check(energy.r() <= 1 && energy.b() > 0, "invalid throughput to surface");
     const auto forward = energy;
+
+    // Aim down the centre of the grain in cell (13, 8, -9) through
+    // 0.22 mm of open air. Its first reflection must return straight
+    // through the pore with F = ((1.5-1)/(1.5+1))^2, for every seed.
+    {
+        auto glass = sand;
+        glass.ior = 1.5;
+        base->setGgx(glass);
+        const auto id = SandPacking::site(13,8,-9,glass.sandSeed);
+        const auto centre = SandPacking::unrotate({13+SandPacking::jitter(id,0),
+            8+SandPacking::jitter(id,10), -9+SandPacking::jitter(id,20)})*glass.sandGrainSize;
+        const v3s entry(centre.x(),0,centre.z());
+        SandContact contact;
+        check(!a->subsurfaceExposed(entry-v3s::constY*.0001,&contact) && contact.bed == bed.get(),
+              "missing pore at split test");
+        for (unsigned i=0; i<32; ++i)
+        {
+            bool firstExit = true;
+            auto inspect = [&](const Visible &solid, const Collision &hit, const v3s &travel,
+                               const Color &w, const GgxBrdf &boundary, const auto &event) {
+                if (!firstExit) return;
+                firstExit = false;
+                check(&solid == bed.get() && boundary.matchedExit() && !event.reflected &&
+                      hit.position().distance(entry) < 1e-11 && travel.distance(v3s::constY) < 1e-10 &&
+                      std::abs(w.r()-.04) < 1e-12, "incorrect Fresnel split at a sunlit pore");
+            };
+            PathRng::beginSample(271828, 3115, i);
+            Subsurface::RoughWalk walk{{}, &index, inspect};
+            walk.sun = v3s::constY;
+            walk.sunSolidAngle = 5.563e-5;
+            Color throughput(1);
+            walk.fromSurface(*a,contact,v3s::constY.inverted(),throughput);
+            PathRng::endSample();
+            check(!firstExit, "explicit solar reflection disappeared");
+        }
+        base->setGgx(sand);
+    }
 
     // Follow the reciprocal segment. Absorb at the first collision in A.
     SandContact reverse;
@@ -1242,6 +1281,7 @@ int main(int argc, char **argv)
         opticsTest();
         spectralMineralTest();
         spectralPathTest();
+        sandSamplingTest();
         sandFitTest();
         stainOpticsTest();
         sandStainTest(false);

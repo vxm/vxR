@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace vxCore;
 
@@ -76,8 +77,10 @@ scalar Mis::sunDiskPdf(const v3s &dir, const v3s &sunDir, scalar solidAngle)
 		return scalar(0.0);
 	}
 	const scalar cosMin = sunCosRadius(solidAngle);
-	// The sample construction can miss the cone by a rounding ulp.
-	if (dir.unit().dot(sunDir.unit()) + scalar(1e-8) < cosMin)
+	// Allow only roundoff from normalization and the dot product. A wider
+	// margin assigns density to an annulus that sampleSunDisk never draws.
+	constexpr scalar roundoff = 8 * std::numeric_limits<scalar>::epsilon();
+	if (dir.unit().dot(sunDir.unit()) < cosMin - roundoff)
 	{
 		return scalar(0.0);
 	}

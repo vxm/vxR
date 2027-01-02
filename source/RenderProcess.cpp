@@ -36,6 +36,7 @@
 #include "PerfStats.h"
 #include "Pixel.h"
 #include "RenderProcess.h"
+#include "Replay.h"
 #include "Sampler.h"
 #include "StillCheckpoint.h"
 #include "TimeUtils.h"
@@ -738,6 +739,7 @@ Color RenderProcess::shadeHit(const Ray &ray, const Collision &col,
 							  const Visible *medium, CameraPaths *paths)
 {
 	auto sh = getShader(col);
+	VXR_RECORD("hit",col.color(),col.m_primitiveId,bounces,col.m_geo);
 	if (shadingNormal)
 		*shadingNormal = col.normal();
 	const auto *wall = col.m_geo && col.m_geo->glassAbsorption() ? col.m_geo : nullptr;
@@ -1059,6 +1061,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 			const auto *exitShader = &object == col.m_geo ? &shader : object.shader().get();
 			const auto bodyLight = weight * integrateGgx(incident, hit, *exitShader, bounces,
 														 boundary, &transmitted);
+			VXR_RECORD("body",bodyLight,event.weight,boundary.matchedExit(),&object);
 			sum.add(bodyLight);
 			if (paths) paths->add(LightPath::Subsurface, bodyLight);
 			if (guide && escapes)
@@ -1069,6 +1072,11 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 			}
 		};
 		Subsurface::RoughWalk path{{col.m_geo, &material, brdf.albedo()}, m_scene->sandAccel(), std::ref(estimate)};
+		if (const auto dome = m_scene->dome(); dome && dome->hasSun() && m_mis)
+		{
+			path.sun = dome->sunDirection();
+			path.sunSolidAngle = dome->sunSolidAngle();
+		}
 		if (support)
 			path.fromSurface(*support, {bed, &shader, col}, entry.direction, throughput);
 		else
@@ -1129,7 +1137,9 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 			return Color::zero;
 		const auto endpoint = m_scene->heatedAir() ? next.direction() : *transmitted;
 		const bool sun = m_scene->heatedAir() ? sky->onSun(endpoint) : sky->sunPdf(*transmitted, brdf.normal()) > 0;
-		return m_scene->propagate(sun ? sky->sunDiskRadiance() : sky->lightRadiance(endpoint), next);
+		const auto le = sun ? sky->sunDiskRadiance() : sky->lightRadiance(endpoint);
+		VXR_RECORD(sun ? "poreSun" : "poreSky",le,endpoint.dot(sky->sunDirection()));
+		return m_scene->propagate(le, next);
 	}
 	RadianceSum result;
 	result.add(shader.getLightLoop(ray, col, &brdf, paths));
@@ -1159,6 +1169,8 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		ProjectedLobes lobes;
 		const auto e = brdf.evaluate(dir, paths ? &lobes : nullptr);
 		auto project = [&](const Color &li, scalar density) {
+			VXR_RECORD("incoming",li,density,e.pdf,col.m_geo);
+			VXR_RECORD("factor",e.projected/density,int(path),bool(transmitted),col.m_geo);
 			if (paths) paths->surface(lobes, li / density);
 			return li * e.projected / density;
 		};
@@ -1239,6 +1251,7 @@ Color RenderProcess::integrateGgx(const Ray &ray, const Collision &col, const Sh
 		const auto endpoint = m_scene->heatedAir() ? next.direction() : dir;
 		const bool sun = m_scene->heatedAir() ? dome->onSun(endpoint) : sunPdf > 0;
 		const Color le = sun ? dome->sunDiskRadiance() : dome->lightRadiance(endpoint);
+		VXR_RECORD(sun ? "sun" : "sky",le,sunPdf,lightPdf,col.m_geo);
 		return project(m_scene->propagate(le, next), e.pdf + lightPdf);
 	};
 
@@ -1459,6 +1472,9 @@ std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, uns
 		scalar weight = 1;
 		for (auto s = 0u; s < budget; s++)
 		{
+#ifdef VXR_REPLAY
+			Replay::sample = s;
+#endif
 			// Keep variable path lengths from shifting subsequent lens,
 			// sky and BSDF draws. Reuse the same streams across poses.
 			if (m_pathRng || PathTrace::enabled())
@@ -1570,6 +1586,7 @@ std::pair<std::uint64_t, unsigned> RenderProcess::renderSpan(unsigned begin, uns
 				localColor.set(localColor.r()*lensWeight, localColor.g()*lensWeight,
 							   localColor.b()*lensWeight, localColor.alpha());
 			if (const auto *band = SpectralPath::current()) localColor = band->project(localColor);
+			VXR_RECORD("sample",localColor,lensWeight);
 			radiance.add(localColor * weight);
 			if (parts) parts->add(*sample, weight);
 			alpha.add(localColor.alpha() * weight);

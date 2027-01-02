@@ -1,6 +1,8 @@
 #include "Subsurface.h"
+#include "Replay.h"
 #include "AccelStructure.h"
 #include "SandPacking.h"
+#include "SandSampling.h"
 #include "Shader.h"
 
 namespace vxCore::Subsurface
@@ -33,17 +35,21 @@ Color grainPigment(const MeshInstance &chip, const SandContact &contact, const v
 	return sand.sandPigmentAt(centre, base);
 }
 
-// n points towards the destination. Fresnel is sampled, not applied a
-// second time. Index-squared factors telescope over the whole air-to-air path.
-bool transmit(v3s &dir, const v3s &n, scalar relativeIor)
+// n points towards the destination. Either split the two branches with
+// Fresnel weights, or sample one with that probability. Index-squared
+// factors telescope over the whole air-to-air path.
+template<class Split>
+bool transmit(v3s &dir, const v3s &n, scalar relativeIor, Split split)
 {
 	if (relativeIor == 1) return true;
 	const scalar ci = std::clamp(dir.dot(n), 0., 1.);
 	scalar ct;
 	const scalar f = GgxBrdf::dielectricFresnel(ci, relativeIor, ct);
-	if (MU::getRand() < f)
+	const auto reflected = (dir - n*(2*ci)).unit();
+	const auto coin = MU::getRand();
+	if (!(relativeIor < 1 && f > 0 && f < 1 && split(reflected,f)) && coin < f)
 	{
-		dir = (dir - n*(2*ci)).unit();
+		dir = reflected;
 		return false;
 	}
 	dir = (dir*relativeIor + n*(ct - relativeIor*ci)).unit();
@@ -125,6 +131,45 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 	bool stained = false;
 	CompensatedSum localPigment;
 	auto &pigmentMetres = walk ? walk->pigmentMetres : localPigment;
+	// If a reflected ray aimed near the sun can leave the bed through
+	// air, integrate it explicitly and continue the transmitted branch.
+	// A blocked, long or ambiguous connection falls back to ordinary
+	// Fresnel sampling. No contribution is dropped at the search limit.
+	auto splitPore = [&](const v3s &reflected, scalar fresnel) {
+		if (!placements || !(walk->sunSolidAngle > 0) ||
+			reflected.dot(walk->sun) < Mis::sunCosRadius(25*walk->sunSolidAngle)) return false;
+		const auto v = SandPacking::rotate(bed.materialVector(reflected)/spacing);
+		const scalar speed = v.length();
+		if (!(speed > 0) || !std::isfinite(speed)) return false;
+		auto startPoint = p;
+		for (unsigned i = 0; i < 4; ++i)
+		{
+			const auto origin = SandPacking::rotate(bed.materialPosition(startPoint)/spacing);
+			const auto step = packing.next(origin,v/speed,{});
+			const auto length = step.distance/speed;
+			const Ray ray(startPoint,reflected,VisionType::kOpaque);
+			Collision hit;
+			if (placements->throwRayBounded(ray,hit,length) &&
+				startPoint.distance(hit.position()) <= length) return false;
+			const auto end = startPoint + reflected*length;
+			Collision surface;
+			v3s normal;
+			const auto stop = chip.traceSandSegment(contact,startPoint,end,surface,normal);
+			if (stop == SandEnd::Surface)
+			{
+				auto frame = bedFrame({&bed,contact.shader,surface},normal,reflected,false);
+				if (!frame.valid()) return false;
+				frame.setExit();
+				VXR_RECORD("split",weight,fresnel,1-fresnel,&bed);
+				walk->exterior(bed,surface,reflected,weight*fresnel,frame,frame.sampleExit());
+				weight *= 1-fresnel;
+				return true;
+			}
+			if (stop == SandEnd::Blocked || step.beyond) return false;
+			startPoint = end;
+		}
+		return false;
+	};
 	Color pigment;
 	for (unsigned leg = 0; ; ++leg)
 	{
@@ -132,7 +177,8 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		// work in lossless grains trapped by total internal reflection.
 		if (leg >= 16)
 		{
-			const scalar q = std::min(.95, std::max({weight.r(), weight.g(), weight.b()}));
+			const scalar q = SandSampling::survival(leg,weight);
+			VXR_RECORD("roulette",weight,leg,q,&bed);
 			if (MU::getRand() >= q) return false;
 			weight = weight / q;
 		}
@@ -211,6 +257,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 			if (!frame.valid()) return false;
 			frame.setExit();
 			const auto event = frame.sampleExit();
+			VXR_RECORD("surface",weight,leg,frame.matchedExit(),&bed);
 			walk->exterior(bed, surface, dir, weight, frame, event);
 			if (!(event.weight > 0)) return false;
 			if (!event.reflected)
@@ -270,13 +317,37 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		{
 			if (stats) ++stats->scatterings;
 			if (!host) dir = scatter(dir, 0);
+			VXR_RECORD("scatter",weight,leg,0,&bed);
+			// host->apply already sampled the isotropic component. Only
+			// replace that draw on the cap branch. Weight BOTH outcomes by
+			// phase/PDF, including rays later reflected or blocked.
+			if (walk && walk->sunSolidAngle > 0 && (!host || (!host->phase && !host->monochrome)))
+			{
+				const auto index = walk->sandScatters++;
+				const auto local = (origin+velocity*(length/speed)-*grain)/packing.radius;
+				const auto world = bed.worldNormal(SandPacking::unrotate(local));
+				const auto offset = world.dot(world) > 0 ? world.unit()*local.length() : v3s::zero;
+				const auto cone = SandSampling::guide(offset,walk->sun,walk->sunSolidAngle,bedIor,index);
+				if (cone.probability > 0)
+				{
+					PathRng::Scope branch(PathRng::kSandGuide);
+					PathRng::setWalk(index);
+					if (MU::getRand() < cone.probability)
+						dir = Mis::sampleSphericalCap(cone.axis,cone.cosRadius);
+					const auto density = cone.relativePdf(dir);
+					weight = weight / density;
+					VXR_RECORD("guide",weight,density,cone.probability,&bed);
+				}
+			}
 		}
 		else if (grain && next.beyond)
 			grain = next.beyond; // touching minerals share the sand IOR
 		else if (grain || next.beyond)
 		{
 			const auto n = bed.worldNormal(SandPacking::unrotate(next.normal)).unit();
-			if (transmit(dir, n, grain ? bedIor : 1/bedIor))
+			const bool crossedInterface = transmit(dir, n, grain ? bedIor : 1/bedIor,splitPore);
+			VXR_RECORD(grain ? "toAir" : "toGrain",weight,leg,crossedInterface,&bed);
+			if (crossedInterface)
 				grain = next.beyond;
 		}
 	}
@@ -305,12 +376,14 @@ bool RoughInterface::sampleBed(const MeshInstance &chip, const SandContact &cont
 }
 
 void RoughWalk::exterior(const Visible &solid, const Collision &hit, const v3s &dir, const Color &weight,
-						 const GgxBrdf &frame, const GgxBrdf::BoundarySample &event) const
+						 const GgxBrdf &frame, const GgxBrdf::BoundarySample &event)
 {
 	// A reflected path can continue in this very same sand leg. Child
 	// lighting estimates must not reset its dimension or walk index.
 	const auto bounce = PathRng::bounce();
+	PathRng::ExitStream stream(exitVisits++);
 	PathRng::Scope scope(PathRng::kDirect);
+	VXR_RECORD("exit",weight,pigmentMetres.value(),frame.matchedExit(),&solid);
 	// Sum optical depth before reducing the spectrum to RGB. Preserve
 	// the original weight for paths reflected back into this same walk.
 	if (pigmentMetres.value() > 0)

@@ -78,6 +78,18 @@ double PathRng::next(double range)
 	return u * range;
 }
 
+PathRng::ExitStream::ExitStream(unsigned visit) : seed(t_state.seed)
+{
+	if (t_state.live)
+		t_state.seed = splitMix64(seed ^ 0x7a51b99323e07ac1ull ^
+								  (std::uint64_t(t_state.bounce) << 32 | visit));
+}
+
+PathRng::ExitStream::~ExitStream()
+{
+	t_state.seed = seed;
+}
+
 PathRng::Scope::Scope(unsigned branch)
 {
 	if (!t_state.live)

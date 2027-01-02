@@ -51,6 +51,10 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
       <option value="heat">Heated air · 4K test</option>
       <option value="heat-sand">Heated air · dune and shadow</option>
       <option value="scree">Broken concrete · lower camera · 4K</option>
+      <option value="paths">Sunlit sand · original vs revised · 4K</option>
+      <option value="path-sand">Sunlit sand · brightest grain</option>
+      <option value="path-control">Sunlit sand · both at 2 samples · 4K</option>
+      <option value="path-samples">Sunlit sand · revised 2 vs 6 · 4K</option>
     </select>
   </label>
 </header>
@@ -65,6 +69,7 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
   <div><span id="comparison"></span> · <a id="result">EXR</a> · <a id="right-raw">RGB64</a></div>
 </div>
 <p id="note"></p>
+<p id="inspector" hidden><a href="../../images/brutalist/heat/scree-inspector.html">Inspect the 58 original pixels in raw RGB64</a> · <a href="../../images/brutalist/heat/scree-58.csv">Luminance table</a></p>
 <p id="missing" role="alert" hidden>Render both scenes using the <a href="../../README.md#height-fields-and-sun-court">Sun Court instructions</a> to compare them here.</p>
 <nav aria-label="Other viewpoints and sky rotations">
   <a href="../../images/brutalist/passage.png"><img alt="">Passage</a>
@@ -81,6 +86,10 @@ const right = document.querySelector('#right');
 const missing = document.querySelector('#missing');
 left.onerror = right.onerror = () => { missing.hidden = false; };
 const notes = {
+  paths: 'Same camera, light, scene and seed. Sampling changes and the sample count triples. Try “both at 2 samples” to isolate the sampler. Denoising can hide extreme raw values.',
+  'path-sand': 'The original peak at (3115, 1320) lies near the centre of this 864 × 1080 crop. Use the raw inspector to see the linear RGB values before denoising.',
+  'path-control': 'The only rendering change is the sampling code. Compare the grains lit by the sun and the highlights on Venus. The seed is shared but paths can diverge.',
+  'path-samples': 'Same revised sampler and seed. Four more samples per pixel help distinguish persistent reflections from isolated bright paths. Both are low-sample tests.',
   scree: 'Two compositions with warm air. The lower camera looks across a broken slab, quartz and loose concrete towards Venus. The angle, geometry and mineral transport change together, so use Heated air for the controlled test.',
   heat: 'Only the sand boundary temperature changes. With this elevated camera the strongest bending occurs on grazing paths near the floor. Both images are low-sample tests.',
   'heat-sand': 'Look along the shadow under the head. Local differences can also come from paths hitting different objects and from denoising. This pair cannot resolve a precise mirage displacement.',
@@ -104,6 +113,9 @@ const notes = {
   chips: 'Check the same chip edges and shadowed facets in both frames. The model absorbs light escaping through buried surfaces.'
 };
 const pairs = {
+  paths: ['heat/scree-4k', 'heat/scree-revised-6spp-4k', 'Original · 2 spp', 'Revised · 6 spp'],
+  'path-control': ['heat/scree-4k', 'heat/scree-revised-2spp-4k', 'Original · 2 spp', 'Revised · 2 spp'],
+  'path-samples': ['heat/scree-revised-2spp-4k', 'heat/scree-revised-6spp-4k', 'Revised · 2 spp', 'Revised · 6 spp'],
   scree: ['heat/heated-4k', 'heat/scree-4k', 'Elevated view', 'Lower view · broken concrete'],
   heat: ['heat/ambient-4k', 'heat/heated-4k', 'Uniform air · 28 °C', 'Warm layer · 55 °C at sand'],
   copper: ['weathered-4k', 'aged-4k', 'Original copper', 'Aged copper'],
@@ -116,8 +128,9 @@ const pairs = {
   quartz: ['fallen-grit-4k', 'fallen-quartz-4k', 'Opaque quartz', 'Translucent quartz']
 };
 const crops = {detail: 'copper', minerals: 'measured', shade: 'bounce', 'depth-face': 'depth',
-               grains: 'grit', folds: 'grit', chips: 'quartz', 'heat-sand': 'heat'};
-const origins = {grains: [2340, 740], folds: [1120, 700], chips: [2540, 1060], 'heat-sand': [2480, 990]};
+               grains: 'grit', folds: 'grit', chips: 'quartz', 'heat-sand': 'heat', 'path-sand': 'paths'};
+const origins = {grains: [2340, 740], folds: [1120, 700], chips: [2540, 1060], 'heat-sand': [2480, 990],
+                 'path-sand': [2683, 780]};
 function display() {
   const detail = Object.hasOwn(crops, mode.value);
   const pair = pairs[crops[mode.value] || mode.value];
@@ -138,8 +151,11 @@ function display() {
   right.src = b + '.png';
   left.alt = firstLabel;
   right.alt = secondLabel;
+  const paths = pair === pairs.paths || pair === pairs['path-control'] || pair === pairs['path-samples'];
+  document.querySelector('#inspector').hidden = !paths;
   document.querySelector('#settings').textContent = 'One Kloofendal HDR sky · ' +
-      (pair === pairs.heat || pair === pairs.scree ? '3840 × 2160 · 2 samples per pixel · RGB · 10 bounces · denoised' :
+      (paths ? '3840 × 2160 · RGB · 10 bounces · seed 271828 · denoised' :
+       pair === pairs.heat || pair === pairs.scree ? '3840 × 2160 · 2 samples per pixel · RGB · 10 bounces · denoised' :
        is4k ? '3840 × 2160 · 256 samples per pixel' : '640 × 360 · 64 samples per pixel');
   document.querySelector('#label').textContent = left.alt;
   document.querySelector('#comparison').textContent = right.alt;

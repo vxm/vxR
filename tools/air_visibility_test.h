@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HeatedAir.h"
+#include "Mis.h"
 #include "Scene.h"
 #include "SpectralPath.h"
 #include <cmath>
@@ -126,6 +127,21 @@ inline void airVisibilityTest()
     Ray sky(side);
     require(!scene.traceIncoming(sky,hit) && !hit.isValid() && sky.direction().distance(far.tangent) < 1e-9,
             "Environment lookup lost the direction of an escaping ray");
+
+    // Test a solar disk with the Sun Court solid angle at a non-axial
+    // direction. The PDF and the terminal lookup share this support test.
+    constexpr scalar omega = 5.563e-5;
+    const auto axis = far.tangent.unit();
+    const auto lateral = axis.cross(v3s::constX).unit();
+    const auto edgePdf = [&](scalar offset) {
+        const auto cosine = 1 - omega/(2*MU::PI) + offset;
+        const auto dir = axis*cosine + lateral*std::sqrt((1-cosine)*(1+cosine));
+        return Mis::sunDiskPdf(dir,axis,omega);
+    };
+    require(edgePdf(0) == 1/omega && edgePdf(5e-12) == 1/omega &&
+            edgePdf(-5e-12) == 0 && edgePdf(-5e-9) == 0,
+            "Solar disk density extends beyond the sampled cap or misses its edge");
+
     // Check that the scene actually reads the path wavelength. The index
     // and bending near the sand are both slightly larger for blue light.
     const auto dispersed = [&](unsigned wavelength) {

@@ -53,11 +53,14 @@ struct RoughWalk
 	SandStats *stats = nullptr;
 	// Carry optical thickness through all re-entries and chip transfers.
 	CompensatedSum pigmentMetres;
+	v3s sun = v3s::zero;
+	scalar sunSolidAngle = 0;
+	unsigned sandScatters = 0, exitVisits = 0;
 
 	void follow(v3s p, v3s dir, Color &weight);
 	void fromSurface(const MeshInstance &support, const SandContact &contact, v3s dir, Color &weight);
 	void exterior(const Visible &solid, const Collision &hit, const v3s &dir, const Color &weight,
-				  const GgxBrdf &frame, const GgxBrdf::BoundarySample &event) const;
+				  const GgxBrdf &frame, const GgxBrdf::BoundarySample &event);
 };
 
 // The same grain/pore classification and interface are used in both directions.

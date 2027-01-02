@@ -32,6 +32,7 @@ class RenderProcess : public Process
 {
 private:
 	friend class StillCheckpoint;
+	friend struct PixelReplay;
 	std::string m_checkpointPath;
 	std::string m_liveViewPath;
 	std::uint64_t m_checkpointKey = 0;

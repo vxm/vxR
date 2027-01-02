@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sun Court · Raw pixels · vxR</title>
+<style>
+* { box-sizing:border-box }
+body { margin:auto; max-width:1190px; padding:clamp(12px,3vw,32px);
+       background:#151615; color:#f3ede5; font:15px/1.5 system-ui; font-variant-numeric:tabular-nums }
+header,main,.row { display:flex; align-items:center; justify-content:space-between; gap:1em }
+.row { flex-wrap:wrap; gap:.5em }
+h1 { font:normal clamp(32px,4vw,46px) Georgia; margin:0 }
+p { margin:.55em 0; color:#c0bbb4 }
+small { letter-spacing:.12em; color:#efbc91 }
+select,button { color:inherit; background:#272725; border:1px solid #77746c; border-radius:4px;
+                font:inherit; padding:.32em .65em; cursor:pointer }
+button:hover,select:hover { border-color:#efbc91 }
+input { accent-color:#efbc91; flex:1; min-width:96px }
+#stops { min-width:4.5em }
+canvas { display:block; width:100%; height:auto }
+#map { width:min(100%,320px); cursor:crosshair }
+nav { max-width:490px }
+select { flex:1; min-width:0 }
+nav .row { margin:.7em 0 }
+main { align-items:start; margin-bottom:1.3em }
+article { flex:1; min-width:0; padding-top:.7em; border-top:1px solid #58544f }
+article .row { margin-bottom:.65em }
+a { color:#efbc91; text-underline-offset:.2em }
+.patch { position:relative; cursor:crosshair; margin-bottom:.55em; touch-action:pan-y }
+.patch canvas { image-rendering:pixelated }
+.patch::after { content:""; pointer-events:none; position:absolute; top:var(--top); left:var(--left);
+                width:var(--size); height:var(--size); box-shadow:0 0 0 1px #fff,0 0 0 2px #171717 }
+strong { font:normal 1.55em Georgia; color:#efbc91; font-variant-numeric:tabular-nums }
+code { display:block; white-space:pre-wrap; font-size:.93em; color:#c0bbb4 }
+footer { padding-top:.7em; border-top:1px solid #58544f }
+@media(max-width:760px) {
+  header,main { display:grid; justify-content:stretch }
+  #map { justify-self:center }
+  article { width:min(100%,450px); justify-self:center }
+}
+</style>
+<header>
+  <div>
+    <small>vxR &nbsp; / &nbsp; 3840 × 2160 &nbsp; / &nbsp; RGB64</small>
+    <h1>Sun Court</h1>
+    <p>Pick a point on the map or step through the 58 brightest original pixels.</p>
+    <nav>
+      <div class="row">
+        <button id="prev" aria-label="Previous pixel">←</button>
+        <select id="point" aria-label="Pixel ranked by original luminance"></select>
+        <button id="next" aria-label="Next pixel">→</button>
+      </div>
+      <div class="row">
+        <label for="ev">Exposure</label>
+        <input type="range" id="ev" min="-18" max="10" step=".5" value="0">
+        <output id="stops" for="ev"></output>
+        <button id="dim" title="Expose for the brightest of the three centre pixels">Highlight</button>
+        <button id="zero">Reset</button>
+      </div>
+    </nav>
+  </div>
+  <canvas id="map" width="320" height="180" aria-label="Locations in the original frame"></canvas>
+</header>
+<p>41 × 41 pixels each. Point at any crop to read the same raw pixel in all three. <b id="xy"></b></p>
+<main></main>
+<template>
+  <article>
+    <div class="row"><b></b><a download>RGB64 ↓</a></div>
+    <div class="patch"><canvas></canvas></div>
+    <strong></strong>
+    <code></code>
+    <p></p>
+  </article>
+</template>
+<footer>
+  The original frame selects the points. Bright paths can also appear elsewhere in the revised frames.
+  The counts and percentages cover each entire frame. These low sample counts leave substantial uncertainty.
+  <p>Y is scene-linear luminance. Exposure changes only the preview.
+    Each positive channel uses c / (1 + c) followed by a power of 1/2.2. The map stays at 0 EV.
+    Coordinates start at zero in the upper left. Each RGB64 link opens the full unfiltered array alongside this page.</p>
+</footer>
+<script type="application/json" id="data">/*SCREE_DATA*/</script>
+<script>
+const $ = selector => document.querySelector(selector);
+const {points, side, runs, weights, locator} = JSON.parse($('#data').textContent);
+const centre = Math.floor(side / 2), pick = $('#point'), ev = $('#ev'), main = $('main');
+const map = $('#map').getContext('2d');
+const decode = b64 => {
+  const text = atob(b64), bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; ++i) bytes[i] = text.charCodeAt(i);
+  const view = new DataView(bytes.buffer);
+  const values = new Float64Array(bytes.length / 8);
+  for (let i = 0; i < values.length; ++i) values[i] = view.getFloat64(i * 8, true);
+  return values;
+};
+const overview = decode(locator);
+const luminance = rgb => rgb[0]*weights[0] + rgb[1]*weights[1] + rgb[2]*weights[2];
+function paint(ctx, rgb, scale) {
+  const image = ctx.createImageData(ctx.canvas.width, ctx.canvas.height);
+  for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) {
+    for (let k = 0; k < 3; ++k) {
+      const c = rgb[i+k] * scale;
+      image.data[j+k] = c > 0 ? 255 * (c / (1+c)) ** (1/2.2) : 0;
+    }
+    image.data[j+3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+}
+points.forEach(([x,y], i) => pick.add(new Option(`#${i+1} / ${points.length}  ·  x ${x}   y ${y}`, i)));
+main.style.setProperty('--size', 100/side + '%');
+const panels = runs.map((run, i) => {
+  const card = $('template').content.firstElementChild.cloneNode(true);
+  card.querySelector('b').textContent = `${i ? 'Revised' : 'Original'} · ${run.spp} samples/pixel`;
+  card.querySelector('a').href = run.file;
+  card.querySelector('p').textContent = `${run.count} pixels above Y = 100 carry ${(100*run.share).toFixed(3)}% of total Y.`;
+  const canvas = card.querySelector('canvas');
+  canvas.width = canvas.height = side;
+  canvas.onpointermove = canvas.onpointerdown = event => {
+    const rect = canvas.getBoundingClientRect();
+    const index = n => Math.max(0, Math.min(side-1, Math.floor(side*n)));
+    read(index((event.clientX-rect.left)/rect.width), index((event.clientY-rect.top)/rect.height));
+  };
+  canvas.onpointerleave = () => read(centre, centre);
+  main.append(card);
+  return {card, ctx:canvas.getContext('2d'), values:decode(run.patches)};
+});
+function pixel(panel, x, y) {
+  const i = (y*side + x)*3;
+  return panel.crop.subarray(i, i+3);
+}
+function read(x, y) {
+  main.style.setProperty('--left', x*100/side + '%');
+  main.style.setProperty('--top', y*100/side + '%');
+  const [cx,cy] = points[pick.selectedIndex];
+  $('#xy').textContent = `x ${cx+x-centre}  ·  y ${cy+y-centre}`;
+  for (const p of panels) {
+    const rgb = pixel(p, x, y), value = luminance(rgb);
+    const label = p.card.querySelector('strong');
+    label.textContent = 'Y ' + value.toPrecision(7);
+    label.title = String(value);
+    const code = p.card.querySelector('code');
+    code.textContent = Array.from(rgb, (c,i) => 'RGB'[i] + ' ' + c.toPrecision(6)).join('   ');
+    code.title = rgb.join(', ');
+  }
+}
+function expose(stops) {
+  ev.value = stops;
+  $('#stops').textContent = ev.value + ' EV';
+  for (const p of panels) paint(p.ctx, p.crop, 2**Number(ev.value));
+}
+function select(i) {
+  pick.selectedIndex = (i + points.length) % points.length;
+  const index = pick.selectedIndex, size = side*side*3;
+  for (const p of panels) p.crop = p.values.subarray(index*size, (index+1)*size);
+  paint(map, overview, 1);
+  map.fillStyle = '#efbc91';
+  for (const [x,y] of points) map.fillRect(Math.floor(x/12)-1, Math.floor(y/12)-1, 3, 3);
+  const [x,y] = points[index];
+  map.strokeStyle = '#fff';
+  map.beginPath();
+  map.arc((x+.5)/12, (y+.5)/12, 6, 0, 2*Math.PI);
+  map.stroke();
+  expose(ev.value);
+  read(centre, centre);
+}
+map.canvas.onclick = event => {
+  const rect = map.canvas.getBoundingClientRect();
+  const x = (event.clientX-rect.left)*3840/rect.width, y = (event.clientY-rect.top)*2160/rect.height;
+  const distances = points.map(([a,b]) => Math.hypot(x-a-.5, y-b-.5));
+  select(distances.indexOf(Math.min(...distances)));
+};
+pick.onchange = () => select(pick.selectedIndex);
+$('#next').onclick = () => select(pick.selectedIndex + 1);
+$('#prev').onclick = () => select(pick.selectedIndex - 1);
+ev.oninput = () => expose(ev.value);
+$('#zero').onclick = () => expose(0);
+$('#dim').onclick = () => {
+  const peak = Math.max(...panels.map(p => luminance(pixel(p, centre, centre))));
+  expose(-Math.round(2*Math.log2(peak))/2);
+};
+select(0);
+</script>
+</html>
