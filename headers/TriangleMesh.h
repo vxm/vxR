@@ -34,6 +34,8 @@ class TriangleMesh final : public Geometry
 	/// \brief m_vertices
 	///
 	std::vector<v3s> m_vertices;
+	// Cell counts for an upright VXH grid, zero for a general triangle soup.
+	std::array<size_t,2> m_heightCells{};
 	/// Signed mean curvature in inverse world units, only for shaders that use it.
 	std::vector<scalar> m_curvature;
 	std::vector<scalar> m_interiorEmission;
@@ -74,6 +76,10 @@ public:
 	/// \brief vxTriangleMesh
 	///
 	TriangleMesh();
+	void setHeightLayout(size_t nx, size_t nz);
+	auto heightCells() const { return m_heightCells; }
+	const v3s &gridStart() const { return m_vertices.front(); }
+	const v3s &gridEnd() const { return m_vertices.back(); }
 	/// Set before importing the mesh. Zero preserves authored normals.
 	void setSmoothAngle(scalar degrees) { m_smoothAngle = std::clamp(degrees, 0.0, 180.0); }
 	/// Use the same geometric front side for emission and visibility.

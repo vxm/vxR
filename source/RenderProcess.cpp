@@ -1015,7 +1015,7 @@ Color RenderProcess::shadeGgx(const Ray &ray, const Collision &col,
 		!support->subsurfaceExposed(Subsurface::inside(col.position(), v3s::constMinusY))))
 		support = nullptr;
 	const auto brdf = support ?
-		Subsurface::sandBoundary({bed, &shader, col}, normal, ray.direction().inverted()) :
+		Subsurface::sandBoundary({bed, &shader, col}, normal, ray.direction().inverted(), support) :
 		GgxBrdf(material, pigment, col.normal(), ray.direction().inverted(),
 				col.position(), col.m_geo, curvature, face ? &*face : nullptr);
 	if (shadingAlbedo)

@@ -54,6 +54,20 @@ std::vector<scalar> readSamples(const std::string &path, size_t &nx, size_t &nz,
 }
 }
 
+void TriangleMesh::setHeightLayout(size_t nx, size_t nz)
+{
+	// The cell lookup below relies on the two triangles per cell in VXH
+	// order and a common world vertical. General affines retain mesh tracing.
+	m_heightCells = {};
+	if (nx < 2 || nz < 2 || m_vertices.size()/nx != nz || m_vertices.size()%nx ||
+		m_triangles.size() != 2*(nx-1)*(nz-1))
+		throw std::invalid_argument("Inconsistent height field layout");
+	for (int row = 0; row < 3; ++row)
+		for (int col = 0; col < 3; ++col)
+			if (m_transform(row,col) != (row == col ? 1 : 0)) return;
+	m_heightCells = {nx-1,nz-1};
+}
+
 vxTriangleMeshHandle buildHeightField(Node &node)
 {
 	const auto *file = node.attribute("filePath");
@@ -129,6 +143,7 @@ vxTriangleMeshHandle buildHeightField(Node &node)
 			}
 		}
 	mesh->close();
+	mesh->setHeightLayout(nx,nz);
 	mesh->updateBoundingBox();
 	return mesh;
 }

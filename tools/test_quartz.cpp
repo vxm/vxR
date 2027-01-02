@@ -166,10 +166,130 @@ void sandSegmentTest()
           !chip.sandSegment(origin, a, b), "flight crossed copper between buried endpoints");
 }
 
+void sandEnvelopeTest()
+{
+    // Two translated height fields overlap with h = max(-x, x). A path
+    // beneath the valley crosses both buried faces without leaving sand.
+    auto shader = sandBed(1, Color(.5))->shader();
+    auto sand = *shader->ggx();
+    sand.sandGrainRadius = .0005;
+    sand.sandSurfaceTransport = true;
+    shader->setGgx(sand);
+    auto field = [&](int slope, bool marked = true) {
+        const unsigned nx = slope < 0 ? 4 : 6, nz = 4;
+        const scalar offset = slope < 0 ? 0 : 1;
+        auto mesh = std::make_shared<TriangleMesh>();
+        mesh->setTransform(Matrix44{1,0,0,0, 0,1,0,0, 0,0,1,0, offset,0,0,1});
+        mesh->setWindingVisibility();
+        mesh->open();
+        for (unsigned j = 0; j < nz; ++j)
+            for (unsigned i = 0; i < nx; ++i)
+                mesh->addVertexTransformed({i-1.5-offset, slope*(i-1.5), j-1.5});
+        for (unsigned j = 0; j+1 < nz; ++j)
+            for (unsigned i = 0; i+1 < nx; ++i)
+            {
+                const auto a = j*nx+i;
+                mesh->addTriangle(a, a+nx, a+nx+1).computeArea();
+                mesh->addTriangle(a, a+nx+1, a+1).computeArea();
+            }
+        mesh->close();
+        if (marked) mesh->setHeightLayout(nx, nz);
+        mesh->updateBoundingBox();
+        mesh->setShader(shader);
+        mesh->setColor(Color(.5));
+        return mesh;
+    };
+    const auto left = field(-1), right = field(1);
+    const v3s a(-.375,-.125,.1875), b(.375,-.125,.1875);
+    const auto source = tetrahedron();
+    const TriangleMesh *lattice = nullptr;
+    for (bool reverse : {false, true})
+    {
+        MeshInstance chip(source, placement(.002));
+        chip.addSubsurfaceBed(reverse ? right : left);
+        chip.addSubsurfaceBed(reverse ? left : right);
+        if (!lattice) lattice = &chip.sandLattice(*left);
+        check(&chip.sandLattice(*left) == lattice && &chip.sandLattice(*right) == lattice,
+              "connected sand packing depends on entry or attachment order");
+        SandContact origin;
+        check(!chip.subsurfaceExposed(a, &origin) && origin.bed == left.get(),
+              "missing exposed slope at the start of a sand flight");
+        Collision hit;
+        v3s n;
+        const TriangleMesh *exit = nullptr;
+        check(chip.traceSandSegment(origin, a, b, hit, n) == SandEnd::Inside && !hit.isValid(),
+              "a buried height field terminated the flight");
+        // Continue the original walk and emerge on the opposite side.
+        check(chip.traceSandSegment(origin, b, b+v3s::constY, hit, n, &exit) == SandEnd::Surface &&
+              exit == right.get() && hit.position().distance({.375,.375,.1875}) < 1e-12 &&
+              n.distance(v3s(-1,1,0).unit()) < 1e-12, "lost the actual exit field or its normal");
+        const auto up = v3s::constY*.25;
+        check(chip.traceSandSegment(origin, a+up, b+up, hit, n, &exit) == SandEnd::Surface &&
+              exit == left.get() && hit.position().distance({-.125,.125,.1875}) < 1e-12 &&
+              n.distance(v3s(1,1,0).unit()) < 1e-12, "buried endpoints hid a valley of air");
+        const v3s seam(0,0,.1875);
+        check(chip.traceSandSegment(origin, seam-up, seam, hit, n, &exit) == SandEnd::Surface &&
+              hit.isValid() && hit.position().distance(seam) < 1e-12 &&
+              (exit == left.get() || exit == right.get()), "tied endpoint lost its sand-air exit");
+
+        // Air requires y-x > 0 AND y+x > 0. Intersect the two exact
+        // half-lines to test crossings of cell edges and diagonals.
+        for (unsigned sample=0; sample<1024; ++sample)
+        {
+            PathRng::beginSample(9821, 1648, sample);
+            const auto x = PathRng::next(2.8)-1.4;
+            const v3s from(x, std::abs(x)-.001-PathRng::next(1.4), PathRng::next(2.8)-1.4);
+            const v3s to(PathRng::next(2.8)-1.4, PathRng::next(2.8)-.9, PathRng::next(2.8)-1.4);
+            PathRng::endSample();
+            scalar first=0, last=1;
+            for (scalar sign : {-1.,1.})
+            {
+                const auto f = from.y()+sign*from.x(), g = to.y()+sign*to.x();
+                if (f <= 0 && g <= 0) last = 0;
+                else if (f < 0) first = std::max(first, f/(f-g));
+                else if (g < 0) last = std::min(last, f/(f-g));
+            }
+            const auto end = chip.traceSandSegment(origin,from,to,hit,n,&exit);
+            if (first < last)
+            {
+                const auto point = from + (to-from)*first;
+                check(end == SandEnd::Surface && hit.position().distance(point) < 1e-11 &&
+                      exit == (point.x() < 0 ? left.get() : right.get()), "wrong first envelope crossing");
+            }
+            else check(end == SandEnd::Inside && !hit.isValid() && !exit, "spurious air gap in continuous sand");
+        }
+        auto solid = tetrahedron();
+        solid->translate({-.125,-.5,0});
+        chip.addSubsurfaceBed(solid);
+        check(chip.traceSandSegment(origin, a, b, hit, n) == SandEnd::Blocked && !hit.isValid(),
+              "merging the height fields bypassed an opaque obstacle");
+    }
+
+    const auto distinct = field(1), tinted = field(1);
+    auto other = std::make_shared<Lambert>();
+    other->setGgx(sand);
+    distinct->setShader(other);
+    tinted->setColor(Color(.2));
+    for (const auto &separate : {distinct, tinted, field(1, false)})
+    {
+        MeshInstance chip(source, placement(.002));
+        chip.addSubsurfaceBed(left);
+        chip.addSubsurfaceBed(separate);
+        SandContact origin;
+        Collision hit;
+        v3s n;
+        check(&chip.sandLattice(*left) != &chip.sandLattice(*separate) &&
+              !chip.subsurfaceExposed(a, &origin) && origin.bed == left.get() &&
+              chip.traceSandSegment(origin, a, b, hit, n) == SandEnd::Blocked && !hit.isValid(),
+              "merged incompatible or unmarked sand surfaces");
+    }
+}
+
 void bedTest(MeshBackend mode)
 {
     GeoGrid::setBackend(mode);
     sandSegmentTest();
+    sandEnvelopeTest();
     MeshInstance chip(tetrahedron(), placement(.002));
     const v3s p(.25, .25, .25);
     check(chip.subsurfaceExposed(p), "unsupported instances must remain exposed");

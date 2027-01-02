@@ -64,7 +64,8 @@ struct RoughWalk
 };
 
 // The same grain/pore classification and interface are used in both directions.
-GgxBrdf sandBoundary(const SandContact &contact, const v3s &normal, const v3s &view);
+GgxBrdf sandBoundary(const SandContact &contact, const v3s &normal, const v3s &view,
+					 const MeshInstance *support = nullptr);
 
 // Rebuild the shading frame for each view at the same quartz facet.
 struct RoughInterface

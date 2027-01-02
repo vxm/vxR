@@ -51,6 +51,7 @@ void TriangleMesh::setVertices(const std::vector<v3s> &vertices)
 
 void TriangleMesh::clear()
 {
+	m_heightCells = {};
 	m_interiorEmission.clear();
 	m_cornerNormals.clear();
 	m_curvature.clear();
@@ -64,6 +65,7 @@ void TriangleMesh::clear()
 
 void TriangleMesh::open()
 {
+	m_heightCells = {};
 	m_interiorEmission.clear();
 	m_cornerNormals.clear();
 	m_curvature.clear();

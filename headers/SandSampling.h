@@ -4,6 +4,7 @@
 #include "Mis.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace vxCore::SandSampling
 {
@@ -60,32 +61,59 @@ inline Cone guide(const v3s &offset, const v3s &sun, scalar sunSolidAngle,
 
     // c = cos(angle of travel to radial). The impact parameter is
     // r*sqrt(1-c^2). Refract at the forward sphere intersection.
+    struct Exit { scalar cosine, lateralScale, slope; };
     auto emergent = [&](scalar c) {
         const scalar h2 = r2*(1-c*c);
         const scalar ci = std::sqrt(1-h2);
         const scalar ct = std::sqrt(std::max(0.,1-eta*eta*h2));
-        return eta*c + (ct-eta*ci)*(r+(ci-r*c)*c);
+        const scalar k = ct-eta*ci;
+        // For incident polar angle t and impact parameter b=r sin(t),
+        // the exit angle is t + asin(eta*b) - asin(b). Scale its
+        // derivative by ci*ct to avoid dividing by zero at criticality.
+        return Exit{eta*c + k*(r+(ci-r*c)*c), eta+k*(ci-r*c), ci*ct-c*r*k};
     };
-    scalar lo = -1, hi = 1;
+    scalar lo = -1, hi = 1, critical = 0;
+    bool inward = false;
     if (eta*r > 1)
     {
-        // Skip the total internal reflection interval. There can be
-        // several solutions. One bracketed root is sufficient for guiding.
-        const scalar critical = std::sqrt(1-1/(eta*eta*r2));
-        if (target >= emergent(critical)) lo = critical;
-        else if (target <= emergent(-critical)) hi = -critical;
+        critical = std::sqrt(1-1/(eta*eta*r2));
+        if (target >= emergent(critical).cosine) lo = critical;
+        else if (target <= -critical)
+        {
+            inward = true;
+            hi = -critical;
+        }
         else return {};
     }
-    // Only the proposal center needs this inversion. All physical
-    // intersections use the renderer's full precision intersection solver.
+    // On the inward branch the exit cosine reaches its maximum BEFORE
+    // the critical ray. Keep the first monotone interval by testing the
+    // slope during the solve. An unreachable target converges to the fold.
     for (unsigned i=0; i<34; ++i)
     {
         const scalar c = (lo+hi)*.5;
-        if (emergent(c) < target) lo = c;
+        const auto ray = emergent(c);
+        if (ray.cosine < target && (!inward || ray.slope > 0)) lo = c;
         else hi = c;
     }
+    scalar sign = 1;
+    if (inward && emergent(hi).cosine + 32*std::numeric_limits<scalar>::epsilon() < target)
+    {
+        // High indices can bend a near-critical ray past pi. On this
+        // final interval the lateral component has the opposite sign.
+        const auto edge = emergent(-critical);
+        if (edge.lateralScale >= 0 || edge.cosine < target) return {};
+        hi = -critical;
+        sign = -1;
+        for (unsigned i=0; i<34; ++i)
+        {
+            const scalar c = (lo+hi)*.5;
+            const auto ray = emergent(c);
+            if (ray.lateralScale >= 0 || ray.cosine < target) lo = c;
+            else hi = c;
+        }
+    }
     const scalar c = (lo+hi)*.5;
-    const auto axis = (radial*c + lateral.unit()*std::sqrt(std::max(0.,1-c*c))).unit();
+    const auto axis = (radial*c + lateral.unit()*(sign*std::sqrt(std::max(0.,1-c*c)))).unit();
     return {axis,cosRadius,probability};
 }
 }

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -62,6 +63,33 @@ void MeshInstance::addSubsurfaceBed(std::shared_ptr<const TriangleMesh> bed)
 	if (!bed || bed->glassAbsorption() || !bed->triangleCount())
 		throw std::invalid_argument("Expected a nonempty opaque subsurface bed");
 	m_subsurfaceBeds.push_back(std::move(bed));
+	m_sandLattice = nullptr;
+	if (m_subsurfaceBeds.size() < 2) return;
+	const auto &first = *m_subsurfaceBeds.front();
+	const auto shader = first.shader();
+	if (!shader || !shader->ggx() || !shader->ggx()->sandSurfaceTransport ||
+		shader->albedoMap || shader->roughnessMap) return;
+	// Use the largest terrain's material frame throughout the packing.
+	// A local drift can then change the height without resetting the phase
+	// of the grains where a walk passes underneath the buried triangle.
+	auto key = [](const TriangleMesh &field) {
+		const auto size = field.gridEnd()-field.gridStart();
+		const auto origin = field.transform().origin();
+		return std::array<scalar,4>{size.x()*size.z(),origin.x(),origin.y(),origin.z()};
+	};
+	auto lattice = &first;
+	for (const auto &field : m_subsurfaceBeds)
+	{
+		const auto a = field->color(), b = first.color();
+		if (!field->heightCells()[0] || field->shader() != shader ||
+			a.r()!=b.r() || a.g()!=b.g() || a.b()!=b.b() || a.alpha()!=b.alpha()) return;
+		// Identical frames map every world point to the same grain. Pick
+		// one representative across permutations of the same support set.
+		if (key(*field) > key(*lattice) ||
+			(key(*field) == key(*lattice) && std::less<const TriangleMesh *>{}(field.get(),lattice)))
+			lattice = field.get();
+	}
+	m_sandLattice = lattice;
 }
 
 bool MeshInstance::subsurfaceExposed(const v3s &point, SandContact *sand) const
@@ -98,8 +126,10 @@ bool MeshInstance::subsurfaceExposed(const v3s &point, SandContact *sand) const
 			sand->shader = nullptr;
 			return false;
 		}
-		// Among overlapping sand layers, take the one immediately above p.
-		if (!sand->bed || contact.position().y() < sand->projection.position().y())
+		// Separate media meet the nearest layer. A shared packing has just
+		// one interface with air, the upper envelope of the terrain.
+		if (!sand->bed || (m_sandLattice ? contact.position().y() > sand->projection.position().y()
+										 : contact.position().y() < sand->projection.position().y()))
 		{
 			sand->bed = bed.get();
 			sand->shader = shader.get();
@@ -116,10 +146,107 @@ bool MeshInstance::sandSegment(const SandContact &contact, const v3s &a, const v
 	return traceSandSegment(contact, a, b, surface, outward) == SandEnd::Inside;
 }
 
+namespace
+{
+// Each projected triangle bounds a convex prism extending down to -Y.
+// Advance along the connected union of those prisms. The first gap is
+// an exit, even if the far endpoint lies under sand again. Work scales
+// with the cells crossed, typically one per field for a mineral flight.
+SandEnd traceEnvelope(const MeshInstance &chip, const v3s &a, const v3s &delta, scalar eps,
+					   Collision &surface, v3s &outward, const TriangleMesh **exitBed)
+{
+	const scalar dt = eps / delta.length();
+	const TriangleMesh *owner = nullptr;
+	size_t id = 0;
+	scalar t = 0;
+	while (t < 1)
+	{
+		const auto p = a + delta*t;
+		scalar next = t;
+		const TriangleMesh *crossing = nullptr;
+		for (const auto &ptr : chip.subsurfaceBeds())
+		{
+			const auto &grid = *ptr;
+			const auto &lo = grid.gridStart(), &hi = grid.gridEnd();
+			if (p.x() < lo.x()-eps || p.x() > hi.x()+eps ||
+				p.z() < lo.z()-eps || p.z() > hi.z()+eps) continue;
+			// On a cell boundary choose the side into which the ray travels.
+			auto cell = [&](scalar pos, scalar dir, scalar u, scalar v, size_t cells) {
+				const auto x = pos + (dir < 0 ? -eps : dir > 0 ? eps : 0);
+				return std::min(cells-1, size_t(std::max(0., (x-u)*cells/(v-u))));
+			};
+			const auto [nx,nz] = grid.heightCells();
+			const auto col = cell(p.x(),delta.x(),lo.x(),hi.x(),nx);
+			const auto row = cell(p.z(),delta.z(),lo.z(),hi.z(),nz);
+			for (size_t face = 0; face < 2; ++face)
+			{
+				const auto index = 2*(row*nx+col)+face;
+				const auto &tri = grid.triangles()[index];
+				const auto n = (tri.p2-tri.p1).cross(tri.p3-tri.p1);
+				const scalar height = n.dot(tri.p1-p);
+				const scalar slack = eps*(std::abs(n.x())+n.y()+std::abs(n.z()));
+				if (height < -slack) continue;
+				scalar edgeEnd = std::numeric_limits<scalar>::infinity();
+				auto edge = [&](const v3s &u, const v3s &v) {
+					const auto e = v-u;
+					const auto side = e.cross(p-u).y();
+					if (side < -eps*(std::abs(e.x())+std::abs(e.z()))) return false;
+					const auto rate = e.cross(delta).y();
+					if (rate < 0) edgeEnd = std::min(edgeEnd,t-side/rate);
+					return true;
+				};
+				if (!edge(tri.p1,tri.p2) || !edge(tri.p2,tri.p3) || !edge(tri.p3,tri.p1)) continue;
+				const auto rise = n.dot(delta);
+				const scalar top = rise > 0 ? t+height/rise : std::numeric_limits<scalar>::infinity();
+				if (edgeEnd >= 1-dt && top > 1+dt) return SandEnd::Inside;
+				const auto reach = std::min({1.,edgeEnd,top});
+				const bool exits = top <= edgeEnd+dt && top <= 1+dt;
+				if (reach <= t+dt || reach < next || (reach == next && !exits)) continue;
+				if (reach == next && crossing)
+				{
+					// A ray exactly on a crease may touch both facets.
+					// Prefer the more upward normal, then break ties in XZ.
+					const auto &other = crossing->triangles()[id];
+					auto key = [](const v3s &face) {
+						const auto unit = face.unit();
+						return std::array<scalar,3>{unit.y(),unit.x(),unit.z()};
+					};
+					if (key(n) <= key((other.p2-other.p1).cross(other.p3-other.p1))) continue;
+				}
+				next = reach;
+				crossing = exits ? &grid : nullptr;
+				id = index;
+			}
+		}
+		if (next == t) break;
+		owner = crossing;
+		t = next;
+	}
+	if (!owner) return SandEnd::Blocked; // unsupported rim, no vertical wall
+	const auto &tri = owner->triangles()[id];
+	const auto hit = a+delta*t;
+	const auto e1 = tri.p2-tri.p1, e2 = tri.p3-tri.p1;
+	const auto n = e1.cross(e2);
+	const auto u = (hit-tri.p1).cross(e2).y()/n.y();
+	const auto v = e1.cross(hit-tri.p1).y()/n.y();
+	outward = n.unit();
+	surface = Collision{};
+	surface.m_primitiveId = id;
+	surface.setPosition(hit);
+	surface.setNormal(tri.n1*(1-u-v) + tri.n2*u + tri.n3*v);
+	surface.setUV(tri.uv1*(1-u-v) + tri.uv2*u + tri.uv3*v);
+	surface.setColor(owner->color());
+	surface.setValid();
+	if (exitBed) *exitBed = owner;
+	return SandEnd::Surface;
+}
+}
+
 SandEnd MeshInstance::traceSandSegment(const SandContact &contact, const v3s &a, const v3s &b,
-									   Collision &surface, v3s &outward) const
+									   Collision &surface, v3s &outward, const TriangleMesh **exitBed) const
 {
 	surface.setValid(false);
+	if (exitBed) *exitBed = nullptr;
 	const auto delta = b - a;
 	const scalar length = delta.length();
 	if (!contact.bed || !std::isfinite(length))
@@ -133,8 +260,11 @@ SandEnd MeshInstance::traceSandSegment(const SandContact &contact, const v3s &a,
 	if (length <= 2 * eps)
 	{
 		SandContact end;
-		return !subsurfaceExposed(b, &end) && end.bed == contact.bed ? SandEnd::Inside : SandEnd::Blocked;
+		return !subsurfaceExposed(b, &end) && end.bed && &sandLattice(*end.bed) == &sandLattice(*contact.bed)
+			? SandEnd::Inside : SandEnd::Blocked;
 	}
+	if (m_sandLattice)
+		return traceEnvelope(*this,a,delta,eps,surface,outward,exitBed);
 	const Ray ray(a + delta * (eps / length), delta, VisionType::kInterior);
 	const RayInv inv(ray);
 	Collision crossing;
@@ -234,6 +364,7 @@ SandEnd MeshInstance::traceSandSegment(const SandContact &contact, const v3s &a,
 		return SandEnd::Inside;
 	surface = crossing;
 	outward = normal.unit();
+	if (exitBed) *exitBed = contact.bed;
 	return SandEnd::Surface;
 }
 

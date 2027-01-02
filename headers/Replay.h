@@ -10,6 +10,15 @@
 namespace vxCore::Replay
 {
 inline std::ostream *output = nullptr;
+// Sparse validation only. No sun targeting, no split, and a separately
+// chosen length-only survival schedule to check the production estimator.
+inline bool reference = false;
+inline scalar survival(unsigned leg)
+{
+    if (leg < 192) return 1;
+    const auto ratio = (leg + 128.) / (leg + 129.);
+    return ratio * ratio;
+}
 inline std::unordered_map<const void *, std::string> names;
 inline unsigned x, y, sample;
 inline void event(const char *kind, const Color &value, scalar parameter = 0,

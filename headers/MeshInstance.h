@@ -22,6 +22,9 @@ class MeshInstance final : public Geometry
 {
 	std::shared_ptr<const TriangleMesh> m_source;
 	std::vector<std::shared_ptr<const TriangleMesh>> m_subsurfaceBeds;
+	// Owned by m_subsurfaceBeds. Non-null only for one compatible set
+	// of overlapping height fields describing a continuous sand medium.
+	const TriangleMesh *m_sandLattice = nullptr;
 	v3s m_du, m_dv, m_dw;  // gradients of the local coordinates in world space
 	scalar m_lengthScale = 1;
 
@@ -33,13 +36,17 @@ public:
 	/// Opaque supports are interpreted as upper surfaces in world Y.
 	void addSubsurfaceBed(std::shared_ptr<const TriangleMesh> bed);
 	const auto &subsurfaceBeds() const { return m_subsurfaceBeds; }
+	const TriangleMesh &sandLattice(const TriangleMesh &bed) const
+	{
+		return m_sandLattice ? *m_sandLattice : bed;
+	}
 	/// A buried exit can optionally resolve the adjacent dry sand. Any
 	/// enclosing non-sand support blocks the return, regardless of order.
 	bool subsurfaceExposed(const v3s &point, SandContact *sand = nullptr) const;
 	/// Trace from inside a known bed. Only Surface writes a usable hit
 	/// and the outward geometric normal of an actual sand-air crossing.
 	SandEnd traceSandSegment(const SandContact &contact, const v3s &a, const v3s &b,
-							 Collision &surface, v3s &outward) const;
+							 Collision &surface, v3s &outward, const TriangleMesh **exitBed = nullptr) const;
 	/// From a known sand contact, stay within the same bed for the whole
 	/// world-space segment. Crossing into another layer ends this flight.
 	bool sandSegment(const SandContact &contact, const v3s &a, const v3s &b) const;

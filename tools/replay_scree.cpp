@@ -50,8 +50,16 @@ int main(int argc, char **argv)
     using namespace vxCompute;
     try
     {
-        if (argc != 7 && argc != 8)
-            throw std::runtime_error("Usage: vxr_replay scene.vx pixels.xy samples seed output.txt workers [--means]");
+        if (argc < 7 || argc > 9)
+            throw std::runtime_error("Usage: vxr_replay scene.vx pixels.xy samples seed output.txt workers [--means] [--reference]");
+        bool means = false;
+        for (int i=7; i<argc; ++i)
+        {
+            const std::string option(argv[i]);
+            if (option == "--means" && !means) means = true;
+            else if (option == "--reference" && !Replay::reference) Replay::reference = true;
+            else throw std::invalid_argument("Invalid or repeated option: " + option);
+        }
         auto number = [](const std::string &s) {
             unsigned n;
             const auto r = std::from_chars(s.data(), s.data()+s.size(), n);
@@ -60,8 +68,8 @@ int main(int argc, char **argv)
             return n;
         };
         const auto samples = number(argv[3]), seed = number(argv[4]), workers = number(argv[6]);
-        if (!samples || !workers || (argc == 8 && std::string(argv[7]) != "--means"))
-            throw std::invalid_argument("Invalid sample count, worker count or option");
+        if (!samples || !workers)
+            throw std::invalid_argument("Invalid sample or worker count");
         std::string path(argv[1]);
         std::ifstream pixels(argv[2]);
         if (!pixels || std::ifstream(argv[5])) throw std::runtime_error("Check input or choose a fresh output");
@@ -86,7 +94,7 @@ int main(int argc, char **argv)
         rp.setMis(true);
         std::ofstream out(argv[5]);
         if (!out) throw std::runtime_error("Cannot open replay output");
-        if (argc == 7) Replay::output = &out;
+        if (!means) Replay::output = &out;
         PixelReplay::run(rp,pixels,out);
     }
     catch (const std::exception &e)

@@ -85,6 +85,26 @@ void sandSamplingTest()
               "Guide misses the refracted sun");
     }
 
+    // Above the critical radius a target between the inward fold and
+    // the critical-ray cosine used to be rejected despite a clear escape.
+    // Multiple incident directions can refract to the same target.
+    auto checkInward = [&](scalar radius, scalar index, scalar cosine) {
+        const auto offset = radial*radius;
+        const auto dir = radial*cosine + across*std::sqrt(1-cosine*cosine);
+        const auto sun = grainEscape(offset,dir,index);
+        const auto guideCone = guide(offset,sun,solidAngle,index,0);
+        check(guideCone.probability > 0 && guideCone.axis.dot(radial) < 0,
+              "Sun guide rejected an accessible inward escape");
+        const auto error = grainEscape(offset,guideCone.axis,index).distance(sun);
+        maxError = std::max(maxError,error);
+        check(error < 2e-6, "Inward proposal missed the refracted sun");
+    };
+    checkInward(.9,eta,-.9);
+    checkInward(.9,eta,-.82205); // near the turning point
+    checkInward(.99,1.8,-.832); // exit beyond pi, reversed lateral component
+    check(guide(radial*.9,across*.8-radial*.6,solidAngle,eta,0).probability == 0,
+          "Sun guide invented a path inside the inaccessible angular gap");
+
     const auto cone = guide(radial*.3, grainEscape(radial*.3, across, eta), solidAngle, eta, 0);
     const scalar p = cone.probability, area = .5*(1-cone.cosRadius);
     const scalar inside = cone.relativePdf(cone.axis), outside = cone.relativePdf(cone.axis.inverted());

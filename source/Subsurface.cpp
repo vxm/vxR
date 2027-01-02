@@ -57,7 +57,7 @@ bool transmit(v3s &dir, const v3s &n, scalar relativeIor, Split split)
 }
 
 GgxBrdf interfaceFrame(const Visible &object, const GgxMaterial &material, const Collision &hit,
-					   const v3s &normal, const v3s &view)
+					   const v3s &normal, const v3s &view, const Visible *materialFrame = nullptr)
 {
 	const auto shader = object.shader();
 	std::optional<GgxMaterial> mapped;
@@ -70,13 +70,16 @@ GgxBrdf interfaceFrame(const Visible &object, const GgxMaterial &material, const
 		hit.color() * shader->albedoMap->sample(hit.u(), hit.v()) : hit.color();
 	const auto mask = material.hasCurvature() ? object.curvatureMask(hit, material.curvatureScale) : 0;
 	return GgxBrdf(mapped ? *mapped : material, pigment, hit.normal(), view, hit.position(),
-				   &object, mask, &normal, GgxBrdf::Lobes::InterfaceOnly);
+				   materialFrame ? materialFrame : &object, mask, &normal, GgxBrdf::Lobes::InterfaceOnly);
 }
 
-GgxBrdf bedFrame(const SandContact &contact, const v3s &normal, const v3s &view, bool mineral)
+GgxBrdf bedFrame(const SandContact &contact, const v3s &normal, const v3s &view, bool mineral,
+				 const TriangleMesh &lattice)
 {
+	// Geometry and UVs belong to the actual exit facet. Grain and bump
+	// coordinates must agree on both sides of a height-field junction.
 	if (mineral)
-		return interfaceFrame(*contact.bed, *contact.shader->ggx(), contact.projection, normal, view);
+		return interfaceFrame(*contact.bed, *contact.shader->ggx(), contact.projection, normal, view, &lattice);
 	// A pore is a continuation through air. No coating, normal map or
 	// diffuse response is present at the artificial cut through the packing.
 	return GgxBrdf({.5, 0, 1}, contact.projection.color(), normal, view,
@@ -95,7 +98,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 				  std::optional<ChipExit> source, RoughWalk *walk, SandStats *stats,
 				  v3s &dir, Color &weight, v3s &resume)
 {
-	const auto &bed = *contact.bed;
+	const auto &bed = chip.sandLattice(*contact.bed);
 	const auto &sand = *contact.shader->ggx();
 	const auto spacing = sand.sandGrainSize;
 	const auto *band = SpectralPath::current();
@@ -105,6 +108,10 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 	const auto start = p;
 	const bool connected = walk && sand.sandSurfaceTransport;
 	const auto *placements = connected ? walk->placements : nullptr;
+	bool guideSun = walk && walk->sunSolidAngle > 0;
+#ifdef VXR_REPLAY
+	if (Replay::reference) guideSun = false;
+#endif
 	auto gridPoint = [&] { return SandPacking::rotate(bed.materialPosition(p)/spacing); };
 	SandPacking::Grain grain;
 	if (packing.radius > 0)
@@ -137,7 +144,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 	// A blocked, long or ambiguous connection falls back to ordinary
 	// Fresnel sampling. No contribution is dropped at the search limit.
 	auto splitPore = [&](const v3s &reflected, scalar fresnel) {
-		if (!placements || !(walk->sunSolidAngle > 0) ||
+		if (!placements || !guideSun ||
 			reflected.dot(walk->sun) < Mis::sunCosRadius(25*walk->sunSolidAngle)) return false;
 		const auto v = SandPacking::rotate(bed.materialVector(reflected)/spacing);
 		const scalar speed = v.length();
@@ -155,14 +162,15 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 			const auto end = startPoint + reflected*length;
 			Collision surface;
 			v3s normal;
-			const auto stop = chip.traceSandSegment(contact,startPoint,end,surface,normal);
+			const TriangleMesh *exitBed;
+			const auto stop = chip.traceSandSegment(contact,startPoint,end,surface,normal,&exitBed);
 			if (stop == SandEnd::Surface)
 			{
-				auto frame = bedFrame({&bed,contact.shader,surface},normal,reflected,false);
+				auto frame = bedFrame({exitBed,contact.shader,surface},normal,reflected,false,bed);
 				if (!frame.valid()) return false;
 				frame.setExit();
 				VXR_RECORD("split",weight,fresnel,1-fresnel,&bed);
-				walk->exterior(bed,surface,reflected,weight*fresnel,frame,frame.sampleExit());
+				walk->exterior(*exitBed,surface,reflected,weight*fresnel,frame,frame.sampleExit());
 				weight *= 1-fresnel;
 				return true;
 			}
@@ -178,7 +186,10 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		// work in lossless grains trapped by total internal reflection.
 		if (leg >= 16)
 		{
-			const scalar q = SandSampling::survival(leg,weight,solarFlight);
+			auto q = SandSampling::survival(leg,weight,solarFlight);
+#ifdef VXR_REPLAY
+			if (Replay::reference) q = Replay::survival(leg);
+#endif
 			VXR_RECORD("roulette",weight,leg,q,&bed);
 			if (MU::getRand() >= q) return false;
 			weight = weight / q;
@@ -214,7 +225,8 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		auto end = returning ? reentry.position() : p + dir*(length/speed);
 		Collision surface;
 		v3s normal;
-		const auto stop = chip.traceSandSegment(contact, p, end, surface, normal);
+		const TriangleMesh *exitBed;
+		const auto stop = chip.traceSandSegment(contact, p, end, surface, normal, &exitBed);
 		if (stop == SandEnd::Blocked || (stop == SandEnd::Surface && !connected))
 			return false;
 		if (stop == SandEnd::Surface)
@@ -254,12 +266,12 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 		p = end;
 		if (stop == SandEnd::Surface)
 		{
-			auto frame = bedFrame({&bed, contact.shader, surface}, normal, dir, bool(grain));
+			auto frame = bedFrame({exitBed, contact.shader, surface}, normal, dir, bool(grain), bed);
 			if (!frame.valid()) return false;
 			frame.setExit();
 			const auto event = frame.sampleExit();
-			VXR_RECORD("surface",weight,leg,frame.matchedExit(),&bed);
-			walk->exterior(bed, surface, dir, weight, frame, event);
+			VXR_RECORD("surface",weight,leg,frame.matchedExit(),exitBed);
+			walk->exterior(*exitBed, surface, dir, weight, frame, event);
 			if (!(event.weight > 0)) return false;
 			if (!event.reflected)
 			{
@@ -283,7 +295,8 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 				const auto shader = dest ? dest->shader() : nullptr;
 				SandContact other;
 				if (!shader || !shader->ggx() || !shader->ggx()->subsurfaceSandReturn ||
-					!shader->ggx()->roughBoundary || dest->subsurfaceExposed(p, &other) || other.bed != &bed)
+					!shader->ggx()->roughBoundary || dest->subsurfaceExposed(p, &other) ||
+					!other.bed || &dest->sandLattice(*other.bed) != &bed)
 				{
 					if (stats) ++stats->blocked;
 					return false;
@@ -323,7 +336,7 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 			// host->apply already sampled the isotropic component. Only
 			// replace that draw on the cap branch. Weight BOTH outcomes by
 			// phase/PDF, including rays later reflected or blocked.
-			if (walk && walk->sunSolidAngle > 0 && (!host || (!host->phase && !host->monochrome)))
+			if (guideSun && (!host || (!host->phase && !host->monochrome)))
 			{
 				const auto index = walk->sandScatters++;
 				const auto local = (origin+velocity*(length/speed)-*grain)/packing.radius;
@@ -357,12 +370,14 @@ bool traverseSand(const MeshInstance &chip, const SandContact &contact, v3s p,
 }
 }
 
-GgxBrdf sandBoundary(const SandContact &contact, const v3s &normal, const v3s &view)
+GgxBrdf sandBoundary(const SandContact &contact, const v3s &normal, const v3s &view,
+					 const MeshInstance *support)
 {
 	const auto &sand = *contact.shader->ggx();
 	const SandPacking::Packing packing{sand.sandGrainRadius/sand.sandGrainSize, sand.sandSeed};
-	const auto p = contact.bed->materialPosition(contact.projection.position());
-	return bedFrame(contact, normal, view, bool(packing.at(SandPacking::rotate(p/sand.sandGrainSize))));
+	const auto &lattice = support ? support->sandLattice(*contact.bed) : *contact.bed;
+	const auto p = lattice.materialPosition(contact.projection.position());
+	return bedFrame(contact, normal, view, bool(packing.at(SandPacking::rotate(p/sand.sandGrainSize))), lattice);
 }
 
 GgxBrdf RoughInterface::facing(const v3s &view) const
