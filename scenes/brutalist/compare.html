@@ -55,6 +55,11 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
       <option value="path-sand">Sunlit sand · brightest grain</option>
       <option value="path-control">Sunlit sand · both at 2 samples · 4K</option>
       <option value="path-samples">Sunlit sand · revised 2 vs 6 · 4K</option>
+      <option value="bed">Continuous sand · before vs after · 4K</option>
+      <option value="bed-line">Continuous sand · foreground contour</option>
+      <option value="bed-control">Continuous sand · both at 6 samples · 4K</option>
+      <option value="bed-shade">Continuous sand · shaded ripples</option>
+      <option value="bed-samples">Continuous sand · 6 vs 12 samples · 4K</option>
     </select>
   </label>
 </header>
@@ -70,6 +75,7 @@ nav img { margin-bottom:.35em; aspect-ratio:16/9 }
 </div>
 <p id="note"></p>
 <p id="inspector" hidden><a href="../../images/brutalist/heat/scree-inspector.html">Inspect the 58 original pixels in raw RGB64</a> · <a href="../../images/brutalist/heat/scree-58.csv">Luminance table</a></p>
+<p id="bed-links" hidden><a href="../../images/brutalist/heat/scree-bed-inspector.html">Inspect the contour and shade in RGB64</a> · <a href="#bed-line">Contour</a> · <a href="#bed-shade">Shade</a> · <a href="#bed">Full composition</a></p>
 <p id="missing" role="alert" hidden>Render both scenes using the <a href="../../README.md#height-fields-and-sun-court">Sun Court instructions</a> to compare them here.</p>
 <nav aria-label="Other viewpoints and sky rotations">
   <a href="../../images/brutalist/passage.png"><img alt="">Passage</a>
@@ -86,6 +92,11 @@ const right = document.querySelector('#right');
 const missing = document.querySelector('#missing');
 left.onerror = right.onerror = () => { missing.hidden = false; };
 const notes = {
+  bed: 'Look beneath the folds of Venus where the angled sunlight ends. Matching sand fields now form one continuous volume. This comparison also doubles the sampling budget.',
+  'bed-line': 'The dark line crossed the dune at (1648, 1550). Both sides use six samples per pixel. Drag across the centre, then check the 2,048-sample readings in the raw inspector.',
+  'bed-control': 'Six samples on both sides. The corrected renderer joins compatible sand fields, shares their grain coordinates and covers more refracted directions in quartz.',
+  'bed-shade': 'The 64 shade probes are in the foreground below Venus. Compare the same sample budget here. Use the raw inspector for averages across independent seeds.',
+  'bed-samples': 'Both frames use continuous sand. Compare the edges of the loose stones below the face and the ripples near the foreground.',
   paths: 'Same camera, light, scene and seed. Sampling changes and the sample count triples. Try “both at 2 samples” to isolate the sampler. Denoising can hide extreme raw values.',
   'path-sand': 'The original peak at (3115, 1320) lies near the centre of this 864 × 1080 crop. Use the raw inspector to see the linear RGB values before denoising.',
   'path-control': 'The only rendering change is the sampling code. Compare the grains lit by the sun and the highlights on Venus. The seed is shared but paths can diverge.',
@@ -113,6 +124,9 @@ const notes = {
   chips: 'Check the same chip edges and shadowed facets in both frames. The model absorbs light escaping through buried surfaces.'
 };
 const pairs = {
+  bed: ['heat/scree-guided-6spp-4k', 'heat/scree-bed-12spp-4k', 'Before · 6 spp', 'Continuous sand · 12 spp'],
+  'bed-control': ['heat/scree-guided-6spp-4k', 'heat/scree-bed-6spp-4k', 'Before · 6 spp', 'Continuous sand · 6 spp'],
+  'bed-samples': ['heat/scree-bed-6spp-4k', 'heat/scree-bed-12spp-4k', 'Continuous sand · 6 spp', 'Continuous sand · 12 spp'],
   paths: ['heat/scree-4k', 'heat/scree-guided-6spp-4k', 'Original · 2 spp', 'Revised · 6 spp'],
   'path-control': ['heat/scree-4k', 'heat/scree-guided-2spp-4k', 'Original · 2 spp', 'Revised · 2 spp'],
   'path-samples': ['heat/scree-guided-2spp-4k', 'heat/scree-guided-6spp-4k', 'Revised · 2 spp', 'Revised · 6 spp'],
@@ -128,8 +142,10 @@ const pairs = {
   quartz: ['fallen-grit-4k', 'fallen-quartz-4k', 'Opaque quartz', 'Translucent quartz']
 };
 const crops = {detail: 'copper', minerals: 'measured', shade: 'bounce', 'depth-face': 'depth',
+               'bed-line': 'bed-control', 'bed-shade': 'bed-control',
                grains: 'grit', folds: 'grit', chips: 'quartz', 'heat-sand': 'heat', 'path-sand': 'paths'};
 const origins = {grains: [2340, 740], folds: [1120, 700], chips: [2540, 1060], 'heat-sand': [2480, 990],
+                 'bed-line': [1216, 1010], 'bed-shade': [1560, 1040],
                  'path-sand': [2683, 780]};
 function display() {
   const detail = Object.hasOwn(crops, mode.value);
@@ -152,9 +168,11 @@ function display() {
   left.alt = firstLabel;
   right.alt = secondLabel;
   const paths = pair === pairs.paths || pair === pairs['path-control'] || pair === pairs['path-samples'];
+  const bed = pair === pairs.bed || pair === pairs['bed-control'] || pair === pairs['bed-samples'];
   document.querySelector('#inspector').hidden = !paths;
+  document.querySelector('#bed-links').hidden = !bed;
   document.querySelector('#settings').textContent = 'One Kloofendal HDR sky · ' +
-      (paths ? '3840 × 2160 · RGB · 10 bounces · seed 271828 · denoised' :
+      (paths || bed ? '3840 × 2160 · RGB · 10 bounces · seed 271828 · denoised' :
        pair === pairs.heat || pair === pairs.scree ? '3840 × 2160 · 2 samples per pixel · RGB · 10 bounces · denoised' :
        is4k ? '3840 × 2160 · 256 samples per pixel' : '640 × 360 · 64 samples per pixel');
   document.querySelector('#label').textContent = left.alt;

@@ -29,7 +29,7 @@ def verify_scene(scene):
         raise ValueError("Original scene has changed since rendering")
 
 
-def load(stem, original):
+def load(stem, original, baseline_spp=2):
     info = json.loads(Path(str(stem) + ".json").read_text())
     cfg = info["config"]
     spp = cfg["pixel_samples"]
@@ -41,9 +41,9 @@ def load(stem, original):
         raise ValueError(f"{stem}: expected a complete fixed-sample 4K RGB64 run at depth ten")
     scene = info["scene"]
     if original is None:
-        if (spp != 2 or cfg["seed"] != 271828 or
+        if (spp != baseline_spp or cfg["seed"] != 271828 or
                 Path(scene["path"]).name != "scree-bank-rgb.vx"):
-            raise ValueError(f"{stem}: expected the original two-sample Scree test")
+            raise ValueError(f"{stem}: expected the {baseline_spp}-sample Scree control")
         verify_scene(scene)
     else:
         if any(scene[k] != original["scene"][k] for k in ("fnv1a64", "bytes")):

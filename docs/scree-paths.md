@@ -1,5 +1,7 @@
 # Sun Court · following 58 bright pixels
 
+The [follow-up on the foreground and shaded sand](sand-bed.md) uses the six-sample revision here as its starting point. Keep the original frames when reproducing the comparison.
+
 The lower camera looks across windblown sand toward the fallen Venus. In the first two-sample frame, 58 of 8,294,400 pixels carried **24.94%** of summed scene-linear luminance. Changing exposure or denoising can hide this. Both leave the underlying sampling problem unresolved.
 
 ## What to look at

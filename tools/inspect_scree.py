@@ -49,11 +49,15 @@ def generate(stems, output):
         raise ValueError("Expected 2, 2 and 6 samples with the same seed")
 
     points = [(x, y) for x, y, *_ in rows]
+    write_inspector(stems, output, reports, points, reference(rows))
+
+
+def write_inspector(stems, output, reports, points, checks, bed=False):
     if any(not (RADIUS <= x < WIDTH-RADIUS and RADIUS <= y < HEIGHT-RADIUS)
            for x, y in points):
         raise ValueError("Selected pixel too close to a frame edge for a full crop")
 
-    data = dict(side=2*RADIUS+1, points=points, weights=Y.tolist(), runs=[], checks=reference(rows))
+    data = dict(side=2*RADIUS+1, points=points, weights=Y.tolist(), runs=[], checks=checks, bed=bed)
     for stem, report in zip(stems, reports):
         rgb = np.load(str(stem) + ".npy", mmap_mode="r", allow_pickle=False)
         if not data["runs"]:
