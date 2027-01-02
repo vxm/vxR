@@ -1,0 +1,9 @@
+# Generate the local camera files first with tools/brutalist_drift.py.
+# Six framing studies followed by the full 3840 x 2160 photograph.
+images/brutalist/heat/scree-drift-brow-rgb.vx --res 512x288 --samples 4 --out brutalist/heat/scree-drift-brow-print.png --stats-out images/brutalist/heat/scree-drift-brow-print.json
+images/brutalist/heat/scree-drift-low-rgb.vx --res 512x288 --samples 4 --out brutalist/heat/scree-drift-low-print.png --stats-out images/brutalist/heat/scree-drift-low-print.json
+images/brutalist/heat/scree-drift-cast-rgb.vx --res 512x288 --samples 4 --out brutalist/heat/scree-drift-cast-print.png --stats-out images/brutalist/heat/scree-drift-cast-print.json
+images/brutalist/heat/scree-drift-bank-rgb.vx --res 512x288 --samples 4 --out brutalist/heat/scree-drift-bank-print.png --stats-out images/brutalist/heat/scree-drift-bank-print.json
+images/brutalist/heat/scree-drift-landing-rgb.vx --res 512x288 --samples 4 --out brutalist/heat/scree-drift-landing-print.png --stats-out images/brutalist/heat/scree-drift-landing-print.json
+images/brutalist/heat/scree-drift-doorway-rgb.vx --res 512x288 --samples 4 --out brutalist/heat/scree-drift-doorway-print.png --stats-out images/brutalist/heat/scree-drift-doorway-print.json
+images/brutalist/heat/scree-drift-glimpse-rgb.vx --res 3840x2160 --samples 8 --out brutalist/heat/scree-drift-glimpse-4k.png --stats-out images/brutalist/heat/scree-drift-glimpse-4k.json --checkpoint images/brutalist/heat/scree-drift-glimpse-4k.vxcp

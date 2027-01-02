@@ -596,6 +596,21 @@ Open the [4K comparison](scenes/brutalist/compare.html#paths) and drag across th
 
 For the foreground, compare [the sand junction at six samples on both sides](scenes/brutalist/compare.html#bed-line) and [the full image at six and twelve samples](scenes/brutalist/compare.html#bed). The [sand study](docs/sand-bed.md) separates the change in geometry handling from rare sunlight in the shade. Run `python3 -B tools/compare_sand_bed.py` with the three matching frames to build the offline RGB64 inspector. It opens at pixel (1648, 1550).
 
+### Photographing Fallen Venus
+
+The [contact sheet](scenes/brutalist/drift.html) follows the same light around the fallen copper figure. The Garden 44i records the wide views. The longer Court 178i uses a 24 mm internal stop and several film widths. The camera traces each view through its own pupil. These are separate framings with physical focus settings. Each picture links to its scene, preview, denoised EXR and unfiltered RGB64 array.
+
+The [drift generator](tools/brutalist_drift.py) reads the earlier bank composition and checks the placement and pigment of each retained stone against its original seed stream. It preserves the source scene. The new version uses fractional tints and a binary64 map of limonite coverage over a 12 × 9 m patch. The distribution follows shallow troughs and the shelter of protruding rubble. It models a possible mineral mixture, without measured local concentrations or a wind simulation.
+
+Thin [deposits](tools/brutalist_caps.py) settle on five shallow slab tops. Their boundaries extend into the supporting concrete. These small patches use the dry quartz surface shader, like the deposits on Venus. The underlying dunes use the packed grain solver.
+
+```sh
+python3 -B tools/brutalist_drift.py
+./build/vxR --queue queues/brutalist-drift.queue --resume --threads 2 --accel bvh --seed 271828 --rng path --quiet
+```
+
+The [queue](queues/brutalist-drift.queue) renders six 512 × 288 studies and then the 3840 × 2160 view from the foot of the statue. The four-sample previews are for composition. The eight-sample 4K photograph also has a resumable checkpoint. The generator writes additional camera trials alongside the selected scenes under `images/brutalist/heat/`.
+
 ## Glass microfractures
 
 `vxFractureCloud` reads the vertices of an ASCII PLY. Faces, when present, supply a shading normal for each kept point. Each kept point becomes a bounding sphere of `radius`. `minDistance` drops points that would sit closer than that spacing, so the laser dots stay separate. When `hostRadius` is set, the importer centers the cloud on `hostCenter` and scales it to `hostFill` of that radius, then discards any sphere that would poke out of the host.
