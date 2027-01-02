@@ -187,8 +187,8 @@ void courtStudies(const fs::path &dir) {
     }
 }
 
-void focusComparison(const fs::path &dir) {
-    auto near=load(dir/"gold-juno.vx"),far=load(dir/"gold-venus.vx");
+void focusComparison(const fs::path &dir,const std::string &study) {
+    auto near=load(dir/(study+"-juno.vx")),far=load(dir/(study+"-venus.vx"));
     const auto camera=activeCamera(far);
     CHECK(near.set(camera,"focusDistance",far.nodes()[camera].get("focusDistance")));
     CHECK(near.serialize()==far.serialize());
@@ -201,7 +201,14 @@ void focusComparison(const fs::path &dir) {
     const auto view=Camera::from(scout.nodes()[camera],dir);
     const auto scene=items(scout,dir);
     for (const auto &item:scene) CHECK(fs::is_regular_file(item.path));
-    CHECK(scene.size()==items(reference,dir).size()+1);
+    const bool timber=study=="timber";
+    CHECK(scene.size()==items(reference,dir).size()+(timber?3:1));
+    if (timber) {
+        CHECK(materialControls(scout,{find(scout,"wall_gesture")}).title=="limewash");
+        CHECK(materialControls(scout,{find(scout,"timber_roof")}).title=="weathered_oak");
+        CHECK(has(materialControls(scout,{find(scout,"sand")}),"textureFilter"));
+        CHECK(scout.nodes()[find(scout,"gallery")].get("filePath")=="\"timber-shell.ply\"");
+    }
     for (const auto &link:NodeGraph(scout).links) CHECK(link.issue.empty());
     for (bool head:{true,false}) {
         const auto index=find(scout,head?"juno":"venus");
@@ -247,7 +254,8 @@ int main(int argc,char **argv) {
     camera(dir);
     materials(dir);
     courtStudies(dir);
-    focusComparison(dir);
+    focusComparison(dir,"gold");
+    focusComparison(dir,"timber");
     instances(root/"editor/examples/Copper-Court.vx");
     std::cout<<"Sun Court focus and physical controls, shared and local materials, overrides and undo passed\n";
 }
